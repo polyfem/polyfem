@@ -2519,9 +2519,16 @@
         "type": "object",
         "optional": [
             "weight",
-            "data"
+            "data",
+            "name"
         ],
         "doc": "constraint hdf5 file for soft constraint w||Ax-b||^2. The file must contain these datasets: weight w, local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
+    },
+    {
+        "pointer": "/constraints/soft/*/name",
+        "default": "",
+        "type": "string",
+        "doc": "Optional name for this energy term in the per-iteration log."
     },
     {
         "pointer": "/constraints/soft/*/weight",

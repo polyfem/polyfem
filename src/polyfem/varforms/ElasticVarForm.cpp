@@ -1240,27 +1240,7 @@ namespace polyfem::varform
 
 		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
 		if (!solution_path.empty())
-		{
-			const int dim = mesh_->dimension();
-			const int primary_ndof = std::min<int>(solution.rows(), space_.n_bases * dim);
-			const Eigen::MatrixXd primary_solution = solution.topRows(primary_ndof);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, dim);
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
+			save_solution_matrix(solution_path, solution, opts.reorder_output);
 
 		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
 		if (!nodes_path.empty())
@@ -1288,6 +1268,25 @@ namespace polyfem::varform
 			if (!mises_path.empty())
 				io::write_matrix(mises_path, mises);
 		}
+	}
+
+	bool ElasticVarForm::save_solution_matrix(const std::string &path, const Eigen::MatrixXd &solution, const bool reorder_output) const
+	{
+		const int dim = mesh_->dimension();
+		const int primary_ndof = std::min<int>(solution.rows(), space_.n_bases * dim);
+		const Eigen::MatrixXd primary_solution = solution.topRows(primary_ndof);
+		if (!reorder_output || space_.space_in_node_to_node.size() == 0)
+			return io::write_matrix(path, primary_solution);
+
+		const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, dim);
+		Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
+		for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
+		{
+			const int node = space_.space_in_node_to_node(input_node);
+			if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
+				reordered.row(input_node) = nodal_solution.row(node);
+		}
+		return io::write_matrix(path, reordered);
 	}
 
 	void ElasticVarForm::save_json(const Eigen::MatrixXd &solution, std::ostream &out) const

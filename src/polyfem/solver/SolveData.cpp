@@ -452,7 +452,9 @@ namespace polyfem::solver
 						file.read_int_vector(child("A_triplets/rows")), file.read_int_vector(child("A_triplets/cols")),
 						file.read_double_vector(child("A_triplets/values")), bin, local2global, A, b);
 
-				forms.push_back(std::make_shared<QuadraticPenaltyForm>(A, b, weight));
+				const std::string name = j.value("name", "");
+				forms.push_back(std::make_shared<QuadraticPenaltyForm>(
+					A, b, weight, name.empty() ? fmt::format("quadratic-penalty({})", path) : name));
 			});
 		}
 

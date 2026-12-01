@@ -822,7 +822,7 @@ namespace polyfem::solver
 		return free;
 	}
 
-	double NLProblem::value(const TVector &x)
+	double NLProblem::energy(const TVector &x, EnergyComponents *components)
 	{
 		if (is_residual())
 		{
@@ -831,13 +831,11 @@ namespace polyfem::solver
 			return residual.squaredNorm();
 		}
 
-		// TODO: removed fearure const bool only_elastic
-		double res = FullNLProblem::value(reduced_to_full(x));
+		const TVector full = reduced_to_full(x);
+		double res = FullNLProblem::energy(full, components);
 
 		if (penalty_problem_ && al_phase())
-		{
-			res += penalty_problem_->value(reduced_to_full(x));
-		}
+			res += sum_energies(penalty_problem_->forms(), full, components);
 
 		return res;
 	}
@@ -885,6 +883,17 @@ namespace polyfem::solver
 
 		if (penalty_problem_ && al_phase())
 			penalty_problem_->solution_changed(reduced_to_full(newX));
+	}
+
+	bool NLProblem::callback(const polysolve::nonlinear::Criteria &state, const TVector &x)
+	{
+		if (last_accepted_iterate_)
+		{
+			TVector full = reduced_to_full(x);
+			if (full.allFinite())
+				*last_accepted_iterate_ = {std::move(full), t_};
+		}
+		return FullNLProblem::callback(state, x);
 	}
 
 	void NLProblem::post_step(const polysolve::nonlinear::PostStepData &data)

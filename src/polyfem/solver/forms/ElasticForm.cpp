@@ -591,6 +591,7 @@ namespace polyfem::solver
 		// nothing to back away from.
 		if (check_inversion_ != ElementInversionCheck::ConservativeStatic)
 			return true;
+		static_rejection_.reset();
 		validate_rest();
 
 		double check_time = 0;
@@ -610,6 +611,8 @@ namespace polyfem::solver
 
 		++static_check_rejections_;
 		logger().debug("Static Jacobian check rejected step at element {} (witness depth {})", id, witness.depth());
+		if (static_rejection_callback_)
+			static_rejection_ = StaticRejection{x0, x1, id, witness.depth()};
 
 		// Refine towards the violation, so that energy evaluated at this
 		// configuration samples it and is no longer finite. A rejection that
@@ -666,6 +669,21 @@ namespace polyfem::solver
 		}
 
 		return false;
+	}
+
+	void ElasticForm::line_search_failed_after_rejection()
+	{
+		if (!static_rejection_)
+			return;
+		const auto &rejection = *static_rejection_;
+		try
+		{
+			static_rejection_callback_(rejection.current, rejection.trial, rejection.element, rejection.witness_depth, t_);
+		}
+		catch (const std::exception &error)
+		{
+			logger().error("Could not export the static Jacobian rejection: {}", error.what());
+		}
 	}
 
 	void ElasticForm::post_step(const polysolve::nonlinear::PostStepData &data)

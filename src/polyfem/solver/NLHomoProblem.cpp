@@ -100,18 +100,15 @@ namespace polyfem::solver
 		return grad;
 	}
 
-	double NLHomoProblem::value(const TVector &x)
+	double NLHomoProblem::energy(const TVector &x, EnergyComponents *components)
 	{
-		double val = FullNLProblem::value(reduced_to_full(x));
+		double val = FullNLProblem::energy(reduced_to_full(x), components);
 
 		if (penalty_problem_ && full_size() == current_size())
-		{
-			val += penalty_problem_->value(x);
-		}
+			val += sum_energies(penalty_problem_->forms(), x, components);
 
-		for (auto &form : homo_forms)
-			if (form->enabled())
-				val += form->value(reduced_to_extended(x));
+		if (!homo_forms.empty())
+			val = sum_energies(homo_forms, reduced_to_extended(x), components, val);
 
 		return val;
 	}

@@ -9,6 +9,7 @@
 
 #include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/varforms/NonlinearElasticVarForm.hpp>
 #include <polyfem/varforms/VarForm.hpp>
 #include <polyfem/io/ResourceIO.hpp>
 #include <polyfem/io/InputLoader.hpp>
@@ -77,8 +78,31 @@ int run_forward_simulation(State &state)
 {
 	state.load_mesh();
 
+	auto *elastic = dynamic_cast<varform::NonlinearElasticVarForm *>(state.variational_formulation.get());
+	if (elastic)
+		elastic->enable_solve_diagnostics();
+
 	Eigen::MatrixXd sol;
-	state.solve(sol);
+	try
+	{
+		state.solve(sol);
+	}
+	catch (const std::exception &error)
+	{
+		logger().error("Solve failed: {}", error.what());
+		if (elastic)
+		{
+			try
+			{
+				elastic->save_last_accepted_result();
+			}
+			catch (const std::exception &output_error)
+			{
+				logger().error("Could not export last accepted result: {}", output_error.what());
+			}
+		}
+		return EXIT_FAILURE;
+	}
 
 	state.variational_formulation->compute_errors(sol);
 

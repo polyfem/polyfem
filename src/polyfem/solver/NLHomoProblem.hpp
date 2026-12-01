@@ -50,7 +50,6 @@ namespace polyfem::solver
 					  int dimension);
 		virtual ~NLHomoProblem() = default;
 
-		double value(const TVector &x) override;
 		void gradient(const TVector &x, TVector &gradv) override;
 		void hessian(const TVector &x, THessian &hessian) override;
 
@@ -93,6 +92,7 @@ namespace polyfem::solver
 		bool has_symmetry_constraint() const { return only_symmetric; }
 
 	private:
+		double energy(const TVector &x, EnergyComponents *components) override;
 		void init_projection();
 		Eigen::MatrixXd constraint_grad() const;
 

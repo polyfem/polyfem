@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 
 #include "Form.hpp"
@@ -69,6 +70,7 @@ namespace polyfem::solver
 					const unsigned conservative_max_iter = 100000);
 
 		std::string name() const override { return "elastic"; }
+		std::string energy_name() const override { return assembler_.name(); }
 
 		/// @brief Allow known zeros of det J at element corners (see
 		/// utils::read_degenerate_edges for the file format). Requires a
@@ -121,6 +123,15 @@ namespace polyfem::solver
 		/// is no longer finite and the line search backs away from it.
 		/// @return True if the step is inversion free
 		bool is_step_acceptable(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
+
+		/// Called with the current solution, rejected trial, element, witness depth, and solve time.
+		using StaticRejectionCallback = std::function<void(const Eigen::VectorXd &, const Eigen::VectorXd &, int, int, double)>;
+		void set_static_rejection_callback(StaticRejectionCallback callback)
+		{
+			static_rejection_callback_ = std::move(callback);
+		}
+		void line_search_failed_after_rejection() override;
+		void line_search_end() override { static_rejection_.reset(); }
 
 		/// @brief Update time-dependent fields
 		/// @param t Current time
@@ -261,5 +272,14 @@ namespace polyfem::solver
 		mutable long static_check_calls_ = 0;
 		mutable long continuous_check_calls_ = 0;
 		mutable long static_check_rejections_ = 0;
+		struct StaticRejection
+		{
+			Eigen::VectorXd current;
+			Eigen::VectorXd trial;
+			int element;
+			int witness_depth;
+		};
+		StaticRejectionCallback static_rejection_callback_;
+		mutable std::optional<StaticRejection> static_rejection_;
 	};
 } // namespace polyfem::solver

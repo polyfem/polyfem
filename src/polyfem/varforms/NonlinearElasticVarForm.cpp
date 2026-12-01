@@ -57,6 +57,66 @@ namespace polyfem::varform
 		contact_dhat_was_explicit_ = contact_dhat_was_explicit;
 	}
 
+	void NonlinearElasticVarForm::save_last_accepted_result() const
+	{
+		if (!solve_data_.nl_problem)
+			return;
+		const auto &accepted = solve_data_.nl_problem->last_accepted_iterate();
+		if (!accepted || accepted->solution.size() == 0)
+			return;
+
+		const auto space = output_space();
+		const auto opts = export_options(space);
+		const Eigen::MatrixXd solution = accepted->solution;
+		const std::string solution_path = resolve_output_path("last_accepted_solution.txt");
+		if (save_solution_matrix(solution_path, solution, opts.reorder_output))
+			logger().info("Saved last accepted solution at t={} to {}", accepted->time, solution_path);
+		else
+			logger().error("Could not write last accepted solution to {}", solution_path);
+
+		ensure_output_sampler();
+		output_geometry_.save_vtu(
+			resolve_output_path("last_accepted.vtu"), space,
+			output_field_function(solution, opts), accepted->time, problem->is_time_dependent() ? dt : 1.0, opts);
+	}
+
+	void NonlinearElasticVarForm::save_static_rejection(
+		const Eigen::MatrixXd &current, const Eigen::MatrixXd &trial,
+		const int element, const int witness_depth, const double time)
+	{
+		auto space = output_space();
+		space.collision_mesh = nullptr;
+		auto opts = export_options(space);
+		opts.fields = {"solution"};
+		opts.volume = true;
+		opts.surface = opts.wire = opts.points = opts.sol_on_grid = false;
+
+		const std::filesystem::path directory = resolve_output_path(fmt::format("static_check_failure_{:04d}", ++static_rejection_exports_));
+		std::filesystem::create_directories(directory);
+		ensure_output_sampler();
+		const double step_dt = problem->is_time_dependent() ? dt : 1.0;
+		const auto save = [&](const char *stem, const Eigen::MatrixXd &solution) {
+			save_solution_matrix((directory / (std::string(stem) + "_solution.txt")).string(), solution, opts.reorder_output);
+			const auto displacement = output_field_function(solution, opts);
+			const auto fields = [&, element](const io::OutputSample &sample) {
+				auto result = displacement(sample);
+				if (element >= 0 && sample.element_ids.size() <= sample.points.rows())
+				{
+					Eigen::MatrixXd mask = Eigen::MatrixXd::Zero(sample.points.rows(), 1);
+					mask.topRows(sample.element_ids.size()) = (sample.element_ids.array() == element).cast<double>().matrix();
+					result.push_back({"rejected_element", std::move(mask), io::OutputField::Association::Point});
+				}
+				return result;
+			};
+			output_geometry_.save_vtu(
+				(directory / (std::string(stem) + ".vtu")).string(), space, fields, time, step_dt, opts);
+		};
+		logger().info("Exporting static Jacobian line-search failure at element {} (witness depth {}, t={}) to {}",
+					  element, witness_depth, time, directory.string());
+		save("accepted", current);
+		save("rejected", trial);
+	}
+
 	void NonlinearElasticVarForm::reset()
 	{
 		ElasticVarForm::reset();
@@ -72,6 +132,7 @@ namespace polyfem::varform
 		damping_assembler_ = nullptr;
 		damping_prev_assembler_ = nullptr;
 		contact_dhat_was_explicit_ = false;
+		static_rejection_exports_ = 0;
 	}
 
 	bool NonlinearElasticVarForm::has_macro_strain() const
@@ -1041,6 +1102,8 @@ namespace polyfem::varform
 			homo_problem->add_form(solve_data_.strain_al_lagr_form);
 
 		solve_data_.nl_problem = homo_problem;
+		if (solve_diagnostics_enabled_)
+			homo_problem->track_accepted_iterates();
 		const Eigen::VectorXd initial_reduced = Eigen::VectorXd::Zero(
 			homo_problem->reduced_size() + homo_problem->macro_reduced_size());
 		homo_problem->init(initial_reduced);
@@ -1205,6 +1268,8 @@ namespace polyfem::varform
 			ndof, t, forms, solve_data_.al_form,
 			polysolve::linear::Solver::create(args["solver"]["linear"], logger()),
 			characteristic_length, characteristic_force_density, pure_mass_, mesh_->dimension());
+		if (solve_diagnostics_enabled_)
+			solve_data_.nl_problem->track_accepted_iterates();
 		solve_data_.nl_problem->init(sol);
 		solve_data_.nl_problem->update_quantities(t, sol);
 
@@ -1288,6 +1353,11 @@ namespace polyfem::varform
 		// Initialize nonlinear problems
 
 		init_forms(args, mesh_->dimension(), sol, t);
+		if (solve_diagnostics_enabled_)
+			solve_data_.elastic_form->set_static_rejection_callback(
+				[this](const Eigen::VectorXd &current, const Eigen::VectorXd &trial, int element, int witness_depth, double time) {
+					save_static_rejection(current, trial, element, witness_depth, time);
+				});
 
 		if (pure_mass_.size() == 0)
 			pure_mass_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
