@@ -123,60 +123,25 @@ namespace polyfem::assembler
 		return res;
 	}
 
-	void InversionBarrier::assign_stress_tensor(
-		const OutputData &data,
-		const int all_size,
-		const ElasticityTensorType &type,
-		Eigen::MatrixXd &all,
-		const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const
+	bool InversionBarrier::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
+												 const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 	{
-		const auto &displacement = data.fun;
 		const auto &local_pts = data.local_pts;
-		const auto &bs = data.bs;
-		const auto &gbs = data.gbs;
-		const auto el_id = data.el_id;
 		const auto t = data.t;
-
-		Eigen::MatrixXd displacement_grad(size(), size());
-
-		assert(displacement.cols() == 1);
-
-		all.resize(local_pts.rows(), all_size);
-
-		ElementAssemblyValues vals;
-		vals.compute(el_id, size() == 3, local_pts, bs, gbs);
-		const auto I = Eigen::MatrixXd::Identity(size(), size());
-
-		for (long p = 0; p < local_pts.rows(); ++p)
-		{
-			compute_diplacement_grad(size(), bs, vals, local_pts, p, displacement, displacement_grad);
-
-			const Eigen::MatrixXd def_grad = I + displacement_grad;
-			if (type == ElasticityTensorType::F)
-			{
-				all.row(p) = fun(def_grad);
-				continue;
-			}
-
-			const double J = polyfem::utils::determinant(def_grad);
-			const double JBarrierThreshold = JBarrierThreshold_(local_pts.row(p), t, vals.element_id);
-
-			Eigen::MatrixXd delJ_delF, del2J_delF2;
-			jacobian_cofactor_derivatives(def_grad, size(), delJ_delF, del2J_delF2);
-
-			double lambda, mu;
-			params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
-
-			// PK1-like stress dW/dF; convert to the requested tensor type via def_grad.
-			Eigen::MatrixXd stress_tensor = mu * barrier<double>::first_derivatives(J, JBarrierThreshold) * delJ_delF;
-			if (type == ElasticityTensorType::CAUCHY)
-				stress_tensor = (stress_tensor * def_grad.transpose()) / J;
-			else if (type == ElasticityTensorType::PK2)
-				stress_tensor = def_grad.inverse() * stress_tensor;
-			// else: PK1, already in the right form.
-
-			all.row(p) = fun(stress_tensor);
-		}
+		const auto &def_grad = output.deformation();
+		const double J = polyfem::utils::determinant(def_grad);
+		const double threshold = JBarrierThreshold_(local_pts.row(p), t, vals.element_id);
+		double lambda, mu;
+		params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
+		if (output.needs_energy)
+			output.energy = mu * barrier<double>::value(J, threshold);
+		if (!output.needs_stress)
+			return true;
+		Eigen::MatrixXd delJ_delF, del2J_delF2;
+		jacobian_cofactor_derivatives(def_grad, size(), delJ_delF, del2J_delF2);
+		output.native = mu * barrier<double>::first_derivatives(J, threshold) * delJ_delF;
+		output.native_type = ElasticityTensorType::PK1;
+		return true;
 	}
 
 	double InversionBarrier::compute_energy(const NonLinearAssemblerData &data) const
@@ -266,65 +231,66 @@ namespace polyfem::assembler
 		return Eigen::Map<const Eigen::VectorXd>(G_T.data(), G_T.size());
 	}
 
-	Eigen::MatrixXd InversionBarrier::assemble_hessian(const NonLinearAssemblerData &data) const
+	void InversionBarrier::assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &result) const
 	{
-		const int dim = size();
-		const int n_basis = data.vals.basis_values.size();
-		const int N = n_basis * dim;
+		result.resize(data.vals.basis_values.size() * size(), data.vals.basis_values.size() * size());
+		result.visit([&](auto &H) {
+			H.setZero();
+			const int dim = size();
+			const int n_basis = data.vals.basis_values.size();
+			const int N = n_basis * dim;
 
-		Eigen::MatrixXd H = Eigen::MatrixXd::Zero(N, N);
+			Eigen::VectorXd jacs;
+			if (use_robust_jacobian)
+				jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
 
-		Eigen::VectorXd jacs;
-		if (use_robust_jacobian)
-			jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
-
-		Eigen::MatrixXd local_disp(n_basis, dim);
-		local_disp.setZero();
-		for (int i = 0; i < n_basis; ++i)
-			for (const auto &g : data.vals.basis_values[i].global)
-				for (int d = 0; d < dim; ++d)
-					local_disp(i, d) += g.val * data.x(g.index * dim + d);
-
-		const int n_pts = data.da.size();
-		for (long p = 0; p < n_pts; ++p)
-		{
-			Eigen::MatrixXd grad(n_basis, dim);
+			Eigen::MatrixXd local_disp(n_basis, dim);
+			local_disp.setZero();
 			for (int i = 0; i < n_basis; ++i)
-				grad.row(i) = data.vals.basis_values[i].grad.row(p);
+				for (const auto &g : data.vals.basis_values[i].global)
+					for (int d = 0; d < dim; ++d)
+						local_disp(i, d) += g.val * data.x(g.index * dim + d);
 
-			const Eigen::MatrixXd jac_it = data.vals.jac_it[p];
-			const Eigen::MatrixXd delF_delU = grad * jac_it;
-
-			const Eigen::MatrixXd def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(dim, dim);
-
-			const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
-			const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
-
-			Eigen::MatrixXd delJ_delF, del2J_delF2;
-			jacobian_cofactor_derivatives(def_grad, dim, delJ_delF, del2J_delF2);
-
-			double lambda, mu;
-			params_.lambda_mu(data.vals.quadrature.points.row(p), data.vals.val.row(p), data.t, data.vals.element_id, lambda, mu);
-
-			const Eigen::Map<const Eigen::VectorXd> g_j(delJ_delF.data(), delJ_delF.size());
-
-			const Eigen::MatrixXd hessian_temp = mu * barrier<double>::first_derivatives(J, JBarrierThreshold) * del2J_delF2
-												 + mu * barrier<double>::second_derivatives(J, JBarrierThreshold) * (g_j * g_j.transpose());
-
-			Eigen::MatrixXd delF_delU_tensor = Eigen::MatrixXd::Zero(dim * dim, N);
-			for (int i = 0; i < n_basis; ++i)
+			const int n_pts = data.da.size();
+			for (long p = 0; p < n_pts; ++p)
 			{
-				for (int j = 0; j < dim; ++j)
-				{
-					Eigen::MatrixXd temp = Eigen::MatrixXd::Zero(dim, dim);
-					temp.row(j) = delF_delU.row(i);
-					delF_delU_tensor.col(i * dim + j) = Eigen::Map<const Eigen::VectorXd>(temp.data(), temp.size());
-				}
-			}
+				Eigen::MatrixXd grad(n_basis, dim);
+				for (int i = 0; i < n_basis; ++i)
+					grad.row(i) = data.vals.basis_values[i].grad.row(p);
 
-			H += (delF_delU_tensor.transpose() * hessian_temp * delF_delU_tensor) * data.da(p);
-		}
-		return H;
+				const Eigen::MatrixXd jac_it = data.vals.jac_it[p];
+				const Eigen::MatrixXd delF_delU = grad * jac_it;
+
+				const Eigen::MatrixXd def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(dim, dim);
+
+				const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
+				const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
+
+				Eigen::MatrixXd delJ_delF, del2J_delF2;
+				jacobian_cofactor_derivatives(def_grad, dim, delJ_delF, del2J_delF2);
+
+				double lambda, mu;
+				params_.lambda_mu(data.vals.quadrature.points.row(p), data.vals.val.row(p), data.t, data.vals.element_id, lambda, mu);
+
+				const Eigen::Map<const Eigen::VectorXd> g_j(delJ_delF.data(), delJ_delF.size());
+
+				const Eigen::MatrixXd hessian_temp = mu * barrier<double>::first_derivatives(J, JBarrierThreshold) * del2J_delF2
+													 + mu * barrier<double>::second_derivatives(J, JBarrierThreshold) * (g_j * g_j.transpose());
+
+				Eigen::MatrixXd delF_delU_tensor = Eigen::MatrixXd::Zero(dim * dim, N);
+				for (int i = 0; i < n_basis; ++i)
+				{
+					for (int j = 0; j < dim; ++j)
+					{
+						Eigen::MatrixXd temp = Eigen::MatrixXd::Zero(dim, dim);
+						temp.row(j) = delF_delU.row(i);
+						delF_delU_tensor.col(i * dim + j) = Eigen::Map<const Eigen::VectorXd>(temp.data(), temp.size());
+					}
+				}
+
+				H += (delF_delU_tensor.transpose() * hessian_temp * delF_delU_tensor) * data.da(p);
+			}
+		});
 	}
 
 	std::map<std::string, Assembler::ParamFunc> InversionBarrier::parameters() const

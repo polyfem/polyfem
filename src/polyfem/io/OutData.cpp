@@ -1,6 +1,9 @@
 #include "OutData.hpp"
 
 #include <algorithm>
+#include <tuple>
+#include <utility>
+
 #include <array>
 #include <map>
 #include <set>
@@ -57,6 +60,27 @@
 
 namespace polyfem::io
 {
+	namespace
+	{
+		template <typename... MeshData>
+		void write_output_mesh(OutGeometryData::WriteJobs *writes,
+							   const std::shared_ptr<paraviewo::ParaviewWriter> &writer,
+							   const std::string &path, MeshData &&...mesh_data)
+		{
+			auto write = [writer, path, data = std::make_tuple(std::forward<MeshData>(mesh_data)...)] {
+				std::apply([&](const auto &...geometry) {
+					if (!writer->write_mesh(path, geometry...))
+						log_and_throw_error("Unable to write output mesh {}", path);
+				},
+						   data);
+			};
+			if (writes)
+				writes->emplace_back(std::move(write));
+			else
+				write();
+		}
+	} // namespace
+
 	bool OutputFieldOptions::export_field(const std::string &field) const
 	{
 		return fields.empty() || std::find(fields.begin(), fields.end(), field) != fields.end();
@@ -446,6 +470,13 @@ namespace polyfem::io
 		const int sampling_order)
 	{
 		assert(!mesh.is_volume());
+		if (mesh.has_poly())
+		{
+			logger().warn("Sampled 2D collision mesh requires triangle or quadrilateral elements; falling back to the standard boundary extraction");
+			extract_boundary_mesh(mesh, n_bases, bases, total_local_boundary,
+								  node_positions, boundary_edges, boundary_triangles, displacement_map_entries);
+			return;
+		}
 		if (sampling_order > 0)
 		{
 			displacement_map_entries.clear();
@@ -457,6 +488,8 @@ namespace polyfem::io
 			{
 				const int el = lb.element_id();
 				const auto &b = bases[el];
+				if (b.bases.empty())
+					continue;
 				Eigen::MatrixXd ref_nodes;
 				if (mesh.is_simplex(el))
 					autogen::p_nodes_2d(b.bases.front().order(), ref_nodes);
@@ -471,10 +504,9 @@ namespace polyfem::io
 						continue;
 					const auto nodes = b.local_nodes_for_primitive(eid, mesh);
 					const int first = nodes(0), last = nodes(nodes.size() - 1);
-					const auto &g0 = b.bases[first].global();
-					const auto &g1 = b.bases[last].global();
-					if (g0.size() != 1 || g1.size() != 1)
-						log_and_throw_error("Upsampled 2D collision mesh requires independent edge endpoints.");
+					// Corner identity is topological even when its basis depends on multiple DOFs.
+					const int v0 = mesh.face_vertex(el, first);
+					const int v1 = mesh.face_vertex(el, last);
 					Eigen::MatrixXd points(sampling_order + 1, 2), positions;
 					for (int i = 0; i <= sampling_order; ++i)
 					{
@@ -488,9 +520,9 @@ namespace polyfem::io
 					for (int i = 0; i <= sampling_order; ++i)
 					{
 						// Share corners topologically, not by coordinate tolerance.
-						const std::array<int, 3> key = i == 0 ? std::array<int, 3>{{0, g0.front().index, 0}}
-							: i == sampling_order ? std::array<int, 3>{{0, g1.front().index, 0}}
-							: std::array<int, 3>{{1, eid, i}};
+						const std::array<int, 3> key = i == 0                ? std::array<int, 3>{{0, v0, 0}}
+													   : i == sampling_order ? std::array<int, 3>{{0, v1, 0}}
+																			 : std::array<int, 3>{{1, eid, i}};
 						const auto [it, inserted] = sample_ids.emplace(key, int(vertices.size()));
 						const int row = it->second;
 						if (inserted)
@@ -521,7 +553,7 @@ namespace polyfem::io
 		}
 
 		extract_boundary_mesh(mesh, n_bases, bases, total_local_boundary,
-			node_positions, boundary_edges, boundary_triangles, displacement_map_entries);
+							  node_positions, boundary_edges, boundary_triangles, displacement_map_entries);
 
 		// Keep the nodal boundary connectivity, but evaluate the FE field at
 		// those reference nodes instead of treating its coefficients as values.
@@ -530,6 +562,8 @@ namespace polyfem::io
 		{
 			const int el = lb.element_id();
 			const auto &b = bases[el];
+			if (b.bases.empty())
+				continue;
 			Eigen::MatrixXd points, positions;
 			if (mesh.is_simplex(el))
 				autogen::p_nodes_2d(b.bases.front().order(), points);
@@ -1554,6 +1588,8 @@ namespace polyfem::io
 			for (const LocalBoundary &lb : total_local_boundary)
 			{
 				const basis::ElementBases &b = bases[lb.element_id()];
+				if (b.bases.empty())
+					continue;
 
 				for (int j = 0; j < lb.size(); ++j)
 				{
@@ -2346,7 +2382,7 @@ namespace polyfem::io
 		const double dt,
 		const ExportOptions &opts,
 		paraviewo::VTMWriter &vtm,
-		const std::string &block_prefix) const
+		const std::string &block_prefix, WriteJobs *writes) const
 	{
 		if (!space.mesh)
 		{
@@ -2368,27 +2404,27 @@ namespace polyfem::io
 
 		if (opts.volume)
 		{
-			save_volume(base_path + opts.file_extension(), space, output_fields, t, dt, opts);
+			save_volume(base_path + opts.file_extension(), space, output_fields, t, dt, opts, writes);
 		}
 
 		if (opts.surface)
 		{
-			save_surface(base_path + "_surf" + opts.file_extension(), space, output_fields, t, dt, opts);
+			save_surface(base_path + "_surf" + opts.file_extension(), space, output_fields, t, dt, opts, writes);
 		}
 
 		if (save_contact)
 		{
-			save_contact_surface(base_path + "_surf" + opts.file_extension(), space, output_fields, t, dt, opts);
+			save_contact_surface(base_path + "_surf" + opts.file_extension(), space, output_fields, t, dt, opts, writes);
 		}
 
 		if (opts.wire)
 		{
-			save_wire(base_path + "_wire" + opts.file_extension(), space, output_fields, t, opts);
+			save_wire(base_path + "_wire" + opts.file_extension(), space, output_fields, t, opts, writes);
 		}
 
 		if (opts.points)
 		{
-			save_points(base_path + "_points" + opts.file_extension(), space, output_fields, opts);
+			save_points(base_path + "_points" + opts.file_extension(), space, output_fields, opts, writes);
 		}
 
 		const auto block_name = [&block_prefix](const std::string &name) {
@@ -2412,7 +2448,7 @@ namespace polyfem::io
 		const OutputFieldFunction &output_fields,
 		const double t,
 		const double dt,
-		const ExportOptions &opts) const
+		const ExportOptions &opts, WriteJobs *writes) const
 	{
 		if (!space.mesh || !space.geometry_bases)
 			return;
@@ -2571,9 +2607,9 @@ namespace polyfem::io
 		}
 
 		if (elements.empty())
-			writer.write_mesh(path, points, tets, mesh.is_volume() ? CellType::Tetrahedron : CellType::Triangle);
+			write_output_mesh(writes, tmpw, path, std::move(points), std::move(tets), mesh.is_volume() ? CellType::Tetrahedron : CellType::Triangle);
 		else
-			writer.write_mesh(path, points, elements);
+			write_output_mesh(writes, tmpw, path, std::move(points), std::move(elements));
 	}
 
 	void OutGeometryData::save_surface(
@@ -2582,7 +2618,7 @@ namespace polyfem::io
 		const OutputFieldFunction &output_fields,
 		const double t,
 		const double dt_in,
-		const ExportOptions &opts) const
+		const ExportOptions &opts, WriteJobs *writes) const
 	{
 		if (!space.mesh || !space.geometry_bases || !space.total_local_boundary)
 			return;
@@ -2644,7 +2680,7 @@ namespace polyfem::io
 		sample.time = t;
 		sample.dt = dt_in;
 		add_output_fields(writer, sample, output_fields);
-		writer.write_mesh(export_surface, boundary_vis_vertices, boundary_vis_elements, mesh.is_volume() ? CellType::Triangle : CellType::Line);
+		write_output_mesh(writes, tmpw, export_surface, std::move(boundary_vis_vertices), std::move(boundary_vis_elements), mesh.is_volume() ? CellType::Triangle : CellType::Line);
 	}
 
 	void OutGeometryData::save_contact_surface(
@@ -2653,7 +2689,7 @@ namespace polyfem::io
 		const OutputFieldFunction &output_fields,
 		const double t,
 		const double dt_in,
-		const ExportOptions &opts) const
+		const ExportOptions &opts, WriteJobs *writes) const
 	{
 		if (!space.collision_mesh)
 			return;
@@ -2680,11 +2716,11 @@ namespace polyfem::io
 		const std::filesystem::path surface_path(export_surface);
 		const std::string contact_path =
 			(surface_path.parent_path() / (surface_path.stem().string() + "_contact" + surface_path.extension().string())).string();
-		writer.write_mesh(
-			contact_path,
-			collision_mesh.rest_positions(),
-			collision_mesh.dim() == 3 ? collision_mesh.faces() : collision_mesh.edges(),
-			collision_mesh.dim() == 3 ? CellType::Triangle : CellType::Line);
+		write_output_mesh(writes, tmpw,
+						  contact_path,
+						  collision_mesh.rest_positions(),
+						  collision_mesh.dim() == 3 ? collision_mesh.faces() : collision_mesh.edges(),
+						  collision_mesh.dim() == 3 ? CellType::Triangle : CellType::Line);
 	}
 
 	void OutGeometryData::save_wire(
@@ -2692,7 +2728,7 @@ namespace polyfem::io
 		const OutputSpace &space,
 		const OutputFieldFunction &output_fields,
 		const double t,
-		const ExportOptions &opts) const
+		const ExportOptions &opts, WriteJobs *writes) const
 	{
 		if (!space.mesh || !space.geometry_bases)
 			return;
@@ -2735,14 +2771,14 @@ namespace polyfem::io
 		sample.time = t;
 		add_output_fields(writer, sample, output_fields);
 
-		writer.write_mesh(name, points, edges, CellType::Line);
+		write_output_mesh(writes, tmpw, name, std::move(points), std::move(edges), CellType::Line);
 	}
 
 	void OutGeometryData::save_points(
 		const std::string &path,
 		const OutputSpace &space,
 		const OutputFieldFunction &output_fields,
-		const ExportOptions &opts) const
+		const ExportOptions &opts, WriteJobs *writes) const
 	{
 		if (!space.mesh || !space.dirichlet_nodes || !space.dirichlet_nodes_position)
 			return;
@@ -2759,7 +2795,7 @@ namespace polyfem::io
 		for (int i = 0; i < dirichlet_nodes_position.size(); ++i)
 		{
 			const int n_id = dirichlet_nodes[i];
-			const auto s_id = mesh.get_node_id(n_id);
+			const int s_id = space.mesh_nodes ? space.mesh_nodes->node_tag(n_id) : -1;
 			if (s_id > 0)
 			{
 				b_sidesets(i) = s_id;
@@ -2789,7 +2825,7 @@ namespace polyfem::io
 		sample.domain = OutputSample::Domain::Points;
 		sample.cell_count = static_cast<int>(cells.size());
 		add_output_fields(writer, sample, output_fields);
-		writer.write_mesh(path, points, cells);
+		write_output_mesh(writes, tmpw, path, std::move(points), std::move(cells));
 	}
 
 	void OutGeometryData::save_pvd(

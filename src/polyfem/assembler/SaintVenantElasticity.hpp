@@ -19,7 +19,7 @@ namespace polyfem::assembler
 
 		double compute_energy(const NonLinearAssemblerData &data) const override;
 		Eigen::VectorXd assemble_gradient(const NonLinearAssemblerData &data) const override;
-		Eigen::MatrixXd assemble_hessian(const NonLinearAssemblerData &data) const override;
+		void assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &hessian) const override;
 
 		VectorNd compute_rhs(const AutodiffHessianPt &pt) const override;
 
@@ -34,11 +34,8 @@ namespace polyfem::assembler
 		bool allow_inversion() const override { return true; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
-		void assign_stress_tensor(const OutputData &data,
-								  const int all_size,
-								  const ElasticityTensorType &type,
-								  Eigen::MatrixXd &all,
-								  const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const override;
+		bool compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
+								   Eigen::Index point, const MatrixNd &displacement_gradient, OutputStress &stress) const override;
 
 	private:
 		ElasticityTensor elasticity_tensor_;

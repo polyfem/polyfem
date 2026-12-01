@@ -85,11 +85,11 @@ namespace polyfem
 				[&](const NonLinearAssemblerData &data) { return compute_energy_aux<DScalar1<double, Eigen::VectorXd>>(data); });
 		}
 
-		Eigen::MatrixXd LinearElasticity::assemble_hessian(const NonLinearAssemblerData &data) const
+		void LinearElasticity::assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &hessian) const
 		{
 			const int n_bases = data.vals.basis_values.size();
-			return polyfem::hessian_from_energy(
-				size(), n_bases, data,
+			polyfem::hessian_from_energy(
+				size(), n_bases, data, hessian,
 				[&](const NonLinearAssemblerData &data) { return compute_energy_aux<DScalar2<double, Eigen::Matrix<double, 6, 1>, Eigen::Matrix<double, 6, 6>>>(data); },
 				[&](const NonLinearAssemblerData &data) { return compute_energy_aux<DScalar2<double, Eigen::Matrix<double, 8, 1>, Eigen::Matrix<double, 8, 8>>>(data); },
 				[&](const NonLinearAssemblerData &data) { return compute_energy_aux<DScalar2<double, Eigen::Matrix<double, 12, 1>, Eigen::Matrix<double, 12, 12>>>(data); },
@@ -175,50 +175,20 @@ namespace polyfem
 			}
 		}
 
-		void LinearElasticity::assign_stress_tensor(
-			const OutputData &data,
-			const int all_size,
-			const ElasticityTensorType &type,
-			Eigen::MatrixXd &all,
-			const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const
+		bool LinearElasticity::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
+													 const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 		{
-			const auto &displacement = data.fun;
 			const auto &local_pts = data.local_pts;
-			const auto &bs = data.bs;
-			const auto &gbs = data.gbs;
-			const auto el_id = data.el_id;
 			const auto t = data.t;
-
-			all.resize(local_pts.rows(), all_size);
-			assert(displacement.cols() == 1);
-
-			Eigen::MatrixXd displacement_grad(size(), size());
-
-			ElementAssemblyValues vals;
-			vals.compute(el_id, size() == 3, local_pts, bs, gbs);
-
-			for (long p = 0; p < local_pts.rows(); ++p)
-			{
-				compute_diplacement_grad(size(), bs, vals, local_pts, p, displacement, displacement_grad);
-
-				if (type == ElasticityTensorType::F)
-				{
-					all.row(p) = fun(displacement_grad + Eigen::MatrixXd::Identity(size(), size()));
-					continue;
-				}
-
-				double lambda, mu;
-				params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
-
-				const Eigen::MatrixXd strain = (displacement_grad + displacement_grad.transpose()) / 2;
-				Eigen::MatrixXd stress = 2 * mu * strain + lambda * strain.trace() * Eigen::MatrixXd::Identity(size(), size());
-				if (type == ElasticityTensorType::PK1)
-					stress = pk1_from_cauchy(stress, displacement_grad + Eigen::MatrixXd::Identity(size(), size()));
-				else if (type == ElasticityTensorType::PK2)
-					stress = pk2_from_cauchy(stress, displacement_grad + Eigen::MatrixXd::Identity(size(), size()));
-
-				all.row(p) = fun(stress);
-			}
+			double lambda, mu;
+			params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
+			const MatrixNd strain = (displacement_grad + displacement_grad.transpose()) / 2;
+			if (output.needs_energy)
+				output.energy = mu * (strain.transpose() * strain).trace() + lambda / 2 * strain.trace() * strain.trace();
+			if (!output.needs_stress)
+				return true;
+			output.native = 2 * mu * strain + lambda * strain.trace() * MatrixNd::Identity(size(), size());
+			return true;
 		}
 
 		Eigen::Matrix<AutodiffScalarGrad, Eigen::Dynamic, 1, 0, 3, 1> LinearElasticity::kernel(const int dim, const AutodiffGradPt &r, const AutodiffScalarGrad &) const

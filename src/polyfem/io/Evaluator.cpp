@@ -290,11 +290,8 @@ namespace polyfem::io
 			if (avg_tensor.empty())
 			{
 				avg_tensor.resize(tmp_t.size());
-				for (auto &m : avg_tensor)
-				{
-					m.resize(n_bases, actual_dim * actual_dim);
-					m.setZero();
-				}
+				for (int k = 0; k < tmp_t.size(); ++k)
+					avg_tensor[k].setZero(n_bases, tmp_t[k].second.cols());
 			}
 
 			for (int k = 0; k < tmp_s.size(); ++k)
@@ -353,7 +350,7 @@ namespace polyfem::io
 		for (int k = 0; k < tmp_t.size(); ++k)
 		{
 			result_tensor[k].first = tmp_t[k].first;
-			interpolate_function(mesh, actual_dim * actual_dim, bases, disc_orders, disc_ordersq, polys, polys_3d, sampler, n_points,
+			interpolate_function(mesh, static_cast<int>(avg_tensor[k].cols()), bases, disc_orders, disc_ordersq, polys, polys_3d, sampler, n_points,
 								 utils::flatten(avg_tensor[k]), result_tensor[k].second, use_sampler, boundary_only);
 		}
 	}
@@ -684,6 +681,43 @@ namespace polyfem::io
 			result.block(index, 0, local_res.rows(), actual_dim) = local_res;
 			index += local_res.rows();
 		}
+	}
+
+	StiffnessMatrix Evaluator::build_interpolation_matrix(
+		const int n_bases,
+		const std::vector<basis::ElementBases> &bases,
+		const Eigen::MatrixXd &local_points,
+		const Eigen::VectorXi &element_ids)
+	{
+		assert(local_points.rows() == element_ids.size());
+		std::vector<Eigen::Triplet<double>> entries;
+		entries.reserve(local_points.rows());
+		std::vector<assembler::AssemblyValues> values;
+		for (int begin = 0; begin < element_ids.size();)
+		{
+			const int element = element_ids(begin);
+			int end = begin + 1;
+			while (end < element_ids.size() && element_ids(end) == element)
+				++end;
+			if (element >= 0)
+			{
+				const auto &bs = bases[element];
+				values.resize(bs.bases.size());
+				bs.evaluate_bases(local_points.middleRows(begin, end - begin), values);
+				for (int j = 0; j < bs.bases.size(); ++j)
+					for (const auto &global : bs.bases[j].global())
+						for (int row = begin; row < end; ++row)
+						{
+							const double weight = global.val * values[j].val(row - begin);
+							if (weight != 0)
+								entries.emplace_back(row, global.index, weight);
+						}
+			}
+			begin = end;
+		}
+		StiffnessMatrix interpolation(local_points.rows(), n_bases);
+		interpolation.setFromTriplets(entries.begin(), entries.end());
+		return interpolation;
 	}
 
 	void Evaluator::interpolate_at_local_vals(
@@ -1094,7 +1128,7 @@ namespace polyfem::io
 				for (int k = 0; k < tmp_t.size(); ++k)
 				{
 					result[k].first = tmp_t[k].first;
-					result[k].second.resize(n_points, actual_dim * actual_dim);
+					result[k].second.setZero(n_points, tmp_t[k].second.cols());
 				}
 			}
 
