@@ -1,5 +1,6 @@
 #pragma once
 #include <limits>
+#include <optional>
 
 #include <polyfem/solver/FullNLProblem.hpp>
 #include <polyfem/solver/forms/lagrangian/AugmentedLagrangianForm.hpp>
@@ -44,7 +45,6 @@ namespace polyfem::solver
 		// Structural equalities remain eliminated even in the AL phase.
 		void set_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
 		void init(const TVector &x) override;
-		virtual double value(const TVector &x) override;
 		virtual void gradient(const TVector &x, TVector &gradv) override;
 		virtual void hessian(const TVector &x, THessian &hessian) override;
 
@@ -54,6 +54,15 @@ namespace polyfem::solver
 		virtual double max_step_size(const TVector &x0, const TVector &x1) override;
 		void line_search_begin(const TVector &x0, const TVector &x1) override;
 		virtual void post_step(const polysolve::nonlinear::PostStepData &data) override;
+		bool callback(const polysolve::nonlinear::Criteria &state, const TVector &x) override;
+
+		struct AcceptedIterate
+		{
+			TVector solution;
+			double time = 0;
+		};
+		void track_accepted_iterates() { last_accepted_iterate_.emplace(); }
+		const std::optional<AcceptedIterate> &last_accepted_iterate() const { return last_accepted_iterate_; }
 
 		void solution_changed(const TVector &new_x) override;
 
@@ -86,6 +95,8 @@ namespace polyfem::solver
 		virtual double step_norm(const TVector &x, const polysolve::nonlinear::NormType norm_type) const override;
 
 	protected:
+		double energy(const TVector &x, EnergyComponents *components) override;
+
 		const int full_size_; ///< Size of the full problem
 		int reduced_size_;    ///< Size of the reduced problem
 
@@ -142,8 +153,12 @@ namespace polyfem::solver
 		/// experiments/energy_trace: append every form's energy at @p full.
 		void trace_energies(const TVector &full, const TVector &reduced_grad) const;
 		bool adaptive_initialized_ = false;
+		bool bernstein_kappa_initialized_ = false;
 		double adaptive_prev_min_det_ = std::numeric_limits<double>::infinity();
 		void setup_constraints();
 		void update_constraint_values();
+
+	private:
+		std::optional<AcceptedIterate> last_accepted_iterate_;
 	};
 } // namespace polyfem::solver

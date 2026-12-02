@@ -13,6 +13,7 @@ namespace polyfem::solver
 		virtual ~Form() {}
 
 		virtual std::string name() const = 0;
+		virtual std::string energy_name() const { return name(); }
 
 		/// @brief Initialize the form
 		/// @param x Current solution
@@ -86,6 +87,8 @@ namespace polyfem::solver
 		/// changing itself, so the line search can keep backtracking along the
 		/// current direction. Reading it resets it.
 		virtual bool rejection_kept_problem() { return false; }
+
+		virtual void line_search_failed_after_rejection() {}
 
 		/// @brief Initialize variables used during the line search
 		/// @param x0 Current solution

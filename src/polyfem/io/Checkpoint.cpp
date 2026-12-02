@@ -250,7 +250,10 @@ namespace polyfem::io
 			log_and_throw_error(
 				"Unsupported checkpoint schema {} in {}; expected {}.",
 				metadata_.schema_version, path_.string(), CHECKPOINT_SCHEMA_VERSION);
-		if (!(metadata_.dt > 0) || metadata_.step < 0 || metadata_.remaining_steps < 0)
+		const bool has_time = config_.contains("time") && !config_["time"].is_null();
+		const bool static_state = !has_time && metadata_.dt == 0
+								  && metadata_.step == 0 && metadata_.remaining_steps == 0;
+		if (!static_state && (!(metadata_.dt > 0) || metadata_.step < 0 || metadata_.remaining_steps < 0))
 			log_and_throw_error("Checkpoint {} has invalid temporal metadata.", path_.string());
 	}
 

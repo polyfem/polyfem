@@ -1,6 +1,10 @@
 #include "FullNLProblem.hpp"
 #include <polyfem/utils/Logger.hpp>
 
+#include <polysolve/nonlinear/Criteria.hpp>
+
+#include <iterator>
+
 namespace polyfem::solver
 {
 	FullNLProblem::FullNLProblem(const std::vector<std::shared_ptr<Form>> &forms, const bool is_residual)
@@ -110,11 +114,40 @@ namespace polyfem::solver
 
 	double FullNLProblem::value(const TVector &x)
 	{
-		double val = 0;
-		for (auto &f : forms_)
-			if (f->enabled())
-				val += f->value(x);
-		return val;
+		return energy(x, nullptr);
+	}
+
+	double FullNLProblem::energy(const TVector &x, EnergyComponents *components)
+	{
+		return sum_energies(forms_, x, components);
+	}
+
+	double FullNLProblem::sum_energies(const std::vector<std::shared_ptr<Form>> &forms, const TVector &x, EnergyComponents *components, double total)
+	{
+		for (const auto &form : forms)
+		{
+			if (!form->enabled())
+				continue;
+			const double term = form->value(x);
+			total += term;
+			if (components)
+				components->emplace_back(form->energy_name(), term);
+		}
+		return total;
+	}
+
+	bool FullNLProblem::callback(const polysolve::nonlinear::Criteria &state, const TVector &x)
+	{
+		if (!is_residual() && logger().should_log(spdlog::level::debug))
+		{
+			EnergyComponents components;
+			const double total = energy(x, &components);
+			fmt::memory_buffer terms;
+			for (const auto &[name, term] : components)
+				fmt::format_to(std::back_inserter(terms), ", {}={:.12g}", name, term);
+			logger().debug("Energy after iteration {}: total={:.12g}{}", state.iterations, total, fmt::to_string(terms));
+		}
+		return true;
 	}
 
 	void FullNLProblem::gradient(const TVector &x, TVector &grad)
@@ -168,6 +201,13 @@ namespace polyfem::solver
 	{
 		for (auto &f : forms_)
 			f->solution_changed(x);
+	}
+
+	void FullNLProblem::line_search_failed_after_rejection()
+	{
+		for (const auto &form : forms_)
+			if (form->enabled())
+				form->line_search_failed_after_rejection();
 	}
 
 	void FullNLProblem::post_step(const polysolve::nonlinear::PostStepData &data)

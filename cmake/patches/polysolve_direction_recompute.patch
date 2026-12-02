@@ -2,7 +2,7 @@ diff --git a/src/polysolve/nonlinear/Problem.hpp b/src/polysolve/nonlinear/Probl
 index 91edbd3..eaa17b7 100644
 --- a/src/polysolve/nonlinear/Problem.hpp
 +++ b/src/polysolve/nonlinear/Problem.hpp
-@@ -89,6 +89,20 @@ namespace polysolve::nonlinear
+@@ -89,6 +89,23 @@ namespace polysolve::nonlinear
          /// @return Maximum step size.
          virtual double max_step_size(const TVector &x0, const TVector &x1) { return 1; }
  
@@ -19,6 +19,9 @@ index 91edbd3..eaa17b7 100644
 +        /// backtracking along the same direction (as for a non-finite energy)
 +        /// instead of ending. Reading it resets it.
 +        virtual bool rejection_kept_problem() { return false; }
++
++        /// Called when a rejected trial ends the line search in failure.
++        virtual void line_search_failed_after_rejection() {}
 +
          // --- Callbacks ------------------------------------------------------
  
@@ -116,7 +119,7 @@ index b456562..493d1a3 100644
              if (std::isnan(step_size))
                  return NaN;
          }
-@@ -161,6 +170,18 @@ namespace polysolve::nonlinear::line_search
+@@ -161,10 +170,24 @@ namespace polysolve::nonlinear::line_search
  
          const double descent_step_size = step_size;
  
@@ -135,6 +138,12 @@ index b456562..493d1a3 100644
          if (cur_iter >= current_max_step_size_iter() || step_size <= current_min_step_size())
          {
              m_logger.log(is_final_strategy ? spdlog::level::warn : spdlog::level::debug,
+                          "Line search failed to find descent step (f(x)={:g} f(x+αΔx)={:g} α_CCD={:g} α={:g}, ||Δx||={:g}  use_grad_norm={} iter={:d})",
+                          initial_energy, cur_energy, starting_step_size,
+                          step_size, objFunc.step_norm(delta_x, norm_type), use_grad_norm, cur_iter);
++            if (problem_changed)
++                objFunc.line_search_failed_after_rejection();
+             objFunc.solution_changed(x);
 diff --git a/src/polysolve/nonlinear/line_search/LineSearch.hpp b/src/polysolve/nonlinear/line_search/LineSearch.hpp
 index f20e612..8e8fb4b 100644
 --- a/src/polysolve/nonlinear/line_search/LineSearch.hpp

@@ -591,6 +591,7 @@ namespace polyfem::solver
 		// nothing to back away from.
 		if (check_inversion_ != ElementInversionCheck::ConservativeStatic)
 			return true;
+		static_rejection_.reset();
 		validate_rest();
 
 		double check_time = 0;
@@ -610,6 +611,8 @@ namespace polyfem::solver
 
 		++static_check_rejections_;
 		logger().debug("Static Jacobian check rejected step at element {} (witness depth {})", id, witness.depth());
+		if (static_rejection_callback_)
+			static_rejection_ = StaticRejection{x0, x1, id, witness.depth(), quadrature_snapshot(id)};
 
 		// Refine towards the violation, so that energy evaluated at this
 		// configuration samples it and is no longer finite. A rejection that
@@ -666,6 +669,41 @@ namespace polyfem::solver
 		}
 
 		return false;
+	}
+
+	void ElasticForm::set_quadrature_tree(const int e, const utils::Tree &tree)
+	{
+		quadrature_hierarchy_[e] = tree;
+		update_quadrature(e, is_volume_ ? 3 : 2, quadrature_hierarchy_[e], quadrature_order_, bases_[e], geom_bases_[e], ass_vals_cache_);
+	}
+
+	void ElasticForm::line_search_failed_after_rejection()
+	{
+		if (!static_rejection_)
+			return;
+		const auto &rejection = *static_rejection_;
+		try
+		{
+			static_rejection_callback_(rejection, quadrature_snapshot(rejection.element), t_);
+		}
+		catch (const std::exception &error)
+		{
+			logger().error("Could not export the static Jacobian rejection: {}", error.what());
+		}
+	}
+
+	ElasticForm::QuadratureSnapshot ElasticForm::quadrature_snapshot(const int element) const
+	{
+		if (element < 0 || element >= static_cast<int>(bases_.size()))
+			return {};
+
+		ElementAssemblyValues scratch;
+		const auto &vals = ass_vals_cache_.get_or_compute(element, is_volume_, bases_[element], geom_bases_[element], scratch);
+		QuadratureSnapshot snapshot{vals.quadrature, vals.det.array() * vals.quadrature.weights.array(), {}};
+		if (element < static_cast<int>(dir_nodes_.size()))
+			for (const auto &node : dir_nodes_[element])
+				snapshot.limit_directions.emplace(node.q, node.dir);
+		return snapshot;
 	}
 
 	void ElasticForm::post_step(const polysolve::nonlinear::PostStepData &data)

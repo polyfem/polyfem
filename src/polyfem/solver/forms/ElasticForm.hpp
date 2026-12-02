@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 
 #include "Form.hpp"
@@ -69,6 +70,7 @@ namespace polyfem::solver
 					const unsigned conservative_max_iter = 100000);
 
 		std::string name() const override { return "elastic"; }
+		std::string energy_name() const override { return assembler_.name(); }
 
 		/// @brief Allow known zeros of det J at element corners (see
 		/// utils::read_degenerate_edges for the file format). Requires a
@@ -122,6 +124,31 @@ namespace polyfem::solver
 		/// @return True if the step is inversion free
 		bool is_step_acceptable(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
+		struct QuadratureSnapshot
+		{
+			quadrature::Quadrature rule;
+			Eigen::VectorXd integration_weights;
+			std::map<int, Eigen::RowVectorXd> limit_directions;
+		};
+
+		struct StaticRejection
+		{
+			Eigen::VectorXd current;
+			Eigen::VectorXd trial;
+			int element;
+			int witness_depth;
+			QuadratureSnapshot before_refinement;
+		};
+
+		/// Called with the rejection, the retained rule after refinement, and solve time.
+		using StaticRejectionCallback = std::function<void(const StaticRejection &, const QuadratureSnapshot &, double)>;
+		void set_static_rejection_callback(StaticRejectionCallback callback)
+		{
+			static_rejection_callback_ = std::move(callback);
+		}
+		void line_search_failed_after_rejection() override;
+		void line_search_end() override { static_rejection_.reset(); }
+
 		/// @brief Update time-dependent fields
 		/// @param t Current time
 		/// @param x Current solution at time t
@@ -145,6 +172,11 @@ namespace polyfem::solver
 		void post_step(const polysolve::nonlinear::PostStepData &data) override;
 		bool direction_needs_recompute() override;
 		bool rejection_kept_problem() override;
+
+		/// @brief Replace element @p e's quadrature refinement tree and rebuild
+		/// its quadrature (corner rule of the form's order on every leaf). Used by
+		/// BernsteinValidityForm to integrate AMIPS on its certificate leaves.
+		void set_quadrature_tree(const int e, const utils::Tree &tree);
 
 		/// Smallest det F over the live quadrature points, from the same robust
 		/// evaluation as robust AMIPS (ratio of the reference dets of the
@@ -261,5 +293,8 @@ namespace polyfem::solver
 		mutable long static_check_calls_ = 0;
 		mutable long continuous_check_calls_ = 0;
 		mutable long static_check_rejections_ = 0;
+		QuadratureSnapshot quadrature_snapshot(int element) const;
+		StaticRejectionCallback static_rejection_callback_;
+		mutable std::optional<StaticRejection> static_rejection_;
 	};
 } // namespace polyfem::solver

@@ -2,6 +2,8 @@ set(SOURCES
 	autodiff.h
 	AutodiffTypes.hpp
 	Bessel.hpp
+	BernsteinDet.cpp
+	BernsteinDet.hpp
 	BoundarySampler.cpp
 	BoundarySampler.hpp
 	ClipperUtils.cpp

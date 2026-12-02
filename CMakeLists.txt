@@ -407,6 +407,11 @@ if(POLYFEM_TOPLEVEL_PROJECT)
     include(cli11)
     target_link_libraries(${PROJECT_NAME}_bin PUBLIC CLI11::CLI11)
 
+    if(POLYFEM_WITH_MISO)
+        add_executable(polyfem_check_static_step_miso EXCLUDE_FROM_ALL tools/check_static_step_miso.cpp)
+        target_link_libraries(polyfem_check_static_step_miso PRIVATE polyfem::polyfem polyfem::warnings)
+    endif()
+
     if(NOT (${CMAKE_VERSION} VERSION_LESS "3.6.0"))
         set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME}_bin)
     endif()

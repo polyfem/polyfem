@@ -311,6 +311,19 @@ namespace polyfem::utils
 		const Eigen::MatrixXd *rest = nullptr,
 		const DegenerateMesh *degenerate = nullptr);
 
+	enum class StaticJacobianStatus
+	{
+		Valid,
+		Invalid,
+		Inconclusive,
+	};
+
+	/// Run the production MISO static check on one cubic tetrahedron. Rows are
+	/// Lagrange node samples in the order returned by autogen::p_nodes_3d(3).
+	std::pair<StaticJacobianStatus, Tree> check_cubic_tet_static(
+		const Eigen::MatrixXd &rest, const Eigen::MatrixXd &displacement,
+		double threshold, unsigned max_iter);
+
 	/// @brief Rest positions of every element's control points: the nodes of
 	/// order max(displacement, geometry), mapped by the geometry. Compute it
 	/// once (in round-to-nearest) and pass it to the checks below, so they all

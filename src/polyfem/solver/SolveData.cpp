@@ -13,6 +13,8 @@
 #include <polyfem/solver/forms/PressureForm.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
+#include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 #include <polyfem/solver/forms/TangentialAdhesionForm.hpp>
@@ -213,6 +215,49 @@ namespace polyfem::solver
 			n_bases, bases, geom_bases, assembler, ass_vals_cache,
 			t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
 		forms.push_back(elastic_form);
+
+		bernstein_form = nullptr;
+		if (const auto &bv = experiments::settings().bernstein_validity; bv.enabled)
+		{
+			BernsteinValidityForm::Params p;
+			if (bv.mode == "barrier")
+				p.mode = BernsteinValidityForm::Mode::Barrier;
+			else if (bv.mode == "jensen")
+				p.mode = BernsteinValidityForm::Mode::Jensen;
+			else
+				log_and_throw_error("experiments/bernstein_validity/mode must be barrier or jensen, not {}", bv.mode);
+			p.kappa = bv.kappa;
+			p.s_hat = bv.s_hat;
+			p.tau = bv.tau;
+			p.max_depth = bv.max_depth;
+			p.certify_depth = bv.certify_depth;
+			p.rough_ratio = bv.rough_ratio;
+			p.rel_tol = bv.rel_tol;
+			p.refine = bv.refine;
+			p.project_hessian = bv.project_hessian;
+			p.quadrature_order = bv.quadrature_order;
+			p.sync_elastic_quadrature = bv.sync_elastic_quadrature;
+			p.final_check = bv.final_check;
+			p.adaptive_kappa = bv.adaptive_kappa;
+			p.kappa_max = bv.kappa_max;
+			p.kappa_threshold = bv.kappa_threshold;
+			if (bv.leaf_weight != "volume" && bv.leaf_weight != "uniform")
+				log_and_throw_error("bernstein_validity/leaf_weight must be \"volume\" or \"uniform\", not {}", bv.leaf_weight);
+			p.uniform_leaf_weight = bv.leaf_weight == "uniform";
+			if (bv.element_weight != "volume" && bv.element_weight != "mean")
+				log_and_throw_error("bernstein_validity/element_weight must be \"volume\" or \"mean\", not {}", bv.element_weight);
+			p.mean_element_weight = bv.element_weight == "mean";
+			p.diagnostics = bv.diagnostics;
+			bernstein_form = std::make_shared<BernsteinValidityForm>(
+				n_bases, bases, geom_bases, assembler, is_volume, p, elastic_form.get());
+			// Before the elastic form: FullNLProblem::is_step_valid stops at the
+			// first form that rejects, and this one should see the full step.
+			assert(forms.back() == elastic_form);
+			forms.insert(forms.end() - 1, bernstein_form);
+			// The Jensen bound replaces AMIPS: the elastic form stays only to report the quadrature AMIPS.
+			if (p.mode == BernsteinValidityForm::Mode::Jensen)
+				elastic_form->disable();
+		}
 
 		if (rhs_assembler != nullptr)
 		{
@@ -452,8 +497,54 @@ namespace polyfem::solver
 						file.read_int_vector(child("A_triplets/rows")), file.read_int_vector(child("A_triplets/cols")),
 						file.read_double_vector(child("A_triplets/values")), bin, local2global, A, b);
 
-				forms.push_back(std::make_shared<QuadraticPenaltyForm>(A, b, weight));
+				const std::string name = j.value("name", "");
+				forms.push_back(std::make_shared<QuadraticPenaltyForm>(
+					A, b, weight, name.empty() ? fmt::format("quadratic-penalty({})", path) : name));
 			});
+		}
+
+		if (bernstein_form && bernstein_form->params().diagnostics)
+		{
+			std::vector<std::pair<std::string, std::vector<int>>> penalty_dofs;
+			for (const auto &f : forms)
+				if (auto q = std::dynamic_pointer_cast<QuadraticPenaltyForm>(f))
+				{
+					// A x = b, A column-major: the involved dofs are A's nonzero columns
+					std::vector<int> dofs;
+					const StiffnessMatrix &A = q->matrix();
+					static_assert(!StiffnessMatrix::IsRowMajor);
+					for (int c = 0; c < A.outerSize(); ++c)
+						for (StiffnessMatrix::InnerIterator it(A, c); it; ++it)
+							if (it.value() != 0)
+							{
+								dofs.push_back(c);
+								break;
+							}
+					std::sort(dofs.begin(), dofs.end());
+					dofs.erase(std::unique(dofs.begin(), dofs.end()), dofs.end());
+					logger().info("Soft constraint '{}': weight {:g}, {} rows, {} dofs involved", q->energy_name(), q->penalty_weight(), A.rows(), dofs.size());
+					penalty_dofs.emplace_back(q->energy_name(), dofs);
+				}
+			// overlap with the Dirichlet dofs, and the union of everything constrained (weight > 0)
+			std::vector<int> dirichlet(boundary_nodes.begin(), boundary_nodes.end());
+			std::sort(dirichlet.begin(), dirichlet.end());
+			std::vector<int> all = dirichlet;
+			for (const auto &f : forms)
+				if (auto q = std::dynamic_pointer_cast<QuadraticPenaltyForm>(f))
+				{
+					const auto &dofs = std::find_if(penalty_dofs.begin(), penalty_dofs.end(), [&](const auto &p) { return p.first == q->energy_name(); })->second;
+					std::vector<int> inter;
+					std::set_intersection(dofs.begin(), dofs.end(), dirichlet.begin(), dirichlet.end(), std::back_inserter(inter));
+					logger().info("Soft constraint '{}': {} of its dofs are also Dirichlet dofs", q->energy_name(), inter.size());
+					if (q->penalty_weight() > 0)
+					{
+						std::vector<int> u;
+						std::set_union(all.begin(), all.end(), dofs.begin(), dofs.end(), std::back_inserter(u));
+						all.swap(u);
+					}
+				}
+			penalty_dofs.emplace_back("dirichlet_or_soft", all);
+			bernstein_form->set_constraint_info(boundary_nodes, penalty_dofs);
 		}
 
 		if (macro_strain_constraint.is_active())
@@ -622,6 +713,7 @@ namespace polyfem::solver
 	{
 		std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> res{
 			{"elastic", elastic_form},
+			{"bernstein_validity", bernstein_form},
 			{"inertia", inertia_form},
 			{"body", body_form},
 			{"contact", contact_form},

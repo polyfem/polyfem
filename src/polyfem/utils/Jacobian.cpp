@@ -1018,6 +1018,31 @@ namespace polyfem::utils
 			return best ? best->history->path() : std::vector<unsigned>{};
 		}
 
+		template <typename Problem>
+		StaticJacobianStatus static_check(
+			Problem problem, int element, unsigned n_children,
+			double threshold, unsigned max_iter, Tree &witness)
+		{
+			Parameters params;
+			params.constraintEpsilon.assign(1, threshold);
+			params.maxIter = max_iter;
+			params.findOne = true;
+			Info info;
+			auto sols = solve(std::move(problem), params, &info);
+			if (!info.success())
+			{
+				const auto path = deepest_inconclusive_path(sols);
+				logger().warn("Jacobian solve gave up at element {} after {} iterations; witness: deepest inconclusive box (depth {})", element, info.numIterations, path.size());
+				build_spatial_tree(witness, path, n_children);
+				return StaticJacobianStatus::Inconclusive;
+			}
+			if (sols.empty())
+				return StaticJacobianStatus::Valid;
+			if (sols.front().history)
+				build_spatial_tree(witness, sols.front().history->path(), n_children);
+			return StaticJacobianStatus::Invalid;
+		}
+
 		/// The static degenerate check on every element; calls @p on_element
 		/// with (element, invalid, witness path) and stops when it returns false.
 		template <typename F>
@@ -1272,26 +1297,8 @@ namespace polyfem::utils
 		// history, so the location of the violation comes for free; it is
 		// only a matter of not discarding it.
 		auto run_solve = [&](auto problem, int e) {
-			Parameters params;
-			params.constraintEpsilon.assign(1, threshold);
-			params.maxIter = max_iter;
-			params.findOne = true;
-			Info info;
-			auto sols = solve(std::move(problem), params, &info);
-			if (!info.success())
-			{
-				// Ambiguous counts as invalid; refine towards the deepest box
-				// the solver could not decide, as if it were the witness.
-				const std::vector<unsigned> path = deepest_inconclusive_path(sols);
-				logger().warn("Jacobian solve gave up at element {} after {} iterations; witness: deepest inconclusive box (depth {})", e, info.numIterations, path.size());
-				build_spatial_tree(witness, path, n_children);
-				return true;
-			}
-			if (sols.empty())
-				return false;
-			if (sols.front().history)
-				build_spatial_tree(witness, sols.front().history->path(), n_children);
-			return true;
+			return static_check(std::move(problem), e, n_children, threshold, max_iter, witness)
+				   != StaticJacobianStatus::Valid;
 		};
 
 		for (int e = 0; e < n_elem; ++e)
@@ -1344,6 +1351,21 @@ namespace polyfem::utils
 #else
 		log_and_throw_error("Enable Bezier or Miso library to allow robust Jacobian check!");
 		return {false, -1, Tree{}};
+#endif
+	}
+
+	std::pair<StaticJacobianStatus, Tree> check_cubic_tet_static(
+		const Eigen::MatrixXd &rest, const Eigen::MatrixXd &displacement,
+		double threshold, unsigned max_iter)
+	{
+#ifdef POLYFEM_WITH_MISO
+		assert(rest.rows() == 20 && rest.cols() == 3 && displacement.rows() == 20 && displacement.cols() == 3);
+		const FPUGuard fpu_guard;
+		Tree witness;
+		const auto status = static_check(make_p3tet_val(rest, displacement, 0), 0, 8, threshold, max_iter, witness);
+		return {status, std::move(witness)};
+#else
+		log_and_throw_error("Enable the Miso library to allow the cubic tetrahedron static check!");
 #endif
 	}
 

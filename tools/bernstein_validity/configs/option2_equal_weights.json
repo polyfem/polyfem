@@ -1,0 +1,9 @@
+{
+  "input": {"checkpoint": {"path": "robocat_warm_start.h5"}},
+  "solver": {"advanced": {"check_inversion": "Discrete"}, "nonlinear": {"max_iterations": 150}},
+  "output": {"log": {"path": "log.txt"}},
+  "experiments": {
+    "energy_trace": "trace",
+    "bernstein_validity": {"enabled": true, "certify_depth": 16, "mode": "jensen", "element_weight": "mean"}
+  }
+}
