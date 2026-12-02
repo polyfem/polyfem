@@ -124,12 +124,12 @@ namespace polyfem::assembler
 		using GenericElastic<AMIPSEnergy>::assemble_hessian;
 		double compute_energy(const NonLinearAssemblerData &data) const override;
 		Eigen::VectorXd assemble_gradient(const NonLinearAssemblerData &data) const override;
-		Eigen::MatrixXd assemble_hessian(const NonLinearAssemblerData &data) const override;
+		void assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &hessian) const override;
 
 	private:
 		bool uses_robust_path(const NonLinearAssemblerData &data) const;
 		/// Any of the outputs may be null.
-		void robust_assemble(const NonLinearAssemblerData &data, double *energy, Eigen::VectorXd *gradient, Eigen::MatrixXd *hessian) const;
+		void robust_assemble(const NonLinearAssemblerData &data, double *energy, Eigen::VectorXd *gradient, LocalHessian *hessian) const;
 
 	public:
 		Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3> gradient(
