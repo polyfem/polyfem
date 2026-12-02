@@ -124,8 +124,24 @@ namespace polyfem::solver
 		/// @return True if the step is inversion free
 		bool is_step_acceptable(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
-		/// Called with the current solution, rejected trial, element, witness depth, and solve time.
-		using StaticRejectionCallback = std::function<void(const Eigen::VectorXd &, const Eigen::VectorXd &, int, int, double)>;
+		struct QuadratureSnapshot
+		{
+			quadrature::Quadrature rule;
+			Eigen::VectorXd integration_weights;
+			std::map<int, Eigen::RowVectorXd> limit_directions;
+		};
+
+		struct StaticRejection
+		{
+			Eigen::VectorXd current;
+			Eigen::VectorXd trial;
+			int element;
+			int witness_depth;
+			QuadratureSnapshot before_refinement;
+		};
+
+		/// Called with the rejection, the retained rule after refinement, and solve time.
+		using StaticRejectionCallback = std::function<void(const StaticRejection &, const QuadratureSnapshot &, double)>;
 		void set_static_rejection_callback(StaticRejectionCallback callback)
 		{
 			static_rejection_callback_ = std::move(callback);
@@ -272,13 +288,7 @@ namespace polyfem::solver
 		mutable long static_check_calls_ = 0;
 		mutable long continuous_check_calls_ = 0;
 		mutable long static_check_rejections_ = 0;
-		struct StaticRejection
-		{
-			Eigen::VectorXd current;
-			Eigen::VectorXd trial;
-			int element;
-			int witness_depth;
-		};
+		QuadratureSnapshot quadrature_snapshot(int element) const;
 		StaticRejectionCallback static_rejection_callback_;
 		mutable std::optional<StaticRejection> static_rejection_;
 	};

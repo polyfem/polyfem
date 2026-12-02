@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <limits>
 
 namespace polyfem::varform
@@ -81,9 +82,10 @@ namespace polyfem::varform
 	}
 
 	void NonlinearElasticVarForm::save_static_rejection(
-		const Eigen::MatrixXd &current, const Eigen::MatrixXd &trial,
-		const int element, const int witness_depth, const double time)
+		const ElasticForm::StaticRejection &rejection,
+		const ElasticForm::QuadratureSnapshot &after_refinement, const double time)
 	{
+		const int element = rejection.element;
 		auto space = output_space();
 		space.collision_mesh = nullptr;
 		auto opts = export_options(space);
@@ -93,6 +95,31 @@ namespace polyfem::varform
 
 		const std::filesystem::path directory = resolve_output_path(fmt::format("static_check_failure_{:04d}", ++static_rejection_exports_));
 		std::filesystem::create_directories(directory);
+		if (element >= 0)
+		{
+			const auto to_json = [](const ElasticForm::QuadratureSnapshot &snapshot) {
+				json points = json::array();
+				for (int i = 0; i < snapshot.rule.size(); ++i)
+				{
+					const Eigen::RowVectorXd point = snapshot.rule.points.row(i);
+					json sample = {{"point", std::vector<double>(point.data(), point.data() + point.size())},
+								   {"weight", snapshot.rule.weights(i)}, {"integration_weight", snapshot.integration_weights(i)}};
+					if (const auto dir = snapshot.limit_directions.find(i); dir != snapshot.limit_directions.end())
+						sample["limit_direction"] = std::vector<double>(dir->second.data(), dir->second.data() + dir->second.size());
+					points.push_back(std::move(sample));
+				}
+				return points;
+			};
+			const json quadrature = {{"element", element}, {"witness_depth", rejection.witness_depth}, {"time", time},
+									 {"coordinate_system", "reference simplex"},
+									 {"before_refinement", to_json(rejection.before_refinement)}, {"after_refinement", to_json(after_refinement)}};
+			const auto path = directory / "quadrature.json";
+			std::ofstream out(path);
+			out << quadrature.dump(2) << '\n';
+			out.close();
+			if (!out)
+				logger().error("Could not write quadrature to {}", path.string());
+		}
 		ensure_output_sampler();
 		const double step_dt = problem->is_time_dependent() ? dt : 1.0;
 		const auto save = [&](const char *stem, const Eigen::MatrixXd &solution) {
@@ -112,9 +139,9 @@ namespace polyfem::varform
 				(directory / (std::string(stem) + ".vtu")).string(), space, fields, time, step_dt, opts);
 		};
 		logger().info("Exporting static Jacobian line-search failure at element {} (witness depth {}, t={}) to {}",
-					  element, witness_depth, time, directory.string());
-		save("accepted", current);
-		save("rejected", trial);
+					  element, rejection.witness_depth, time, directory.string());
+		save("accepted", rejection.current);
+		save("rejected", rejection.trial);
 	}
 
 	void NonlinearElasticVarForm::reset()
@@ -1379,8 +1406,8 @@ namespace polyfem::varform
 		init_forms(args, mesh_->dimension(), sol, t);
 		if (solve_diagnostics_enabled_)
 			solve_data_.elastic_form->set_static_rejection_callback(
-				[this](const Eigen::VectorXd &current, const Eigen::VectorXd &trial, int element, int witness_depth, double time) {
-					save_static_rejection(current, trial, element, witness_depth, time);
+				[this](const ElasticForm::StaticRejection &rejection, const ElasticForm::QuadratureSnapshot &after_refinement, double time) {
+					save_static_rejection(rejection, after_refinement, time);
 				});
 
 		if (pure_mass_.size() == 0)

@@ -119,7 +119,7 @@ namespace polyfem::varform
 		int n_obstacle_vertices() const override { return obstacle.n_vertices(); }
 
 	private:
-		void save_static_rejection(const Eigen::MatrixXd &current, const Eigen::MatrixXd &trial, int element, int witness_depth, double time);
+		void save_static_rejection(const solver::ElasticForm::StaticRejection &rejection, const solver::ElasticForm::QuadratureSnapshot &after_refinement, double time);
 		bool solve_diagnostics_enabled_ = false;
 		int static_rejection_exports_ = 0;
 	};

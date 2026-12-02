@@ -122,16 +122,15 @@ namespace polyfem::assembler
 		return gradient;
 	}
 
-	Eigen::MatrixXd AMIPSEnergy::assemble_hessian(const NonLinearAssemblerData &data) const
+	void AMIPSEnergy::assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &hessian) const
 	{
 		if (!uses_robust_path(data))
-			return GenericElastic<AMIPSEnergy>::assemble_hessian(data);
-		Eigen::MatrixXd hessian;
-		robust_assemble(data, nullptr, nullptr, &hessian);
-		return hessian;
+			GenericElastic<AMIPSEnergy>::assemble_hessian(data, hessian);
+		else
+			robust_assemble(data, nullptr, nullptr, &hessian);
 	}
 
-	void AMIPSEnergy::robust_assemble(const NonLinearAssemblerData &data, double *energy, Eigen::VectorXd *gradient, Eigen::MatrixXd *hessian) const
+	void AMIPSEnergy::robust_assemble(const NonLinearAssemblerData &data, double *energy, Eigen::VectorXd *gradient, LocalHessian *hessian) const
 	{
 		const int dim = size();
 		const int n_basis = data.vals.basis_values.size();
@@ -157,7 +156,10 @@ namespace polyfem::assembler
 		if (gradient)
 			G.setZero(n_basis, dim);
 		if (hessian)
-			hessian->setZero(N, N);
+		{
+			hessian->resize(N, N);
+			hessian->visit([](auto &H) { H.setZero(); });
+		}
 
 		const double nan = std::nan("");
 		for (long p = 0; p < data.da.size(); ++p)
@@ -187,7 +189,7 @@ namespace polyfem::assembler
 				if (gradient)
 					G.setConstant(nan);
 				if (hessian)
-					hessian->setConstant(nan);
+					hessian->visit([&](auto &H) { H.setConstant(nan); });
 				break;
 			}
 
@@ -249,7 +251,7 @@ namespace polyfem::assembler
 					for (int j = 0; j < dim; ++j)
 						for (int col = 0; col < dim; ++col)
 							dF(col * dim + j, i * dim + j) = dF_du(i, col);
-				hessian->noalias() += dF.transpose() * d2W * dF * data.da(p);
+				hessian->visit([&](auto &H) { H.noalias() += dF.transpose() * d2W * dF * data.da(p); });
 			}
 		}
 
