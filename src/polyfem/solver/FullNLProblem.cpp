@@ -172,7 +172,12 @@ namespace polyfem::solver
 				continue;
 			THessian tmp;
 			f->second_derivative(x, tmp);
-			hessian += tmp;
+			if (tmp.nonZeros() == 0)
+				continue;
+			if (hessian.nonZeros() == 0)
+				hessian.swap(tmp);
+			else
+				hessian += tmp;
 		}
 	}
 

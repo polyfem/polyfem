@@ -153,133 +153,84 @@ namespace polyfem::assembler
 		return gradient;
 	}
 
-	Eigen::MatrixXd
-	FixedCorotational::assemble_hessian(const NonLinearAssemblerData &data) const
+	void FixedCorotational::assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &result) const
 	{
-		Eigen::MatrixXd hessian;
-
-		if (size() == 2)
-		{
-			switch (data.vals.basis_values.size())
+		result.resize(data.vals.basis_values.size() * size(), data.vals.basis_values.size() * size());
+		result.visit([&](auto &hessian) {
+			hessian.setZero();
+			if (size() == 2)
 			{
-			case 3:
+				switch (data.vals.basis_values.size())
+				{
+				case 3:
+				{
+					compute_energy_hessian_aux_fast<3, 2>(data, hessian);
+					break;
+				}
+				case 6:
+				{
+					compute_energy_hessian_aux_fast<6, 2>(data, hessian);
+					break;
+				}
+				case 10:
+				{
+					compute_energy_hessian_aux_fast<10, 2>(data, hessian);
+					break;
+				}
+				default:
+				{
+					compute_energy_hessian_aux_fast<Eigen::Dynamic, 2>(data, hessian);
+					break;
+				}
+				}
+			}
+			else // if (size() == 3)
 			{
-				hessian.resize(6, 6);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<3, 2>(data, hessian);
-				break;
+				assert(size() == 3);
+				switch (data.vals.basis_values.size())
+				{
+				case 4:
+				{
+					compute_energy_hessian_aux_fast<4, 3>(data, hessian);
+					break;
+				}
+				case 10:
+				{
+					compute_energy_hessian_aux_fast<10, 3>(data, hessian);
+					break;
+				}
+				case 20:
+				{
+					compute_energy_hessian_aux_fast<20, 3>(data, hessian);
+					break;
+				}
+				default:
+				{
+					compute_energy_hessian_aux_fast<Eigen::Dynamic, 3>(data, hessian);
+					break;
+				}
+				}
 			}
-			case 6:
-			{
-				hessian.resize(12, 12);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<6, 2>(data, hessian);
-				break;
-			}
-			case 10:
-			{
-				hessian.resize(20, 20);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<10, 2>(data, hessian);
-				break;
-			}
-			default:
-			{
-				hessian.resize(data.vals.basis_values.size() * 2, data.vals.basis_values.size() * 2);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<Eigen::Dynamic, 2>(data, hessian);
-				break;
-			}
-			}
-		}
-		else // if (size() == 3)
-		{
-			assert(size() == 3);
-			switch (data.vals.basis_values.size())
-			{
-			case 4:
-			{
-				hessian.resize(12, 12);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<4, 3>(data, hessian);
-				break;
-			}
-			case 10:
-			{
-				hessian.resize(30, 30);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<10, 3>(data, hessian);
-				break;
-			}
-			case 20:
-			{
-				hessian.resize(60, 60);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<20, 3>(data, hessian);
-				break;
-			}
-			default:
-			{
-				hessian.resize(data.vals.basis_values.size() * 3, data.vals.basis_values.size() * 3);
-				hessian.setZero();
-				compute_energy_hessian_aux_fast<Eigen::Dynamic, 3>(data, hessian);
-				break;
-			}
-			}
-		}
-
-		return hessian;
+		});
 	}
 
-	void FixedCorotational::assign_stress_tensor(const OutputData &data,
-												 const int all_size,
-												 const ElasticityTensorType &type,
-												 Eigen::MatrixXd &all,
-												 const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const
+	bool FixedCorotational::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
+												  const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 	{
-		const auto &displacement = data.fun;
 		const auto &local_pts = data.local_pts;
-		const auto &bs = data.bs;
-		const auto &gbs = data.gbs;
-		const auto el_id = data.el_id;
 		const auto t = data.t;
-
-		Eigen::MatrixXd displacement_grad(size(), size());
-
-		assert(displacement.cols() == 1);
-
-		all.resize(local_pts.rows(), all_size);
-
-		ElementAssemblyValues vals;
-		vals.compute(el_id, size() == 3, local_pts, bs, gbs);
-		const auto I = Eigen::MatrixXd::Identity(size(), size());
-
-		for (long p = 0; p < local_pts.rows(); ++p)
-		{
-			compute_diplacement_grad(size(), bs, vals, local_pts, p, displacement, displacement_grad);
-
-			const Eigen::MatrixXd def_grad = I + displacement_grad;
-			if (type == ElasticityTensorType::F)
-			{
-				all.row(p) = fun(def_grad);
-				continue;
-			}
-
-			double lambda, mu;
-			params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
-
-			Eigen::MatrixXd stress_tensor;
-			if (size() == 2)
-				stress_tensor = compute_stress_from_def_grad<2>(def_grad, lambda, mu) * def_grad.transpose() / def_grad.determinant();
-			else
-				stress_tensor = compute_stress_from_def_grad<3>(def_grad, lambda, mu) * def_grad.transpose() / def_grad.determinant();
-			if (type == ElasticityTensorType::PK1)
-				stress_tensor = pk1_from_cauchy(stress_tensor, def_grad);
-			else if (type == ElasticityTensorType::PK2)
-				stress_tensor = pk2_from_cauchy(stress_tensor, def_grad);
-
-			all.row(p) = fun(stress_tensor);
-		}
+		const auto &def_grad = output.deformation();
+		double lambda, mu;
+		params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
+		if (output.needs_energy)
+			output.energy = size() == 2 ? compute_energy_from_def_grad<2>(def_grad, lambda, mu) : compute_energy_from_def_grad<3>(def_grad, lambda, mu);
+		if (!output.needs_stress)
+			return true;
+		if (size() == 2)
+			output.native = compute_stress_from_def_grad<2>(def_grad, lambda, mu) * def_grad.transpose() / def_grad.determinant();
+		else
+			output.native = compute_stress_from_def_grad<3>(def_grad, lambda, mu) * def_grad.transpose() / def_grad.determinant();
+		return true;
 	}
 
 	double FixedCorotational::compute_energy(const NonLinearAssemblerData &data) const
@@ -376,8 +327,8 @@ namespace polyfem::assembler
 		G_flattened = temp;
 	}
 
-	template <int n_basis, int dim>
-	void FixedCorotational::compute_energy_hessian_aux_fast(const NonLinearAssemblerData &data, Eigen::MatrixXd &H) const
+	template <int n_basis, int dim, typename Matrix>
+	void FixedCorotational::compute_energy_hessian_aux_fast(const NonLinearAssemblerData &data, Eigen::MatrixBase<Matrix> &H) const
 	{
 		assert(data.x.cols() == 1);
 
