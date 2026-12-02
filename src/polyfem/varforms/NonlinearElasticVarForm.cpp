@@ -22,6 +22,9 @@
 #include <polyfem/solver/ALSolver.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
+#include <polyfem/solver/forms/QuadraticPenaltyForm.hpp>
+#include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/lagrangian/MacroStrainLagrangianForm.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
@@ -1460,6 +1463,78 @@ namespace polyfem::varform
 		return mesh_ ? space_.n_bases * mesh_->dimension() : 0;
 	}
 
+	void NonlinearElasticVarForm::solve_penalty_continuation(solver::NLProblem &nl_problem, solver::ALSolver &al_solver, Eigen::MatrixXd &sol)
+	{
+		const auto &pc = experiments::settings().penalty_continuation;
+		if (!pc.enabled)
+			return;
+		if (!(pc.initial_scale > 0 && pc.initial_scale < 1 && pc.factor > 1))
+			log_and_throw_error("penalty_continuation: need 0 < initial_scale < 1 and factor > 1");
+
+		std::vector<std::shared_ptr<solver::QuadraticPenaltyForm>> penalties;
+		for (const auto &f : nl_problem.forms())
+			if (auto q = std::dynamic_pointer_cast<solver::QuadraticPenaltyForm>(f))
+				penalties.push_back(q);
+		if (penalties.empty())
+		{
+			logger().warn("penalty_continuation: no soft constraints to scale");
+			return;
+		}
+
+		json stage_params = args["solver"]["nonlinear"];
+		stage_params["max_iterations"] = pc.max_iterations;
+		stage_params["allow_out_of_iterations"] = true;
+		stage_params["rel_grad_norm_tol"] = pc.rel_grad_norm_tol;
+
+		const auto bf = solve_data_.bernstein_form;
+		const bool final_check = bf && bf->params().final_check;
+		if (bf)
+			bf->set_final_check(false);
+
+		const auto report = [&](const std::string &what, const double scale) {
+			double pen = 0, other = 0;
+			for (const auto &f : nl_problem.forms())
+			{
+				if (!f->enabled())
+					continue;
+				const double v = f->value(sol);
+				if (std::dynamic_pointer_cast<solver::QuadraticPenaltyForm>(f))
+					pen += v / scale;
+				else
+					other += v;
+			}
+			logger().info("Penalty continuation {}: penalty (at full weight) {:.10g}, other forms {:.10g}{}", what, pen, other,
+						  bf ? fmt::format(", min b/J0 {:g}", bf->min_relative_coefficient(sol)) : std::string());
+		};
+
+		report("start", 1.);
+		const int n_stages = std::max(1, int(std::ceil(std::log(1. / pc.initial_scale) / std::log(pc.factor) - 1e-9)));
+		for (int k = 0; k < n_stages; ++k)
+		{
+			const double scale = pc.initial_scale * std::pow(pc.factor, k);
+			for (const auto &q : penalties)
+				q->set_weight(scale);
+			logger().info("Penalty continuation stage {}/{}: penalty scale {:g}", k + 1, n_stages, scale);
+			igl::Timer timer;
+			timer.start();
+			try
+			{
+				al_solver.solve_reduced(nl_problem, sol, stage_params, args["solver"]["linear"], units.characteristic_length());
+			}
+			catch (const std::runtime_error &e)
+			{
+				logger().warn("Penalty continuation stage {} stopped: {}", k + 1, e.what());
+			}
+			timer.stop();
+			report(fmt::format("after stage {} ({:.1f}s)", k + 1, timer.getElapsedTime()), scale);
+		}
+		for (const auto &q : penalties)
+			q->set_weight(1);
+		if (bf)
+			bf->set_final_check(final_check);
+		logger().info("Penalty continuation: final solve at the full penalty weight");
+	}
+
 	void NonlinearElasticVarForm::solve_tensor_nonlinear(
 		const int step,
 		Eigen::MatrixXd &sol,
@@ -1508,6 +1583,8 @@ namespace polyfem::varform
 		Eigen::MatrixXd prev_sol = sol;
 		al_solver.solve_al(nl_problem, sol,
 						   args["solver"]["augmented_lagrangian"]["nonlinear"], args["solver"]["linear"], units.characteristic_length());
+
+		solve_penalty_continuation(nl_problem, al_solver, sol);
 
 		al_solver.solve_reduced(nl_problem, sol,
 								args["solver"]["nonlinear"], args["solver"]["linear"], units.characteristic_length());

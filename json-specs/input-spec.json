@@ -36,7 +36,9 @@
             "adaptive_elastic_stiffness",
             "check_inversion_retry",
             "energy_trace",
-            "deep_leaf_depth"
+            "deep_leaf_depth",
+            "bernstein_validity",
+            "penalty_continuation"
         ],
         "doc": "Experimental options, all off by default. They apply to the whole process."
     },
@@ -125,6 +127,211 @@
         "type": "int",
         "min": 0,
         "doc": "Deep-leaf quadrature; 0 disables it (refinement adds two levels per capped step). When set, the witness of a capped (continuous check) or rejected (static check) step is merged into the element's quadrature tree in full down to this depth, and a witness deeper than that gives its leaf one point carrying the leaf's mass, at the minimum of det F in the leaf (Newton search); in a leaf touching a degenerate corner (solver/advanced/degenerate_edges) it is a directional node: the limit of F at the corner along the direction within the leaf that minimizes det F (grid and Newton search)."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "enabled",
+            "mode",
+            "kappa",
+            "s_hat",
+            "tau",
+            "max_depth",
+            "certify_depth",
+            "rough_ratio",
+            "rel_tol",
+            "refine",
+            "project_hessian",
+            "quadrature_order",
+            "sync_elastic_quadrature",
+            "final_check",
+            "adaptive_kappa",
+            "kappa_max",
+            "kappa_threshold",
+            "leaf_weight",
+            "element_weight",
+            "diagnostics"
+        ],
+        "doc": "Bernstein certificate of det J (all Bernstein coefficients of det J positive on every leaf of a per-element subdivision tree), used both inside the energy and as the line search's step limit, so the energy is finite exactly on the set the line search accepts. Use with solver/advanced/check_inversion = Discrete."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/enabled",
+        "default": false,
+        "type": "bool",
+        "doc": "Enable the certificate form."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/mode",
+        "default": "barrier",
+        "type": "string",
+        "options": [
+            "barrier",
+            "jensen"
+        ],
+        "doc": "barrier: keep quadrature AMIPS and add a clamped log barrier on the coefficients (option 1). jensen: replace AMIPS by its Jensen upper bound sum_a Q_a b_a^(-2/dim) (option 2)."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/kappa",
+        "default": 1,
+        "type": "float",
+        "min": 0,
+        "doc": "Barrier stiffness (barrier mode)."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/s_hat",
+        "default": 0.1,
+        "type": "float",
+        "min": 0,
+        "doc": "Barrier activation threshold on b / J0, J0 the element's mean rest det J (barrier mode)."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/tau",
+        "default": 0.1,
+        "type": "float",
+        "min": 0,
+        "max": 1,
+        "doc": "Certified step margin: every coefficient stays at least tau times its value at the start of the step."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/max_depth",
+        "default": 3,
+        "type": "int",
+        "min": 0,
+        "doc": "Deepest leaf created by refinement after accepted steps."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/certify_depth",
+        "default": 5,
+        "type": "int",
+        "min": 0,
+        "doc": "Deepest leaf the initial certification may create."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/rough_ratio",
+        "default": 0,
+        "type": "float",
+        "min": 0,
+        "doc": "Barrier mode: split leaves whose largest to smallest det F at the lattice points exceeds this; 0 disables."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/rel_tol",
+        "default": 0.02,
+        "type": "float",
+        "min": 0,
+        "doc": "Jensen mode: split leaves whose bound exceeds a quadrature estimate of AMIPS by more than rel_tol times the element's energy."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/refine",
+        "default": true,
+        "type": "bool",
+        "doc": "Refine the trees after accepted steps."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/project_hessian",
+        "default": true,
+        "type": "bool",
+        "doc": "Project each element's Hessian of the form to PSD."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/quadrature_order",
+        "default": -1,
+        "type": "int",
+        "doc": "Jensen mode: quadrature order of the numerators; <= 0 for the order exact on straight elements."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/sync_elastic_quadrature",
+        "default": true,
+        "type": "bool",
+        "doc": "Barrier mode: integrate AMIPS on the certificate's leaves."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/final_check",
+        "default": true,
+        "type": "bool",
+        "doc": "Run the conservative static check on the result when the solve finishes."
+    },
+    {
+        "pointer": "/experiments/penalty_continuation",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "enabled",
+            "initial_scale",
+            "factor",
+            "max_iterations",
+            "rel_grad_norm_tol"
+        ],
+        "doc": "Continuation in the weight of the soft constraints: solve with every penalty weight scaled by initial_scale, initial_scale * factor, ... (< 1), then at the full weight."
+    },
+    {
+        "pointer": "/experiments/penalty_continuation/enabled",
+        "default": false,
+        "type": "bool",
+        "doc": "Turn the continuation on."
+    },
+    {
+        "pointer": "/experiments/penalty_continuation/initial_scale",
+        "default": 1e-6,
+        "type": "float",
+        "doc": "Scale of the penalty weights in the first stage."
+    },
+    {
+        "pointer": "/experiments/penalty_continuation/factor",
+        "default": 10,
+        "type": "float",
+        "doc": "Scale increase between stages."
+    },
+    {
+        "pointer": "/experiments/penalty_continuation/max_iterations",
+        "default": 50,
+        "type": "int",
+        "doc": "Newton iterations per intermediate stage."
+    },
+    {
+        "pointer": "/experiments/penalty_continuation/rel_grad_norm_tol",
+        "default": 1e-3,
+        "type": "float",
+        "doc": "Relative gradient tolerance of the intermediate stages."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/adaptive_kappa",
+        "default": false,
+        "type": "bool",
+        "doc": "Barrier mode: adapt kappa as IPC does (initial value from gradient balancing with the other forms, doubled while the smallest coefficient keeps decreasing below kappa_threshold)."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/kappa_max",
+        "default": 1e16,
+        "type": "float",
+        "doc": "Largest adaptive kappa."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/kappa_threshold",
+        "default": 1e-6,
+        "type": "float",
+        "doc": "Adaptive kappa doubles when min b/J0 is below this and decreased since the previous iteration."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/leaf_weight",
+        "default": "volume",
+        "type": "string",
+        "options": ["volume", "uniform"],
+        "doc": "Barrier mode: weight of each leaf's barrier, its volume fraction (as in the report) or 1."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/element_weight",
+        "default": "volume",
+        "type": "string",
+        "options": ["volume", "mean"],
+        "doc": "Element factor of the barrier (barrier mode) or of the AMIPS bound (Jensen mode): the element's rest volume (as in the report) or the mean rest volume, so that every element counts the same."
+    },
+    {
+        "pointer": "/experiments/bernstein_validity/diagnostics",
+        "default": false,
+        "type": "bool",
+        "doc": "Log per-element constraint statistics (Dirichlet and soft-constraint vertices), analyse which elements block each rejected step, and write bernstein_elements.csv and bernstein_blocked_<i>.csv to the working directory."
     },
     {
         "pointer": "/common",

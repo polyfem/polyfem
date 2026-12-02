@@ -247,6 +247,14 @@ int forward_simulation(const CLI::App &command_line,
 											   : resources.host_directory() / checkpoint_path;
 		io::CheckpointReader checkpoint(path.lexically_normal());
 		json continuation = checkpoint.config();
+		// Everything else in the file referring to the checkpoint (and the
+		// command-line overrides merged into it above) patches the
+		// checkpoint's configuration.
+		json overrides = in_args;
+		overrides["input"].erase("checkpoint");
+		if (overrides["input"].empty())
+			overrides.erase("input");
+		continuation.merge_patch(overrides);
 		continuation["input"]["checkpoint"]["path"] = "";
 		continuation["input"]["checkpoint"]["reorder"] =
 			in_args.contains("/input/checkpoint/reorder"_json_pointer)

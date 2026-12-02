@@ -37,6 +37,7 @@ namespace polyfem::solver
 {
 	class NLProblem;
 	class Form;
+	class BernsteinValidityForm;
 	class ContactForm;
 	class PeriodicContactForm;
 	class MacroStrainALForm;
@@ -191,6 +192,7 @@ namespace polyfem::solver
 		std::shared_ptr<solver::ContactForm> contact_form;
 		std::shared_ptr<solver::ElasticForm> damping_form;
 		std::shared_ptr<solver::ElasticForm> elastic_form;
+		std::shared_ptr<solver::BernsteinValidityForm> bernstein_form;
 		std::shared_ptr<solver::FrictionForm> friction_form;
 		std::shared_ptr<solver::InertiaForm> inertia_form;
 		std::shared_ptr<solver::PressureForm> pressure_form;

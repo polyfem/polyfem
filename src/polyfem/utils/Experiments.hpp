@@ -74,6 +74,53 @@ namespace polyfem::experiments
 		/// within the leaf that minimizes its determinant).
 		int deep_leaf_depth = 0;
 
+		/// Continuation in the weight of the soft constraints (QuadraticPenaltyForm):
+		/// solve with every penalty weight multiplied by s = initial_scale,
+		/// initial_scale * factor, ... (< 1), each solve warm-starting the next and
+		/// stopping at rel_grad_norm_tol or max_iterations, then solve at the full
+		/// weight with the regular solver settings.
+		struct PenaltyContinuation
+		{
+			bool enabled = false;
+			double initial_scale = 1e-6;
+			double factor = 10;
+			int max_iterations = 50;
+			double rel_grad_norm_tol = 1e-3;
+		} penalty_continuation;
+
+		/// Bernstein certificate of det J used as barrier and step limit
+		/// (solver/forms/BernsteinValidityForm.hpp). Use with the Discrete
+		/// inversion check: the certificate replaces the check in the loop.
+		struct BernsteinValidity
+		{
+			bool enabled = false;
+			/// "barrier" (option 1: AMIPS + coefficient barrier) or "jensen" (option 2: Jensen upper bound replaces AMIPS)
+			std::string mode = "barrier";
+			double kappa = 1;
+			double s_hat = 0.1;
+			double tau = 0.1;
+			int max_depth = 3;
+			int certify_depth = 5;
+			double rough_ratio = 0;
+			double rel_tol = 0.02;
+			bool refine = true;
+			bool project_hessian = true;
+			int quadrature_order = -1;
+			bool sync_elastic_quadrature = true;
+			bool final_check = true;
+			/// Barrier mode: IPC-style stiffness (initial kappa from gradient balancing, doubled while min b/J0 < kappa_threshold keeps decreasing)
+			bool adaptive_kappa = false;
+			double kappa_max = 1e16;
+			double kappa_threshold = 1e-6;
+			/// Barrier mode: weight of a leaf's barrier, "volume" (|s| / |T|, as in the report) or "uniform" (1, every leaf as strong as a whole element)
+			std::string leaf_weight = "volume";
+			/// Element factor of the barrier (barrier mode) or of the AMIPS bound (Jensen mode): "volume" (A_e, as in the report) or "mean" (the mean element volume, same for all elements)
+			std::string element_weight = "volume";
+			/// Diagnostics: constraint statistics per element, the step-blocking
+			/// analysis on each rejected step, and CSV dumps in the working directory.
+			bool diagnostics = false;
+		} bernstein_validity;
+
 		/// Directory for the energy trace CSV files (solver/EnergyTrace.hpp);
 		/// empty = off.
 		std::string energy_trace;

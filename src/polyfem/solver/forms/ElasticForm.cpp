@@ -671,6 +671,12 @@ namespace polyfem::solver
 		return false;
 	}
 
+	void ElasticForm::set_quadrature_tree(const int e, const utils::Tree &tree)
+	{
+		quadrature_hierarchy_[e] = tree;
+		update_quadrature(e, is_volume_ ? 3 : 2, quadrature_hierarchy_[e], quadrature_order_, bases_[e], geom_bases_[e], ass_vals_cache_);
+	}
+
 	void ElasticForm::line_search_failed_after_rejection()
 	{
 		if (!static_rejection_)

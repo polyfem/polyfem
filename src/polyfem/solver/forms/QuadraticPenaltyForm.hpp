@@ -23,6 +23,8 @@ namespace polyfem::solver
 		std::string energy_name() const override { return energy_name_.empty() ? name() : energy_name_; }
 
 		double weight() const override { return weight_ * penalty_weight_; }
+		double penalty_weight() const { return penalty_weight_; }
+		const StiffnessMatrix &matrix() const { return A_; }
 
 		/// @brief Compute the value of the form
 		/// @param x Current solution
