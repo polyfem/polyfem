@@ -80,7 +80,9 @@ namespace polyfem::solver
 		/// of positive weights (utils::degenerate_quadrature), refined along
 		/// the checks' subdivisions. Call before the first solve.
 		/// @param input_to_node input mesh point row to polyfem node
-		void load_degenerate_edges(const std::string &path, const Eigen::VectorXi &input_to_node);
+		/// @param force load even without a conservative check (for the solver's dof
+		/// identification and other forms, e.g. BernsteinValidityForm)
+		void load_degenerate_edges(const std::string &path, const Eigen::VectorXi &input_to_node, const bool force = false);
 
 		/// @brief Data of the degenerate checks, or null when not in use.
 		const utils::DegenerateMesh *degenerate() const { return degenerate_.get(); }

@@ -16,7 +16,8 @@ Claude session, can pick it up.
   solver is exactly the PR #575 one (elastic form, `check_inversion`, ...). On, the form
   replaces the elastic form; nothing else needs to be set.
 - **Works in 2D and 3D**, for simplices of any order (tested with P3 Bernstein triangles
-  and tets).
+  and tets), including meshes with degenerate corners (`solver/advanced/degenerate_edges`,
+  see below).
 - **2D C1-fitting failures (22 cases):** polyfem main converges on 0 of them, PR #575 on
   12 (`ConservativeContinuous`) or 21–22 (`ConservativeStatic`, which is not deterministic),
   option 2 on all 22, in at most 42 Newton iterations and 11 s.
@@ -46,6 +47,8 @@ That is a complete setup. While it is on:
   `Discrete` give identical runs). Use `"Discrete"` to skip the conservative check's setup;
 - the materials must be AMIPS with `power: 1` and `use_rest_pose: true` (an error says so
   otherwise); the material `weight` is honoured;
+- `solver/advanced/degenerate_edges` is supported whatever `check_inversion` is (see
+  Degenerate corners);
 - it is rejected in differentiable mode (no shape derivatives).
 
 Removing the block, or `"enabled": false`, gives the baseline.
@@ -88,6 +91,36 @@ leaf's lattice points.
 - **Initial certification.** At the first `init`, leaves split until certified, down to
   `certify_depth`; if an element can't be certified, the solve stops with an error that
   names it.
+
+### Degenerate corners (`solver/advanced/degenerate_edges`)
+
+The C1 inputs come with control points collapsed onto element corners in the rest geometry
+(each line of the file: a corner and the control point next to it on an incident edge), so
+det J = 0 at those corners. The solver identifies each collapsed control point's dofs with
+its corner's (`NLProblem::discover_dof_identifications`), so the collapse is exact in every
+configuration and det J vanishes there by construction.
+
+- **Structural zeros.** On the one leaf (per level) touching the corner, the coefficient of
+  det J at the corner is 0, and with two collapsed control points also the first ring
+  around it (the gradient of det J vanishes there too): 1 or 4 coefficients. They are set
+  to 0 and left out of the certificate, the step bound and the energy. All the others
+  positive gives det J > 0 on the leaf except at the corner (the same notion of validity as
+  the PR's degenerate MiSo checks). At setup, the form checks that these coefficients are
+  zeros of the rest geometry.
+- **Energy.** Jensen over the other coefficients with weights B_a / s, s = sum of their B_a:
+  `(sum b_a B_a)^(-a) <= s^(-1-a) sum B_a b_a^(-a)`, a = 2/dim. The corner leaf's quadrature
+  weights get the factor s^(-1-a); the integrand stays bounded (det W / s is bounded, and
+  so is F, since the displacement collapses with the geometry). Quadrature points are
+  interior, so s > 0 there.
+- **Guard.** `check_collapse` throws if a collapsed control point's displacement differs
+  from its corner's (at init, on every trial step and every accepted step).
+- **Loading.** With the option on, the degenerate edges are loaded (and the dofs identified)
+  even if `check_inversion` is not conservative. The final MiSo check gets the degenerate
+  mesh.
+- **Checked** on the bone1 C1 input (12010 P3 tets, 1440 with a degenerate corner: 848 with
+  one collapsed control point, 592 with two): structural zeros at rest ≤ 1.3e-14 J0; every
+  element certified without subdivision (min b/J0 0.27); the self-test passes on degenerate
+  elements of both kinds. Runs on the five 3D C1 inputs are in progress.
 
 ## Results
 
@@ -173,7 +206,8 @@ get worse as h shrinks.
 | `src/polyfem/utils/BernsteinDet.{hpp,cpp}` | Simplex Bernstein utilities: degree-n lattice and Vandermonde inverse (det J at lattice points → coefficients), `det_polynomial` (coefficients of det(J + tD) in t), `smallest_root_in_unit_interval`. |
 | `src/polyfem/solver/forms/BernsteinValidityForm.{hpp,cpp}` | The form: subdivision trees, certification, energy/gradient/Hessian, certified step, refinement, final check, self-test, diagnostics. |
 | `src/polyfem/solver/SolveData.{hpp,cpp}` | `init_forms` takes `solver/advanced/bernstein_validity`; if enabled, builds the form, inserts it before the elastic form (so its `is_step_valid` sees the full step) and disables the elastic form. With `diagnostics`, passes Dirichlet and soft-constraint dofs to the form. |
-| `src/polyfem/varforms/NonlinearElasticVarForm.cpp`, `.../diff/DifferentiableNonlinearElasticVarForm.cpp` | Pass the setting; the differentiable path rejects it. |
+| `src/polyfem/varforms/NonlinearElasticVarForm.cpp`, `.../diff/DifferentiableNonlinearElasticVarForm.cpp` | Pass the setting; the differentiable path rejects it. With the option on, load `degenerate_edges` whatever `check_inversion` is and pass the corners to the form. |
+| `src/polyfem/solver/forms/ElasticForm.{hpp,cpp}` | `load_degenerate_edges(..., force)`: load without a conservative check (for the dof identification and the Bernstein form). |
 | `src/polyfem/solver/forms/QuadraticPenaltyForm.hpp` | `penalty_weight()`, `matrix()` accessors for the diagnostics. |
 | `src/polyfem/solver/NLProblem.cpp` | The energy trace also writes each form's gradient norm on the free dofs. |
 | `src/polyfem/main.cpp` | In a JSON that points at a checkpoint, every other key now patches the checkpoint's configuration (before, only the path was read). |
@@ -211,6 +245,9 @@ debugging tools) merged in, plus this work.
   matters more than speed.
 - **Performance.** 3D: ~4 min per iteration on 41k P3 tets, ~100k leaves at the end.
   Nothing has been profiled.
+- **Degenerate corners.** One per element, with 1 or 2 collapsed control points (what
+  `read_degenerate_edges` supports). Near the corner the bound's quadrature is less
+  accurate (the s factor); refinement splits that leaf when the bound is loose.
 - **Not done.** No unit tests (the self-test is an env-var path); no shape derivatives;
   only AMIPS (power 1, rest pose). Any energy convex in 1/det J would plug into the same
   bound.

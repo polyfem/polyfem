@@ -20,6 +20,7 @@
 #include <polyfem/io/SolverCSVWriter.hpp>
 
 #include <polyfem/solver/ALSolver.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
@@ -1069,12 +1070,16 @@ namespace polyfem::varform
 			args["boundary_conditions"]["periodic"], /*fe_space_id=*/-1);
 
 		const std::string degenerate_file = args["solver"]["advanced"].value("degenerate_edges", std::string());
-		if (!degenerate_file.empty() && is_conservative(check_inversion))
+		// The Bernstein validity form needs the degenerate corners whatever check_inversion is.
+		const bool bernstein = solve_data_.bernstein_form != nullptr;
+		if (!degenerate_file.empty() && (is_conservative(check_inversion) || bernstein))
 		{
 			if (args["space"].value("basis_type", std::string("Lagrange")) != "Bernstein")
 				log_and_throw_error("Degenerate edge metadata requires space.basis_type = Bernstein");
 			solve_data_.elastic_form->load_degenerate_edges(
-				utils::resolve_path(degenerate_file, args.value("root_path", std::string()), false), space_.space_in_node_to_node);
+				utils::resolve_path(degenerate_file, args.value("root_path", std::string()), false), space_.space_in_node_to_node, bernstein);
+			if (bernstein)
+				solve_data_.bernstein_form->set_degenerate(solve_data_.elastic_form->degenerate());
 		}
 
 		for (const auto &form : forms)

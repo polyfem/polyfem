@@ -190,6 +190,32 @@ namespace polyfem::solver
 			Bq_quad_.row(k) = jac_basis_.eval(quad_bary.row(k).transpose()).transpose();
 		}
 
+		// Structural zeros of a degenerate corner at leaf vertex v: the det lattice
+		// point at v (kind 1), and with it the first ring around v (kind 2).
+		{
+			const int nd = det_basis_.degree();
+			const Eigen::MatrixXd &L = det_basis_.lattice();
+			for (int kind = 1; kind <= 2; ++kind)
+			{
+				zero_sets_[kind - 1].resize(dim_ + 1);
+				zero_quad_factor_[kind - 1].resize(dim_ + 1);
+				for (int v = 0; v <= dim_; ++v)
+				{
+					auto &Z = zero_sets_[kind - 1][v];
+					for (int m = 0; m < L.rows(); ++m)
+					{
+						const double nv = L(m, v) * nd; // multi-index entry at v
+						if (std::abs(nv - nd) < 1e-9 || (kind == 2 && std::abs(nv - (nd - 1)) < 1e-9))
+							Z.push_back(m);
+					}
+					Eigen::VectorXd s = Eigen::VectorXd::Ones(quad_B_.rows());
+					for (const int m : Z)
+						s -= quad_B_.col(m);
+					zero_quad_factor_[kind - 1][v] = s.array().pow(-1 - 2. / dim_);
+				}
+			}
+		}
+
 		// Material parameters (the Jensen bound reimplements AMIPS).
 		elements_.resize(bases_.size());
 		{
@@ -456,7 +482,99 @@ namespace polyfem::solver
 		leaf.S = S_child_[c] * parent.S;
 		leaf.vertices = child_vertices(parent.vertices, c);
 		leaf.volume_fraction = parent.volume_fraction * std::ldexp(1., -dim_);
+		if (parent.zero_vertex >= 0)
+			for (int v = 0; v <= dim_; ++v)
+				if (leaf.vertices.row(v) == parent.vertices.row(parent.zero_vertex)) // midpoint splits keep corners exact
+				{
+					leaf.zero_vertex = v;
+					leaf.zero_kind = parent.zero_kind;
+				}
 		return leaf;
+	}
+
+	const std::vector<int> &BernsteinValidityForm::zero_set(const Leaf &leaf) const
+	{
+		static const std::vector<int> none;
+		return leaf.zero_vertex < 0 ? none : zero_sets_[leaf.zero_kind - 1][leaf.zero_vertex];
+	}
+
+	double BernsteinValidityForm::leaf_min(const Leaf &leaf, const Eigen::VectorXd &b) const
+	{
+		const auto &Z = zero_set(leaf);
+		if (Z.empty())
+			return b.minCoeff();
+		double m = inf;
+		for (int a = 0; a < b.size(); ++a)
+			if (std::find(Z.begin(), Z.end(), a) == Z.end())
+				m = std::min(m, b(a));
+		return m;
+	}
+
+	void BernsteinValidityForm::keep_collapsed(const int e, Eigen::MatrixXd &D) const
+	{
+		const ElementData &ed = elements_[e];
+		for (const int near : ed.near_nodes)
+			D.row(near) = D.row(ed.degenerate_vertex);
+	}
+
+	void BernsteinValidityForm::check_collapse(const Eigen::VectorXd &x) const
+	{
+		if (!degenerate_ || degenerate_->empty())
+			return;
+		for (size_t e = 0; e < elements_.size(); ++e)
+		{
+			const ElementData &ed = elements_[e];
+			if (ed.degenerate_vertex < 0)
+				continue;
+			const Eigen::MatrixXd U = local_displacement(e, x);
+			for (const int near : ed.near_nodes)
+				if (U.row(near) != U.row(ed.degenerate_vertex))
+					log_and_throw_error("Bernstein validity form: element {}: the control point collapsed onto local vertex {} has moved away from it "
+										"(the degenerate corner's dofs must be identified by the solver)", e, ed.degenerate_vertex);
+		}
+	}
+
+	void BernsteinValidityForm::set_degenerate(const utils::DegenerateMesh *m)
+	{
+		if (initialized_)
+			log_and_throw_error("Bernstein validity form: set_degenerate after init");
+		degenerate_ = m;
+		if (!m || m->empty())
+			return;
+		if ((int)m->corners.size() != (int)elements_.size())
+			log_and_throw_error("Bernstein validity form: {} degenerate corner entries for {} elements", m->corners.size(), elements_.size());
+		int marked[3] = {0, 0, 0};
+		double worst = 0;
+		for (size_t e = 0; e < elements_.size(); ++e)
+		{
+			const auto &c = m->corners[e];
+			ElementData &ed = elements_[e];
+			if (c.vertex < 0)
+				continue;
+			if (c.near_nodes.empty() || c.near_nodes.size() > 2)
+				log_and_throw_error("Bernstein validity form: element {} has {} control points collapsed at a corner (1 or 2 supported)", e, c.near_nodes.size());
+			ed.degenerate_vertex = c.vertex;
+			ed.near_nodes = c.near_nodes;
+			for (auto &leaf : ed.leaves)
+				if (leaf.path.empty())
+				{
+					leaf.zero_vertex = c.vertex;
+					leaf.zero_kind = c.near_nodes.size();
+				}
+			++marked[c.near_nodes.size()];
+			// The structural zeros must be zeros of the rest geometry.
+			std::vector<Eigen::MatrixXd> Jl = matrices_at(Bq_lat_, ed.Wc);
+			Eigen::VectorXd d(Jl.size());
+			for (size_t k = 0; k < Jl.size(); ++k)
+				d(k) = Jl[k].determinant();
+			const Eigen::VectorXd b = det_basis_.vinv() * d;
+			for (const int a : zero_sets_[c.near_nodes.size() - 1][c.vertex])
+				worst = std::max(worst, std::abs(b(a)) / ed.J0);
+		}
+		logger().info("Bernstein validity form: {} elements with a degenerate corner ({} with one collapsed control point, {} with two); largest structural-zero coefficient at rest |b|/J0 = {:g}",
+					  marked[1] + marked[2], marked[1], marked[2], worst);
+		if (!(worst < 1e-8))
+			log_and_throw_error("Bernstein validity form: a declared degenerate corner is not a zero of det J at rest (|b|/J0 = {:g})", worst);
 	}
 
 	void BernsteinValidityForm::setup_element(const int e)
@@ -546,7 +664,10 @@ namespace polyfem::solver
 			d(m) = Jl[m].determinant();
 		if (J)
 			*J = std::move(Jl);
-		return det_basis_.vinv() * d;
+		Eigen::VectorXd b = det_basis_.vinv() * d;
+		for (const int a : zero_set(leaf))
+			b(a) = 0;
+		return b;
 	}
 
 	double BernsteinValidityForm::element_min_coefficient(const int e, const Eigen::MatrixXd &U) const
@@ -555,7 +676,7 @@ namespace polyfem::solver
 		const Eigen::MatrixXd Jc = jacobian_coefficients(ed, U);
 		double m = inf;
 		for (const auto &leaf : ed.leaves)
-			m = std::min(m, leaf_coefficients(leaf, Jc).minCoeff());
+			m = std::min(m, leaf_min(leaf, leaf_coefficients(leaf, Jc)));
 		return m / ed.J0;
 	}
 
@@ -579,8 +700,10 @@ namespace polyfem::solver
 		for (const Leaf &leaf : ed.leaves)
 		{
 			const Eigen::VectorXd b = leaf_coefficients(leaf, Jc, derivs ? &J : nullptr);
-			if (!(b.minCoeff() > 0))
+			if (!(leaf_min(leaf, b) > 0))
 				return inf;
+			const auto &Z = zero_set(leaf);
+			const Eigen::VectorXd *zq = Z.empty() ? nullptr : &zero_quad_factor_[leaf.zero_kind - 1][leaf.zero_vertex];
 
 			// rows: gradient of det J at each lattice point
 			Eigen::MatrixXd DD;
@@ -592,7 +715,9 @@ namespace polyfem::solver
 			};
 
 			const double a = 2. / dim_;
-			const Eigen::VectorXd h = b.array().pow(-a);
+			Eigen::VectorXd h = b.array().pow(-a);
+			for (const int m : Z)
+				h(m) = 0;
 			const auto Wq = matrices_at(Bq_quad_, leaf.S * ed.Wc);
 			const auto Jq = matrices_at(Bq_quad_, leaf.S * Jc);
 			std::vector<Eigen::MatrixXd> Gq;
@@ -611,7 +736,7 @@ namespace polyfem::solver
 				const Eigen::MatrixXd F = Jq[k] * Winv;
 				const double T = F.squaredNorm();
 				const double hk = quad_B_.row(k).dot(h);
-				const double wk = quad_w_(k) * leaf.volume_fraction * std::pow(dW, 1 + a);
+				const double wk = quad_w_(k) * leaf.volume_fraction * std::pow(dW, 1 + a) * (zq ? (*zq)(k) : 1.);
 				E += wk * T * hk;
 				Q.noalias() += (wk * T) * quad_B_.row(k).transpose();
 				if (!derivs)
@@ -634,8 +759,10 @@ namespace polyfem::solver
 				continue;
 
 			lattice_grads();
-			const Eigen::VectorXd hp = -a * b.array().pow(-a - 1);
-			const Eigen::VectorXd hpp = a * (a + 1) * b.array().pow(-a - 2);
+			Eigen::VectorXd hp = -a * b.array().pow(-a - 1);
+			Eigen::VectorXd hpp = a * (a + 1) * b.array().pow(-a - 2);
+			for (const int m : Z)
+				hp(m) = hpp(m) = 0;
 			const Eigen::VectorXd w = vinv.transpose() * Q.cwiseProduct(hp);
 			if (grad)
 				grad->noalias() += DD.transpose() * w;
@@ -775,6 +902,7 @@ namespace polyfem::solver
 
 	void BernsteinValidityForm::init(const Eigen::VectorXd &x)
 	{
+		check_collapse(x);
 		if (initialized_)
 			return; // keep the trees across solves
 		double time = 0;
@@ -792,7 +920,7 @@ namespace polyfem::solver
 					{
 						Leaf leaf = std::move(todo.back());
 						todo.pop_back();
-						if (leaf_coefficients(leaf, Jc).minCoeff() > 0)
+						if (leaf_min(leaf, leaf_coefficients(leaf, Jc)) > 0)
 						{
 							max_level[e] = std::max<int>(max_level[e], leaf.path.size());
 							done.push_back(std::move(leaf));
@@ -924,6 +1052,14 @@ namespace polyfem::solver
 			}
 		for (int i = 0; i < 2; ++i)
 			test.push_back(std::uniform_int_distribution<int>(0, elements_.size() - 1)(rng));
+		// one element per kind of degenerate corner
+		for (size_t kind = 1; kind <= 2; ++kind)
+			for (size_t e = 0; e < elements_.size(); ++e)
+				if (elements_[e].near_nodes.size() == kind)
+				{
+					test.push_back(e);
+					break;
+				}
 		for (const int e : test)
 			logger().info("self-test: element {} min b/J0 {:g}, {} leaves", e, element_min_coefficient(e, local_displacement(e, x)), elements_[e].leaves.size());
 
@@ -944,6 +1080,7 @@ namespace polyfem::solver
 				for (int i = 0; i < n; ++i)
 					for (int d = 0; d < dim_; ++d)
 						P(i, d) = normal(rng);
+				keep_collapsed(e, P);
 				P *= 0.3 * len / P.norm() * std::sqrt(double(n));
 				const double tp = element_max_step(e, U, P);
 				U += std::min(1., 0.5 * tp) * P;
@@ -975,7 +1112,7 @@ namespace polyfem::solver
 					const double bern = det_basis_.eval(lam).dot(b);
 					err_exact = std::max(err_exact, std::abs(dJ - bern));
 					scale = std::max(scale, std::abs(dJ));
-					if (dJ < b.minCoeff() - 1e-12 * scale)
+					if (dJ < leaf_min(leaf, b) - 1e-12 * scale && leaf.zero_vertex < 0)
 						lower_ok = false;
 				}
 			}
@@ -985,6 +1122,7 @@ namespace polyfem::solver
 			for (int i = 0; i < n; ++i)
 				for (int d = 0; d < dim_; ++d)
 					dU(i, d) = normal(rng);
+			keep_collapsed(e, dU);
 			dU *= 1e-2 * len / dU.norm() * std::sqrt(double(n));
 			{
 				// keep every perturbation inside the certified region (b >= tau b0)
@@ -1013,6 +1151,7 @@ namespace polyfem::solver
 			for (int i = 0; i < n; ++i)
 				for (int d = 0; d < dim_; ++d)
 					D(i, d) = normal(rng);
+			keep_collapsed(e, D);
 			D *= len / D.norm() * std::sqrt(double(n));
 			const double t = element_max_step(e, U, D);
 			double worst_ratio = inf, at_t = inf;
@@ -1023,10 +1162,10 @@ namespace polyfem::solver
 				{
 					const double tk = std::min(t, 1.) * k / 50.;
 					const Eigen::VectorXd bt = leaf_coefficients(leaf, jacobian_coefficients(ed, U + tk * D));
-					worst_ratio = std::min(worst_ratio, (bt.array() / (params_.tau * b0.array())).minCoeff());
+					worst_ratio = std::min(worst_ratio, leaf_min(leaf, bt.cwiseQuotient(params_.tau * b0)));
 				}
 				if (std::isfinite(t) && t <= 1)
-					at_t = std::min(at_t, (leaf_coefficients(leaf, jacobian_coefficients(ed, U + t * D)).array() / (params_.tau * b0.array())).minCoeff());
+					at_t = std::min(at_t, leaf_min(leaf, leaf_coefficients(leaf, jacobian_coefficients(ed, U + t * D)).cwiseQuotient(params_.tau * b0)));
 			}
 			logger().info("self-test: element {} ({} leaves) exact err {:.2e} (rel {:.2e}), lower bound {}; certified step {:g}: min b(t)/(tau b0) on [0,t] = {:.6f}, at t = {:.6f}",
 						  e, ed.leaves.size(), err_exact, err_exact / (scale + 1e-300), lower_ok ? "ok" : "VIOLATED", t, worst_ratio, at_t);
@@ -1100,6 +1239,7 @@ namespace polyfem::solver
 
 	bool BernsteinValidityForm::is_step_valid(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const
 	{
+		check_collapse(x1);
 		const bool valid = min_relative_coefficient(x1) > 0;
 		if (!valid && params_.diagnostics && x0.size() > 0 && x0.sum() != last_blocked_x0_sum_)
 		{
@@ -1170,8 +1310,11 @@ namespace polyfem::solver
 			for (int m = 0; m < nb; ++m)
 				C.row(m) = utils::det_polynomial(J[m], Dm[m]).transpose();
 			const Eigen::MatrixXd B = det_basis_.vinv() * C; // b_a(t) = sum_k B(a, k) t^k
+			const auto &Z = zero_set(leaf);
 			for (int a = 0; a < nb; ++a)
 			{
+				if (!Z.empty() && std::find(Z.begin(), Z.end(), a) != Z.end())
+					continue; // stays 0 along directions that keep the collapse
 				double c[4] = {0, 0, 0, 0};
 				for (int k = 0; k <= dim_; ++k)
 					c[k] = B(a, k);
@@ -1234,7 +1377,10 @@ namespace polyfem::solver
 			for (size_t l = 0; l < ed.leaves.size(); ++l)
 			{
 				const Leaf &leaf = ed.leaves[l];
-				const Eigen::VectorXd h = leaf_coefficients(leaf, Jc).array().pow(-a);
+				Eigen::VectorXd h = leaf_coefficients(leaf, Jc).array().pow(-a);
+				for (const int m : zero_set(leaf))
+					h(m) = 0;
+				const Eigen::VectorXd *zq = leaf.zero_vertex < 0 ? nullptr : &zero_quad_factor_[leaf.zero_kind - 1][leaf.zero_vertex];
 				const auto Wq = matrices_at(Bq_quad_, leaf.S * ed.Wc);
 				const auto Jq = matrices_at(Bq_quad_, leaf.S * Jc);
 				double bound = 0, quad = 0;
@@ -1244,7 +1390,7 @@ namespace polyfem::solver
 					const double wk = quad_w_(k) * leaf.volume_fraction * std::pow(dW, 1 + a);
 					const double T = (Jq[k] * Wq[k].inverse()).squaredNorm();
 					const double dJ = Jq[k].determinant();
-					bound += wk * T * quad_B_.row(k).dot(h);
+					bound += wk * (zq ? (*zq)(k) : 1.) * T * quad_B_.row(k).dot(h);
 					quad += dJ > 0 ? wk * T * std::pow(dJ, -a) : inf;
 				}
 				gaps[l] = bound - quad;
@@ -1269,7 +1415,7 @@ namespace polyfem::solver
 				for (int c = 0; c < nc && ok; ++c)
 				{
 					children.push_back(child(leaf, c));
-					ok = leaf_coefficients(children.back(), Jc).minCoeff() > 0;
+					ok = leaf_min(children.back(), leaf_coefficients(children.back(), Jc)) > 0;
 				}
 				if (ok)
 				{
@@ -1288,6 +1434,7 @@ namespace polyfem::solver
 
 	void BernsteinValidityForm::post_step(const polysolve::nonlinear::PostStepData &data)
 	{
+		check_collapse(data.x);
 		last_x_ = data.x;
 		if (!params_.refine)
 		{
@@ -1325,7 +1472,7 @@ namespace polyfem::solver
 			int id = -1;
 			{
 				POLYFEM_SCOPED_TIMER("final static check", time);
-				std::tie(valid, id, std::ignore) = utils::is_valid(dim_, bases_, geom_bases_, last_x_);
+				std::tie(valid, id, std::ignore) = utils::is_valid(dim_, bases_, geom_bases_, last_x_, 0, 1'000'000, nullptr, degenerate_);
 			}
 			logger().info("Bernstein validity form: final static check (MiSo) {} (element {}, {:.3f}s); min b/J0 = {:g}",
 						  valid ? "passed" : "FAILED", id, time, min_relative_coefficient(last_x_));

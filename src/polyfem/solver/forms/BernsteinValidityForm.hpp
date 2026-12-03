@@ -34,6 +34,18 @@ namespace polyfem::solver
 	///
 	/// Leaves are refined after each accepted step (post_step()), never during a
 	/// line search, and refining never un-certifies a leaf.
+	///
+	/// Degenerate corners (set_degenerate(), from solver/advanced/degenerate_edges):
+	/// a control point collapsed onto a corner of the rest geometry, kept there by
+	/// the solver's dof identification, makes det J vanish at that corner in every
+	/// configuration. On the leaf touching the corner, the coefficients of det J at
+	/// the corner (and, with two collapsed control points, the first ring around it,
+	/// where the gradient of det J vanishes too) are then structural zeros: they are
+	/// set to 0 and left out of the certificate, the step bound and the energy. All
+	/// the others positive still gives det J > 0 on the leaf except at the corner.
+	/// The Jensen bound is taken over the other coefficients with weights B_a / s,
+	/// s = sum of their B_a, which multiplies the integrand by s^(-1 - 2/dim);
+	/// det(W) / s stays bounded, as det W has the same zeros.
 	class BernsteinValidityForm : public Form
 	{
 	public:
@@ -78,7 +90,13 @@ namespace polyfem::solver
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 		void post_step(const polysolve::nonlinear::PostStepData &data) override;
 
+		/// Degenerate corners (see the class comment); call before init(). The
+		/// collapsed control points must be identified with their corner by the
+		/// solver (NLProblem's dof identifications), so that they stay collapsed.
+		void set_degenerate(const utils::DegenerateMesh *m);
+
 		/// Smallest Bernstein coefficient over all leaves, divided by the element's J0.
+		/// Structural zeros of degenerate corners are left out.
 		double min_relative_coefficient(const Eigen::VectorXd &x) const;
 		int n_leaves() const;
 
@@ -121,6 +139,10 @@ namespace polyfem::solver
 			Eigen::MatrixXd S;          ///< n_q x n_q
 			Eigen::MatrixXd vertices;   ///< (dim + 1) x dim, reference coordinates
 			double volume_fraction = 1; ///< |leaf| / |reference simplex|
+			/// Local vertex at the element's degenerate corner, or -1.
+			int zero_vertex = -1;
+			/// Number of control points collapsed onto that corner (1 or 2).
+			int zero_kind = 0;
 		};
 
 		struct ElementData
@@ -133,6 +155,9 @@ namespace polyfem::solver
 			double J0 = 1;     ///< mean rest det J
 			double material_weight = 1;
 			double normalization = 1;
+			/// Degenerate corner: local vertex (-1 if none) and the local nodes collapsed onto it.
+			int degenerate_vertex = -1;
+			std::vector<int> near_nodes;
 		};
 
 		const int n_bases_;
@@ -158,6 +183,22 @@ namespace polyfem::solver
 
 		std::vector<ElementData> elements_;
 		bool initialized_ = false;
+
+		// degenerate corners (set_degenerate)
+		const utils::DegenerateMesh *degenerate_ = nullptr;
+		/// Det-lattice indices of the structural zeros, [kind - 1][leaf vertex].
+		std::vector<std::vector<int>> zero_sets_[2];
+		/// s^(-1 - 2/dim) at the quadrature points, [kind - 1][leaf vertex].
+		std::vector<Eigen::VectorXd> zero_quad_factor_[2];
+		/// Structural zeros of a leaf (empty for most leaves).
+		const std::vector<int> &zero_set(const Leaf &leaf) const;
+		/// Smallest coefficient of a leaf, structural zeros left out.
+		double leaf_min(const Leaf &leaf, const Eigen::VectorXd &b) const;
+		/// Keep a local displacement direction collapsed at element e's degenerate corner.
+		void keep_collapsed(const int e, Eigen::MatrixXd &D) const;
+		/// The structural zeros hold only if every collapsed control point has exactly its
+		/// corner's displacement in x: throws otherwise.
+		void check_collapse(const Eigen::VectorXd &x) const;
 
 		// constraint diagnostics (set_constraint_info)
 		std::vector<std::string> constraint_names_;     ///< "dirichlet", then the soft constraints
@@ -187,6 +228,7 @@ namespace polyfem::solver
 		/// Reference gradients (n_local x dim) at points of a leaf.
 		std::vector<Eigen::MatrixXd> gradients_at(const Eigen::MatrixXd &B, const Leaf &leaf) const;
 		/// Bernstein coefficients of det J on one leaf, from the element's J coefficients Jc; optionally the lattice Jacobians.
+		/// Structural zeros are set to exactly 0.
 		Eigen::VectorXd leaf_coefficients(const Leaf &leaf, const Eigen::MatrixXd &Jc, std::vector<Eigen::MatrixXd> *J = nullptr) const;
 		double element_min_coefficient(const int e, const Eigen::MatrixXd &U) const;
 		double element_max_step(const int e, const Eigen::MatrixXd &U0, const Eigen::MatrixXd &D) const;
