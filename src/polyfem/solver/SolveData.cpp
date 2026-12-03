@@ -104,6 +104,7 @@ namespace polyfem::solver
 		const double jacobian_threshold,
 		const ElementInversionCheck check_inversion,
 		const unsigned conservative_max_iter,
+		const json &bernstein_validity,
 
 		// Body form
 		const int n_pressure_bases,
@@ -217,46 +218,37 @@ namespace polyfem::solver
 		forms.push_back(elastic_form);
 
 		bernstein_form = nullptr;
-		if (const auto &bv = experiments::settings().bernstein_validity; bv.enabled)
+		if (bernstein_validity.is_object() && bernstein_validity.value("enabled", false))
 		{
+			// AMIPS is replaced by its Jensen upper bound on the Bernstein
+			// coefficients of det J (BernsteinValidityForm), whose certificate also
+			// caps the line search step.
+			const json &bv = bernstein_validity;
 			BernsteinValidityForm::Params p;
-			if (bv.mode == "barrier")
-				p.mode = BernsteinValidityForm::Mode::Barrier;
-			else if (bv.mode == "jensen")
-				p.mode = BernsteinValidityForm::Mode::Jensen;
-			else
-				log_and_throw_error("experiments/bernstein_validity/mode must be barrier or jensen, not {}", bv.mode);
-			p.kappa = bv.kappa;
-			p.s_hat = bv.s_hat;
-			p.tau = bv.tau;
-			p.max_depth = bv.max_depth;
-			p.certify_depth = bv.certify_depth;
-			p.rough_ratio = bv.rough_ratio;
-			p.rel_tol = bv.rel_tol;
-			p.refine = bv.refine;
-			p.project_hessian = bv.project_hessian;
-			p.quadrature_order = bv.quadrature_order;
-			p.sync_elastic_quadrature = bv.sync_elastic_quadrature;
-			p.final_check = bv.final_check;
-			p.adaptive_kappa = bv.adaptive_kappa;
-			p.kappa_max = bv.kappa_max;
-			p.kappa_threshold = bv.kappa_threshold;
-			if (bv.leaf_weight != "volume" && bv.leaf_weight != "uniform")
-				log_and_throw_error("bernstein_validity/leaf_weight must be \"volume\" or \"uniform\", not {}", bv.leaf_weight);
-			p.uniform_leaf_weight = bv.leaf_weight == "uniform";
-			if (bv.element_weight != "volume" && bv.element_weight != "mean")
-				log_and_throw_error("bernstein_validity/element_weight must be \"volume\" or \"mean\", not {}", bv.element_weight);
-			p.mean_element_weight = bv.element_weight == "mean";
-			p.diagnostics = bv.diagnostics;
-			bernstein_form = std::make_shared<BernsteinValidityForm>(
-				n_bases, bases, geom_bases, assembler, is_volume, p, elastic_form.get());
+			p.tau = bv.value("tau", p.tau);
+			p.max_depth = bv.value("max_depth", p.max_depth);
+			p.certify_depth = bv.value("certify_depth", p.certify_depth);
+			p.rel_tol = bv.value("rel_tol", p.rel_tol);
+			p.refine = bv.value("refine", p.refine);
+			p.project_hessian = bv.value("project_hessian", p.project_hessian);
+			p.quadrature_order = bv.value("quadrature_order", p.quadrature_order);
+			p.final_check = bv.value("final_check", p.final_check);
+			const std::string element_weight = bv.value("element_weight", std::string(p.mean_element_weight ? "mean" : "volume"));
+			if (element_weight != "volume" && element_weight != "mean")
+				log_and_throw_error("solver/advanced/bernstein_validity/element_weight must be \"volume\" or \"mean\", not {}", element_weight);
+			p.mean_element_weight = element_weight == "mean";
+			p.diagnostics = bv.value("diagnostics", p.diagnostics);
+			bernstein_form = std::make_shared<BernsteinValidityForm>(n_bases, bases, geom_bases, assembler, is_volume, p);
 			// Before the elastic form: FullNLProblem::is_step_valid stops at the
 			// first form that rejects, and this one should see the full step.
 			assert(forms.back() == elastic_form);
 			forms.insert(forms.end() - 1, bernstein_form);
-			// The Jensen bound replaces AMIPS: the elastic form stays only to report the quadrature AMIPS.
-			if (p.mode == BernsteinValidityForm::Mode::Jensen)
-				elastic_form->disable();
+			// The bound replaces the quadrature AMIPS of the elastic form. Disabled
+			// forms take no part in the line search, so the elastic form's
+			// inversion check (solver/advanced/check_inversion) is not used either.
+			elastic_form->disable();
+			if (check_inversion != ElementInversionCheck::Discrete)
+				logger().info("Bernstein validity: the certificate replaces solver/advanced/check_inversion (the elastic form is disabled); \"Discrete\" avoids its setup cost");
 		}
 
 		if (rhs_assembler != nullptr)

@@ -173,11 +173,6 @@ namespace polyfem::solver
 		bool direction_needs_recompute() override;
 		bool rejection_kept_problem() override;
 
-		/// @brief Replace element @p e's quadrature refinement tree and rebuild
-		/// its quadrature (corner rule of the form's order on every leaf). Used by
-		/// BernsteinValidityForm to integrate AMIPS on its certificate leaves.
-		void set_quadrature_tree(const int e, const utils::Tree &tree);
-
 		/// Smallest det F over the live quadrature points, from the same robust
 		/// evaluation as robust AMIPS (ratio of the reference dets of the
 		/// deformed and rest maps). Used by the adaptive elastic stiffness.

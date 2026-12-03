@@ -1,6 +1,5 @@
 #include "NLProblem.hpp"
 #include <polyfem/solver/forms/ElasticForm.hpp>
-#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/EnergyTrace.hpp>
 #include <numeric>
@@ -229,7 +228,6 @@ namespace polyfem::solver
 		FullNLProblem::init(has_identifications() ? reduced_to_full(x) : x);
 		adaptive_initialized_ = false;
 		adaptive_prev_min_det_ = std::numeric_limits<double>::infinity();
-		bernstein_kappa_initialized_ = false;
 		if (energy_trace::enabled())
 		{
 			++energy_trace::counters().solve;
@@ -909,28 +907,6 @@ namespace polyfem::solver
 	void NLProblem::post_step(const polysolve::nonlinear::PostStepData &data)
 	{
 		update_adaptive_elastic_stiffness(reduced_to_full(data.x));
-		if (!bernstein_kappa_initialized_)
-		{
-			// Once per solve, before the first step: IPC-style gradient balancing.
-			bernstein_kappa_initialized_ = true;
-			const TVector full = reduced_to_full(data.x);
-			for (const auto &f : forms_)
-			{
-				auto bf = std::dynamic_pointer_cast<BernsteinValidityForm>(f);
-				if (!bf || !bf->enabled() || !bf->params().adaptive_kappa)
-					continue;
-				TVector gE = TVector::Zero(full.size()), g;
-				for (const auto &o : forms_)
-				{
-					if (o == f || !o->enabled())
-						continue;
-					o->first_derivative(full, g);
-					gE += g;
-				}
-				bf->first_derivative(full, g);
-				bf->balance_stiffness(full_to_reduced_grad(gE), full_to_reduced_grad(g));
-			}
-		}
 
 		FullNLProblem::post_step(polysolve::nonlinear::PostStepData(data.iter_num, data.solver_info, reduced_to_full(data.x), reduced_to_full(data.grad)));
 

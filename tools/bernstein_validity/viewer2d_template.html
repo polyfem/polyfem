@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/*TITLE*/</title>
+<style>
+  :root {
+    --bg: #fbfbfa; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e2de; --edge: rgba(40, 40, 38, 0.55);
+    --ghost: rgba(120, 118, 112, 0.55); --accent: #2f6fc0; --hover: #d9480f;
+    --good-bg: #e3f4e8; --good-ink: #1b6b34; --bad-bg: #fde6e4; --bad-ink: #a5221a; --warn-bg: #fff1d6; --warn-ink: #8a5a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --ink: #ecebe7; --muted: #a3a19b; --line: #34332f; --edge: rgba(236, 235, 231, 0.45);
+      --ghost: rgba(170, 168, 160, 0.5); --accent: #7fb0ee; --hover: #ff8a4c;
+      --good-bg: #183823; --good-ink: #8fdca6; --bad-bg: #42191a; --bad-ink: #ffaaa3; --warn-bg: #3d2f12; --warn-ink: #f3c66b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 14px 18px 6px; }
+  h1 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+  .finding { color: var(--muted); max-width: 1100px; }
+  .finding p { margin: 4px 0; }
+  main { display: grid; grid-template-columns: minmax(380px, max-content) 1fr; gap: 14px; padding: 8px 18px 18px; height: calc(100vh - 90px); min-height: 520px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 7px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--panel); font-weight: 600; color: var(--muted); font-size: 12px; z-index: 1; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  tbody tr.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .chip { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 12px; }
+  .ok { background: var(--good-bg); color: var(--good-ink); }
+  .fail { background: var(--bad-bg); color: var(--bad-ink); }
+  .timeout { background: var(--warn-bg); color: var(--warn-ink); }
+  .missing { color: var(--muted); }
+  .view { display: flex; flex-direction: column; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .controls label { cursor: pointer; }
+  .group { display: flex; gap: 8px; align-items: center; }
+  .group b { color: var(--muted); font-weight: 600; }
+  button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+  .canvas-wrap { position: relative; flex: 1; min-height: 300px; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .legend { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--line); color: var(--muted); }
+  .bar { width: 220px; height: 10px; border-radius: 3px; }
+  .info { padding: 6px 12px 10px; color: var(--muted); border-top: 1px solid var(--line); min-height: 44px; }
+  .info b { color: var(--ink); font-weight: 600; }
+  #tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; display: none; box-shadow: 0 2px 8px rgba(0,0,0,.15); z-index: 5; }
+  .err { color: var(--muted); font-size: 12px; white-space: normal; }
+  .keys { color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="finding" id="finding"></div>
+</header>
+<main>
+  <div class="panel"><div class="keys">✓ converged · ✗ failed · ⏱ timed out; hover a mark for details, click a row to draw the case</div><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+  <div class="panel view">
+    <div class="controls">
+      <div class="group" id="variantGroup"><b>Run</b></div>
+      <div class="group"><b>State</b>
+        <label><input type="radio" name="state" value="initial"> start</label>
+        <label><input type="radio" name="state" value="final" checked> end</label>
+      </div>
+      <label><input type="checkbox" id="ghost" checked> start outline under end</label>
+      <label><input type="checkbox" id="color" checked> colour by min b/J0</label>
+      <label><input type="checkbox" id="worst" checked> mark 5 worst</label>
+      <button id="fit">Fit</button>
+      <button id="zoomWorst">Zoom to worst</button>
+    </div>
+    <div class="canvas-wrap"><canvas id="cv"></canvas></div>
+    <div class="legend"><span>min b/J0 (smallest Bernstein coefficient of det J over the rest value):</span><span>1</span><div class="bar" id="bar"></div><span>≤ 1e-4</span></div>
+    <div class="info" id="info"></div>
+  </div>
+</main>
+<div id="tip"></div>
+<script>
+const D = /*DATA*/;
+const $ = id => document.getElementById(id);
+$("title").textContent = D.title;
+$("finding").innerHTML = D.finding;
+
+const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+// sequential ramp, one hue: light = undistorted (min b/J0 = 1), dark = distorted (1e-4); reversed lightness in dark mode
+const RAMP = dark ? ["#22324a", "#2c4f80", "#3f74b8", "#7aa9e3", "#cfe1f8"] : ["#e6effa", "#b5cff0", "#6f9fdc", "#2f69b3", "#163a70"];
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const RAMPC = RAMP.map(rgb);
+function rampColor(t) {
+  t = Math.min(1, Math.max(0, t)) * (RAMPC.length - 1);
+  const i = Math.min(RAMPC.length - 2, Math.floor(t)), f = t - i;
+  const c = RAMPC[i].map((v, k) => Math.round(v + f * (RAMPC[i + 1][k] - v)));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+const minbT = b => b > 0 ? Math.min(1, Math.max(0, -Math.log10(b) / 4)) : 1;
+$("bar").style.background = `linear-gradient(90deg, ${RAMP.join(",")})`;
+
+function decode(s) {
+  const bin = atob(s), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);
+  for (let i = 0; i < bin.length; ++i) u8[i] = bin.charCodeAt(i);
+  return new Float32Array(buf);
+}
+for (const c of D.cases) for (const k in c.geo) c.geo[k].pts = decode(c.geo[k].xy);
+
+// ---- table
+const cols = [...D.compare, ...D.variants];
+$("thead").innerHTML = "<tr><th>case</th>" + cols.map(v => `<th>${v}</th>`).join("") + "</tr>";
+function cell(r) {
+  if (!r || r.status === "missing") return '<span class="missing">–</span>';
+  const t = r.seconds != null ? ` ${r.seconds < 10 ? r.seconds.toFixed(1) : Math.round(r.seconds)}s` : "";
+  const label = { ok: "✓", fail: "✗", timeout: "⏱" }[r.status] || r.status;
+  const title = [{ ok: "converged", fail: "failed", timeout: "timed out" }[r.status], r.error, r.iterations != null ? `${r.iterations} Newton iterations` : "", r.soft != null ? `soft ${r.soft.toPrecision(4)}` : "",
+                 r.hard_error != null ? `hard constraint error ${r.hard_error.toExponential(1)}` : "", r.final_check ? `final check ${r.final_check}` : ""].filter(Boolean).join("\n");
+  return `<span class="chip ${r.status}" title="${title.replace(/"/g, "&quot;")}">${label}${t}</span>`;
+}
+$("tbody").innerHTML = D.cases.map((c, i) => `<tr data-i="${i}"><td>${c.name}</td>` + cols.map(v => `<td>${cell(c.runs[v])}</td>`).join("") + "</tr>").join("");
+for (const tr of $("tbody").querySelectorAll("tr")) tr.onclick = () => select(+tr.dataset.i);
+
+// ---- variant radios
+const vg = $("variantGroup");
+D.variants.forEach((v, k) => {
+  const l = document.createElement("label");
+  l.innerHTML = `<input type="radio" name="variant" value="${v}" ${k === 0 ? "checked" : ""}> ${v}`;
+  vg.appendChild(l);
+});
+
+const state = { ci: 0, variant: D.variants[0], st: "final", hover: -1, view: null };
+const cv = $("cv"), ctx = cv.getContext("2d", { alpha: false });
+
+function current() {
+  const c = D.cases[state.ci];
+  const g = state.st === "initial" ? c.geo.initial : c.geo[state.variant];
+  return { c, g, ghost: state.st === "final" && $("ghost").checked ? c.geo.initial : null };
+}
+function bbox(list) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const g of list) if (g) for (let i = 0; i < g.pts.length; i += 2) {
+    x0 = Math.min(x0, g.pts[i]); x1 = Math.max(x1, g.pts[i]); y0 = Math.min(y0, g.pts[i + 1]); y1 = Math.max(y1, g.pts[i + 1]);
+  }
+  return [x0, y0, x1, y1];
+}
+function fit() {
+  const c = D.cases[state.ci];
+  const [x0, y0, x1, y1] = bbox(Object.values(c.geo));
+  const W = cv.clientWidth, H = cv.clientHeight, pad = 24;
+  const s = Math.min((W - 2 * pad) / Math.max(x1 - x0, 1e-12), (H - 2 * pad) / Math.max(y1 - y0, 1e-12));
+  state.view = { s, ox: W / 2 - s * (x0 + x1) / 2, oy: H / 2 + s * (y0 + y1) / 2 };
+}
+const toScreen = (x, y) => [state.view.ox + state.view.s * x, state.view.oy - state.view.s * y];
+const toWorld = (X, Y) => [(X - state.view.ox) / state.view.s, (state.view.oy - Y) / state.view.s];
+
+function path(g, e) {
+  const n = g.ns, o = e * n * 2;
+  ctx.beginPath();
+  for (let i = 0; i < n; ++i) {
+    const [X, Y] = toScreen(g.pts[o + 2 * i], g.pts[o + 2 * i + 1]);
+    i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
+  }
+  ctx.closePath();
+}
+function centroid(g, e) {
+  const n = g.ns, o = e * n * 2;
+  let x = 0, y = 0;
+  for (let i = 0; i < n; ++i) { x += g.pts[o + 2 * i]; y += g.pts[o + 2 * i + 1]; }
+  return [x / n, y / n];
+}
+function worstOf(g) {
+  return g.minb.map((b, e) => [b, e]).sort((a, b) => a[0] - b[0]).slice(0, 5).map(p => p[1]);
+}
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function draw() {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = css("--panel"); ctx.fillRect(0, 0, W, H);
+  if (!state.view) fit();
+  const { c, g, ghost } = current();
+  if (!g) {
+    ctx.fillStyle = css("--muted"); ctx.font = "13px sans-serif";
+    ctx.fillText("No geometry for this run (only runs with the certificate's diagnostics on dump it).", 16, 24);
+    $("info").textContent = "";
+    return;
+  }
+  const nE = g.minb.length, colorOn = $("color").checked;
+  ctx.lineJoin = "round";
+  if (ghost) {
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = css("--ghost"); ctx.lineWidth = 1;
+    for (let e = 0; e < nE; ++e) { path(ghost, e); ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+  for (let e = 0; e < nE; ++e) {
+    path(g, e);
+    if (colorOn) { ctx.fillStyle = rampColor(minbT(g.minb[e])); ctx.globalAlpha = ghost ? 0.85 : 1; ctx.fill(); ctx.globalAlpha = 1; }
+    ctx.strokeStyle = css("--edge"); ctx.lineWidth = 0.8; ctx.stroke();
+  }
+  if ($("worst").checked) {
+    ctx.strokeStyle = css("--hover"); ctx.lineWidth = 2;
+    worstOf(g).forEach((e, k) => {
+      const [X, Y] = toScreen(...centroid(g, e));
+      ctx.beginPath(); ctx.arc(X, Y, 9, 0, 2 * Math.PI); ctx.stroke();
+      ctx.fillStyle = css("--ink"); ctx.font = "11px sans-serif"; ctx.fillText(String(k + 1), X + 11, Y - 8);
+    });
+  }
+  if (state.hover >= 0 && state.hover < nE) {
+    path(g, state.hover); ctx.strokeStyle = css("--hover"); ctx.lineWidth = 2.5; ctx.stroke();
+  }
+  const r = c.runs[state.st === "initial" ? state.variant : state.variant] || {};
+  let mb = Infinity; for (const b of g.minb) mb = Math.min(mb, b);
+  const w = worstOf(g).map(e => `${e} (${g.minb[e].toExponential(1)})`).join(", ");
+  $("info").innerHTML = `<b>${c.name}</b> · ${state.st === "initial" ? "start of the solve (rest)" : `end of the ${state.variant} solve`} · ${nE} elements · smallest min b/J0 <b>${mb.toExponential(2)}</b>` +
+    (state.st === "final" && r.status ? ` · ${r.status}${r.iterations != null ? `, ${r.iterations} Newton iterations` : ""}${r.soft != null ? `, soft energy ${r.soft.toPrecision(4)}` : ""}${r.hard_error != null ? `, hard constraint error ${r.hard_error.toExponential(1)}` : ""}${r.final_check ? `, final check ${r.final_check}` : ""}` : "") +
+    `<br>worst elements: ${w}`;
+}
+
+function pick(X, Y) {
+  const { g } = current();
+  if (!g) return -1;
+  const [x, y] = toWorld(X, Y), n = g.ns;
+  let best = -1, bestArea = Infinity;
+  for (let e = 0; e < g.minb.length; ++e) {
+    const o = e * n * 2;
+    let inside = false, area = 0;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = g.pts[o + 2 * i], yi = g.pts[o + 2 * i + 1], xj = g.pts[o + 2 * j], yj = g.pts[o + 2 * j + 1];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+      area += xj * yi - xi * yj;
+    }
+    if (inside && Math.abs(area) < bestArea) { best = e; bestArea = Math.abs(area); } // smallest containing element
+  }
+  return best;
+}
+
+function select(i) {
+  state.ci = i; state.view = null; state.hover = -1;
+  for (const tr of $("tbody").querySelectorAll("tr")) tr.classList.toggle("sel", +tr.dataset.i === i);
+  draw();
+}
+document.querySelectorAll('input[name="state"]').forEach(r => r.onchange = () => { state.st = r.value; draw(); });
+document.querySelectorAll('input[name="variant"]').forEach(r => r.onchange = () => { state.variant = r.value; draw(); });
+["ghost", "color", "worst"].forEach(id => $(id).onchange = draw);
+$("fit").onclick = () => { state.view = null; draw(); };
+function zoomTo(e) {
+  const { g } = current();
+  if (!g) return;
+  const n = g.ns, o = e * n * 2;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; ++i) {
+    const x = g.pts[o + 2 * i], y = g.pts[o + 2 * i + 1];
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const W = cv.clientWidth, H = cv.clientHeight;
+  const s = Math.min(W, H) / 4 / Math.max(x1 - x0, y1 - y0, 1e-12);
+  state.view = { s, ox: W / 2 - s * (x0 + x1) / 2, oy: H / 2 + s * (y0 + y1) / 2 };
+  draw();
+}
+$("zoomWorst").onclick = () => { const { g } = current(); if (g) zoomTo(worstOf(g)[0]); };
+
+let drag = null;
+cv.addEventListener("mousedown", ev => { drag = { x: ev.clientX, y: ev.clientY, ox: state.view.ox, oy: state.view.oy }; });
+addEventListener("mouseup", () => { drag = null; });
+cv.addEventListener("mousemove", ev => {
+  const rect = cv.getBoundingClientRect(), X = ev.clientX - rect.left, Y = ev.clientY - rect.top;
+  if (drag) { state.view.ox = drag.ox + ev.clientX - drag.x; state.view.oy = drag.oy + ev.clientY - drag.y; draw(); return; }
+  const e = pick(X, Y), tip = $("tip");
+  if (e !== state.hover) { state.hover = e; draw(); }
+  if (e >= 0) {
+    const { g } = current();
+    tip.style.display = "block"; tip.style.left = ev.clientX + 14 + "px"; tip.style.top = ev.clientY + 10 + "px";
+    tip.innerHTML = `element <b>${e}</b><br>min b/J0 ${g.minb[e].toExponential(2)}<br>rest area / mean ${g.vol[e].toExponential(2)}`;
+  } else tip.style.display = "none";
+});
+cv.addEventListener("mouseleave", () => { $("tip").style.display = "none"; state.hover = -1; draw(); });
+cv.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  const rect = cv.getBoundingClientRect(), X = ev.clientX - rect.left, Y = ev.clientY - rect.top;
+  const f = Math.exp(-ev.deltaY * 0.0015), [x, y] = toWorld(X, Y);
+  state.view.s *= f; state.view.ox = X - state.view.s * x; state.view.oy = Y + state.view.s * y;
+  draw();
+}, { passive: false });
+cv.addEventListener("dblclick", () => { state.view = null; draw(); });
+addEventListener("resize", () => draw()); // keep the current view
+
+// start from the URL hash: #case=<name>&variant=<v>&state=initial|final&zoom=worst
+{
+  const h = new URLSearchParams(location.hash.slice(1));
+  const ci = D.cases.findIndex(c => c.name === h.get("case"));
+  if (h.get("variant") && D.variants.includes(h.get("variant"))) {
+    state.variant = h.get("variant");
+    document.querySelector(`input[name="variant"][value="${state.variant}"]`).checked = true;
+  }
+  if (h.get("state")) {
+    state.st = h.get("state");
+    document.querySelector(`input[name="state"][value="${state.st}"]`).checked = true;
+  }
+  select(ci >= 0 ? ci : 0);
+  if (h.get("zoom") === "worst") $("zoomWorst").onclick();
+}
+</script>
+</body>
+</html>

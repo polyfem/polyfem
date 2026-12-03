@@ -94,8 +94,6 @@ namespace polyfem::varform
 			int step, double time, Eigen::VectorXd &extended_solution,
 			Eigen::MatrixXd &solution, const ForwardStepCallback &post_step);
 		virtual void solve_tensor_nonlinear(int step, Eigen::MatrixXd &sol, bool init_lagging = true);
-		/// experiments/penalty_continuation: intermediate solves with scaled soft-constraint weights.
-		void solve_penalty_continuation(solver::NLProblem &nl_problem, solver::ALSolver &al_solver, Eigen::MatrixXd &sol);
 
 		std::shared_ptr<assembler::PressureAssembler> build_pressure_assembler() const;
 		void build_collision_mesh(const mesh::Mesh &mesh, const json &args);

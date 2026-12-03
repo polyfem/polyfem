@@ -88,7 +88,7 @@
   <label><input type="radio" name="set" value="micro"> Micro-elements (volume &lt; 1e-6 mean) <span class="count" id="c-micro"></span></label>
   <label><input type="radio" name="set" value="frozen3"> 3+ frozen (Dirichlet) corners <span class="count" id="c-frozen3"></span></label>
   <label><input type="radio" name="set" value="nofree"> No free corner (frozen or Laplacian) <span class="count" id="c-nofree"></span></label>
-  <label><input type="checkbox" id="tets" checked> Draw the tets (markers: the 10 most blocking, and tets too small to see)</label>
+  <label><input type="checkbox" id="tets" checked> Draw the tets (markers: the 10 most blocking, tets too small to see, or every tet of a set of 60 or fewer)</label>
   <label>Marker size <input type="range" id="msize" min="4" max="20" value="9"></label>
 
   <h2>Color</h2>
@@ -102,7 +102,7 @@
   <label>Opacity <input type="range" id="sop" min="0" max="100" value="22"></label>
 
   <h2>Geometry</h2>
-  <label><input type="radio" name="geo" value="cur" checked> Warm start (where the solve starts)</label>
+  <label><input type="radio" name="geo" value="cur" checked> Initial state (where the solve starts)</label>
   <label><input type="radio" name="geo" value="rest"> Rest mesh</label>
   <p class="muted">Elements are drawn straight-sided through their 4 corners; the P3 elements are curved.</p>
   <button id="reset">Reset view</button>
@@ -151,7 +151,7 @@ const SETS = {
   frozen3: () => [...Array(NE).keys()].filter(e => A.nd[e] >= 3),
   nofree: () => [...Array(NE).keys()].filter(e => nfixed(e) === 4),
 };
-const state = { set: 'blocked', thr: 0.1, geo: 'cur', tets: true, msize: 9, surf: [true, true, true], sop: 0.22, hover: -1, sel: -1 };
+const state = { set: D.default_set || 'blocked', thr: 0.1, geo: 'cur', tets: true, msize: 9, surf: [true, true, true], sop: 0.22, hover: -1, sel: -1 };
 function colorOf(e) {
   if (state.set === 'blocked') return rampColor(A.t[e]);
   return hex(CAT[state.set]);
@@ -222,9 +222,10 @@ function rebuild() {
   const mp = [], mc = [];
   G.centroids = new Map();
   const worst10 = new Set(state.set === 'blocked' ? [...current].sort((a, b) => A.t[a] - A.t[b]).slice(0, 10) : []);
+  const markAll = current.length <= 60; // small sets: mark every element
   for (const e of order) {
     const c = centroid(e); G.centroids.set(e, c);
-    if (state.tets && diameter(e) > 0.015 * bb.r && !worst10.has(e)) continue;
+    if (state.tets && !markAll && diameter(e) > 0.015 * bb.r && !worst10.has(e)) continue;
     mp.push(...c); mc.push(...colorOf(e), 1);
   }
   G.mk = { pos: buf(mp), col: buf(mc), n: mp.length / 3 };
@@ -403,6 +404,7 @@ function drawLegend() {
 }
 function fillWorst() {
   const tb = document.querySelector('#worst tbody'); tb.innerHTML = '';
+  if (!D.has_blocked) { tb.innerHTML = '<tr><td colspan="5" class="muted" style="text-align:left">No blocked line search recorded.</td></tr>'; return; }
   const list = [...Array(NE).keys()].filter(e => A.t[e] !== null).sort((a, b) => A.t[a] - A.t[b]).slice(0, 25);
   for (const e of list) {
     const tr = document.createElement('tr'); tr.dataset.e = e;
@@ -416,10 +418,12 @@ function markRow() { document.querySelectorAll('#worst tbody tr').forEach(tr => 
 
 function fillSummary() {
   const S = D.summary;
-  document.getElementById('subtitle').textContent = `${S.n_elements.toLocaleString()} P3 tets, ${S.n_nodes.toLocaleString()} corner nodes. Certified steps along the first Newton direction at the warm start.`;
+  document.getElementById('subtitle').textContent = `${S.n_elements.toLocaleString()} P3 tets, ${S.n_nodes.toLocaleString()} corner nodes.` + (D.has_blocked ? ' Certified steps along the first blocked Newton direction.' : '');
   document.getElementById('softhead').textContent = S.soft === 'Laplacian' ? 'Lapl.' : S.soft;
   const t2 = S.tabs.find(t => t.thr === 0.01), t1 = S.tabs.find(t => t.thr === 0.1);
-  document.getElementById('finding').innerHTML =
+  if (D.finding) document.getElementById('finding').innerHTML = D.finding;
+  else if (!D.has_blocked) document.getElementById('finding').innerHTML = '<p>No blocked line search recorded for this run.</p>';
+  else document.getElementById('finding').innerHTML =
     `<p><b>No blocker has 3 frozen corners.</b> All ${t2.n} elements with t &lt; 0.01 have every corner constrained: one or two frozen, the rest on the ${S.soft} surface. Of the ${t1.n} with t &lt; 0.1, ${t1.nu[4]} have no free corner and ${t1.nd[3]} have 3 frozen corners.</p>
      <p class="muted">The mesh is one layer thick between the two surfaces: ${S.all.nu[4].toLocaleString()} of ${S.n_elements.toLocaleString()} elements have no free corner, while ${S.all.nd[3].toLocaleString()} have 3 frozen corners and are mostly well shaped.</p>`;
   const rows = [];
@@ -440,6 +444,7 @@ for (let k = 0; k < 3; k++) document.getElementById('s' + k).onchange = e => { s
 document.getElementById('sop').oninput = e => { state.sop = e.target.value / 100; requestDraw(); };
 document.getElementById('reset').onclick = resetView;
 addEventListener('resize', requestDraw);
+document.querySelector(`input[name=set][value=${state.set}]`).checked = true;
 fillSummary();
 rebuild();
 </script>

@@ -42,7 +42,7 @@ for path in sys.argv[1:]:
     if rows:
         steps = [r["step"] for r in rows if r["step"] is not None]
         r0, r1 = rows[0], rows[-1]
-        keys = [k for k in ("total", "AMIPS", "bernstein_barrier", "jensen_amips", "Laplacian") if k in r1]
+        keys = [k for k in ("total", "AMIPS", "jensen_amips", "Laplacian") if k in r1]
         print("   first: " + " ".join(f"{k}={r0.get(k, float('nan')):.6g}" for k in keys))
         print("   last : " + " ".join(f"{k}={r1.get(k, float('nan')):.6g}" for k in keys) + f"  (t={r1['time']:.0f}s)")
         if steps:

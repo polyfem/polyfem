@@ -13,13 +13,12 @@
 
 namespace polyfem::solver
 {
-	class ElasticForm;
-
-	/// @brief Validity certificate from the Bernstein coefficients of det J,
-	/// used both as a barrier and as the step limit of the line search, so the
-	/// energy, its derivatives and the line search share one validity test
-	/// (see the report "Consistent inversion barriers for AMIPS on cubic
-	/// triangles", here for simplices of any order in 2D and 3D).
+	/// @brief AMIPS replaced by an upper bound built on the Bernstein
+	/// coefficients of det J ("option 2" of the report "Consistent inversion
+	/// barriers for AMIPS on cubic triangles"), for simplices of any order in
+	/// 2D and 3D. The bound is the energy, its finiteness certifies that no
+	/// element is inverted, and the same coefficients give the line search its
+	/// step limit, so energy, derivatives and line search share one validity test.
 	///
 	/// Every element carries a tree of sub-simplices (leaves). On a leaf, det J
 	/// is a polynomial of degree dim (p - 1) whose Bernstein coefficients b are
@@ -28,43 +27,25 @@ namespace polyfem::solver
 	/// polynomial of degree dim in the step, so the largest step keeping every
 	/// b >= tau b(0) has a closed form (max_step_size()).
 	///
-	/// Two modes:
-	///  - Barrier (option 1): adds kappa A_e sum_s w_s sum_a phi(b_a^s / J0_e),
-	///    phi the clamped log barrier of IPC with threshold s_hat, to the
-	///    quadrature AMIPS of the elastic form.
-	///  - Jensen (option 2): replaces AMIPS by the upper bound
-	///    sum_s sum_a Q_a^s h(b_a^s), h(y) = y^(-2/dim), from Jensen's
-	///    inequality; Q_a^s = int_s B_a^s |F|^2 det(W)^(1 + 2/dim) by quadrature.
-	///    The elastic form must be disabled.
+	/// AMIPS = int |F|^2 det(F)^(-2/dim) is bounded, by Jensen's inequality for
+	/// h(y) = y^(-2/dim), by sum_s sum_a Q_a^s h(b_a^s) with
+	/// Q_a^s = int_s B_a^s |F|^2 det(W)^(1 + 2/dim) by quadrature. The elastic
+	/// form (quadrature AMIPS) is disabled while this form is on.
 	///
 	/// Leaves are refined after each accepted step (post_step()), never during a
 	/// line search, and refining never un-certifies a leaf.
 	class BernsteinValidityForm : public Form
 	{
 	public:
-		enum class Mode
-		{
-			Barrier,
-			Jensen
-		};
-
 		struct Params
 		{
-			Mode mode = Mode::Barrier;
-			/// Barrier stiffness (option 1).
-			double kappa = 1;
-			/// Barrier activation threshold on b / J0 (option 1).
-			double s_hat = 0.1;
 			/// Step margin: every coefficient stays >= tau times its value at the start of the step.
 			double tau = 0.1;
 			/// Deepest leaf the refinement after a step may create.
 			int max_depth = 3;
 			/// Deepest leaf the initial certification may create.
 			int certify_depth = 5;
-			/// Option 1 "rough integrand" trigger: split a leaf where the ratio of the
-			/// largest to the smallest det F at its lattice points exceeds this (0 = off).
-			double rough_ratio = 0;
-			/// Option 2: split a leaf whose bound minus quadrature estimate exceeds rel_tol times the element's energy.
+			/// Split a leaf whose bound minus quadrature estimate exceeds rel_tol times the element's energy.
 			double rel_tol = 0.02;
 			/// Refine after accepted steps.
 			bool refine = true;
@@ -72,20 +53,11 @@ namespace polyfem::solver
 			bool project_hessian = true;
 			/// Quadrature order of the Jensen numerators (<= 0: exact for straight elements).
 			int quadrature_order = -1;
-			/// Option 1: use the leaves as quadrature cells of the elastic form.
-			bool sync_elastic_quadrature = true;
 			/// Certify the result with the conservative static check (utils::is_valid) when the solve finishes.
 			bool final_check = true;
-			/// IPC-style adaptive kappa (barrier mode): balance_stiffness() sets it from
-			/// the gradients, post_step() doubles it while min b/J0 < kappa_threshold
-			/// keeps decreasing. kappa above is the lower bound.
-			bool adaptive_kappa = false;
-			double kappa_max = 1e16;
-			double kappa_threshold = 1e-6;
-			/// Barrier mode: weight every leaf's barrier by 1 instead of its volume fraction.
-			bool uniform_leaf_weight = false;
-			/// Scale every element's barrier (barrier mode) or AMIPS bound (Jensen mode) by the mean element volume instead of its own volume.
-			bool mean_element_weight = false;
+			/// Scale every element's AMIPS bound by the mean element volume instead of its own volume
+			/// (every element counts as much as an element of mean size: stiffens small elements).
+			bool mean_element_weight = true;
 			/// Constraint statistics, step-blocking analysis and CSV dumps (see set_constraint_info).
 			bool diagnostics = false;
 		};
@@ -95,10 +67,9 @@ namespace polyfem::solver
 							  const std::vector<basis::ElementBases> &geom_bases,
 							  const assembler::Assembler &assembler,
 							  const bool is_volume,
-							  const Params &params,
-							  ElasticForm *elastic_form);
+							  const Params &params);
 
-		std::string name() const override { return params_.mode == Mode::Barrier ? "bernstein_barrier" : "jensen_amips"; }
+		std::string name() const override { return "jensen_amips"; }
 
 		void init(const Eigen::VectorXd &x) override;
 		void finish() override;
@@ -113,19 +84,11 @@ namespace polyfem::solver
 
 		const Params &params() const { return params_; }
 
-		/// Adaptive kappa: kappa minimizing |g_E + kappa g_B| for g_E the gradient of
-		/// the other forms and g_B the barrier's at kappa = 1, both given on the free
-		/// dofs (g_B as computed at the current kappa), clamped to [params.kappa, kappa_max].
-		void balance_stiffness(const Eigen::VectorXd &grad_energy, const Eigen::VectorXd &grad_barrier);
-		double kappa() const { return kappa_; }
 		/// Diagnostics: the dofs fixed by Dirichlet conditions and, per soft constraint,
 		/// the dofs it involves. Logs how many vertices of each element are fixed and
 		/// adds it to the step-blocking diagnostic and to bernstein_elements.csv.
 		void set_constraint_info(const std::vector<int> &fixed_dofs,
 								 const std::vector<std::pair<std::string, std::vector<int>>> &penalty_dofs);
-
-		/// Run the MiSo cross-check in finish() (e.g. off for intermediate solves).
-		void set_final_check(const bool b) { params_.final_check = b; }
 
 		/// Checks on a few elements at configuration x (exactness of the Bernstein
 		/// form, finite differences of the derivatives, the certified step, the
@@ -179,7 +142,6 @@ namespace polyfem::solver
 		const bool is_volume_;
 		const int dim_;
 		Params params_;
-		ElasticForm *elastic_form_;
 
 		int order_ = 0;
 		int n_local_ = 0;                    ///< bases per element
@@ -207,8 +169,8 @@ namespace polyfem::solver
 		Eigen::MatrixXd corner_rest_;                    ///< per element: rest positions of the corners, (x, y, z) per corner
 		std::string constraint_summary(const int e) const;
 		void write_element_csv(const Eigen::VectorXd &x) const;
-		double kappa_ = 1;                ///< current barrier stiffness
-		double prev_min_coefficient_ = std::numeric_limits<double>::infinity();
+		/// 2D diagnostics: the deformed boundary of every element (samples along its edges) and its min b/J0, as CSV.
+		void write_element_curves(const Eigen::VectorXd &x, const std::string &path) const;
 
 		// statistics
 		mutable long n_max_step_calls_ = 0;
@@ -228,10 +190,9 @@ namespace polyfem::solver
 		Eigen::VectorXd leaf_coefficients(const Leaf &leaf, const Eigen::MatrixXd &Jc, std::vector<Eigen::MatrixXd> *J = nullptr) const;
 		double element_min_coefficient(const int e, const Eigen::MatrixXd &U) const;
 		double element_max_step(const int e, const Eigen::MatrixXd &U0, const Eigen::MatrixXd &D) const;
-		/// Split leaves of element e, according to the mode's criteria. Returns the number of leaves split.
+		/// Split the leaves of element e where the bound is loose (rel_tol). Returns the number of leaves split.
 		int refine_element(const int e, const Eigen::MatrixXd &U);
 		void diagnose(const int e, const Eigen::MatrixXd &U) const;
-		void sync_elastic(const int e) const;
 		void assert_initialized() const;
 	};
 } // namespace polyfem::solver

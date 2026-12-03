@@ -76,6 +76,8 @@ namespace polyfem::solver
 			const double jacobian_threshold,
 			const solver::ElementInversionCheck check_inversion,
 			const unsigned conservative_max_iter,
+			/// solver/advanced/bernstein_validity: AMIPS replaced by its Jensen bound (BernsteinValidityForm) if enabled
+			const json &bernstein_validity,
 
 			// Body form
 			const int n_pressure_bases,

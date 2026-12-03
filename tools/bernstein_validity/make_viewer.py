@@ -1,26 +1,35 @@
 """Standalone HTML viewer of the elements that block the line search.
 
-Usage: python3 tools/bernstein_validity/make_viewer.py <run dir with bernstein_elements.csv and bernstein_blocked_0.csv> <out.html> [title]
+Usage: python3 tools/bernstein_validity/make_viewer.py <run dir> <out.html> [--title T] [--set blocked|micro|frozen3|nofree] [--finding HTML]
 
-The CSVs come from a run with experiments/bernstein_validity/diagnostics = true.
+The run dir needs bernstein_elements.csv; bernstein_blocked_0.csv (the first blocked line search) is optional.
+
+The CSVs come from a run with solver/advanced/bernstein_validity/diagnostics = true.
 Elements are drawn by their corners (straight-sided), at the state the CSV was written
 (the initial state of the solve) or at rest.
 """
+import argparse
 import csv
 import json
-import math
-import sys
+import os
 from collections import Counter
 
-run, out_path = sys.argv[1], sys.argv[2]
-title = sys.argv[3] if len(sys.argv) > 3 else "Elements that block the line search"
+ap = argparse.ArgumentParser()
+ap.add_argument("run")
+ap.add_argument("out")
+ap.add_argument("--title", default="Elements that block the line search")
+ap.add_argument("--set", default="blocked", choices=["blocked", "micro", "frozen3", "nofree"])
+ap.add_argument("--finding", default=None, help="HTML for the findings box (default: computed from the blocked line search)")
+args = ap.parse_args()
+run, out_path, title = args.run, args.out, args.title
 
 rows = list(csv.DictReader(open(f"{run}/bernstein_elements.csv")))
 names = [c[: -len("_fixed_vertices")] for c in rows[0] if c.endswith("_fixed_vertices")]
 bit = {n: 1 << k for k, n in enumerate(names)}
 soft = "Laplacian" if "Laplacian" in names else next(n for n in names if n not in ("dirichlet", "dirichlet_or_soft"))
 
-blocked = {int(r["element"]): float(r["t"]) for r in csv.DictReader(open(f"{run}/bernstein_blocked_0.csv"))}
+bpath = f"{run}/bernstein_blocked_0.csv"
+blocked = {int(r["element"]): float(r["t"]) for r in csv.DictReader(open(bpath))} if os.path.exists(bpath) else {}
 
 node_index, cur, rest, node_mask = {}, [], [], []
 elems, face_flags = [], {}
@@ -94,8 +103,9 @@ data = dict(
     title=title, cur=rnd([c for p in cur for c in p]), rest=rnd([c for p in rest for c in p]),
     mask=node_mask, bit={"dirichlet": bit["dirichlet"], "soft": bit[soft]},
     elems=[i for e in elems for i in e], attr=attr, bfaces=bfaces, summary=summary,
+    default_set=args.set, finding=args.finding, has_blocked=bool(blocked),
 )
-html = open(sys.argv[0].replace("make_viewer.py", "viewer_template.html")).read()
+html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewer_template.html")).read()
 html = html.replace("/*TITLE*/", title).replace("/*DATA*/", json.dumps(data, separators=(",", ":")))
 open(out_path, "w").write(html)
 print("wrote", out_path, f"{len(html) / 1e6:.2f} MB;", n, "elements,", len(cur), "corner nodes,",
