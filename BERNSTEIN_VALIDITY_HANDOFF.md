@@ -91,6 +91,14 @@ leaf's lattice points.
 - **Initial certification.** At the first `init`, leaves split until certified, down to
   `certify_depth`; if an element can't be certified, the solve stops with an error that
   names it.
+- **Derivatives and assembly.** The Hessian takes the derivatives of b as products of
+  Bernstein polynomials: d det J / dU = Σ cofactor(J) · ∇φ (degrees dim − 1 and 1 in the
+  degree-(p − 1) coefficients), so neither its gradients nor its second derivatives go through
+  the lattice points. The gradient alone goes through the lattice (cheaper there). The
+  sparsity pattern is built once at `init`, and elements are colored so that no two of a
+  color share a node; each color adds its element blocks straight into the matrix values in
+  parallel. On bone1 (12k P3 tets, 4 threads) a Hessian takes ~1.3 s instead of 7.8 s, and
+  the whole solve 55 s instead of 201 s, with the same iterates.
 
 ### Degenerate corners (`solver/advanced/degenerate_edges`)
 

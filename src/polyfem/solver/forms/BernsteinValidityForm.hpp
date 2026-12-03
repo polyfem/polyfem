@@ -128,6 +128,7 @@ namespace polyfem::solver
 
 	private:
 		using Path = std::vector<int>;
+		using RowMat = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 
 		/// A leaf of an element's tree. The polynomials of degree q = order - 1
 		/// (rest Jacobian, reference gradients of the bases, hence J) have
@@ -178,6 +179,27 @@ namespace polyfem::solver
 		Eigen::MatrixXd Bq_quad_;            ///< degree-q basis at the quadrature points (nq x n_q)
 		Eigen::MatrixXd quad_B_;             ///< det-degree basis at the quadrature points (nq x n_det)
 		Eigen::VectorXd quad_w_;             ///< quadrature weights (sum = reference volume)
+
+		// Constant tables for the derivatives: reference gradients of root leaves (S = identity)
+		// and products of Bernstein bases.
+		RowMat GQ_root_;            ///< Bq_quad_ * Gc_: one quadrature point per row (entry j * dim + d)
+		RowMat GL_root_;            ///< Bq_lat_ * Gc_: one det lattice point per row
+		Eigen::MatrixXd Gbig_root_; ///< Gc_ by component: (j, c * n_q + b) = Gc_(b, j * dim + c)
+		struct ProductEntry
+		{
+			int a, b, c; ///< B_a B_b = w B_c
+			double w;
+		};
+		std::vector<ProductEntry> prod_jj_; ///< degree q x degree q -> degree 2 q
+		std::vector<ProductEntry> prod_cg_; ///< degree (dim - 1) q x degree q -> degree dim q (cofactor x gradient)
+		int n_cof_ = 0;                     ///< size of the degree (dim - 1) q basis
+		static std::vector<ProductEntry> product_table(const utils::SimplexBernstein &A, const utils::SimplexBernstein &B, const utils::SimplexBernstein &C);
+		/// Bernstein coefficients (det basis) of d det(J) / dU, n_det x (n_local * dim) (column j * dim + i),
+		/// from a leaf's J coefficients Jl (n_q x dim^2) and gradient coefficients Gl (n_q x (n_local * dim)).
+		Eigen::MatrixXd coefficient_gradients(const Eigen::MatrixXd &Jl, const Eigen::MatrixXd &Gl) const;
+		/// H += sum_a v_a d2 b_a / dU2, b the Bernstein coefficients of det J on a leaf with J coefficients Jl
+		/// and gradient coefficients by component Gbig.
+		void add_coefficient_hessian(const Eigen::MatrixXd &Jl, const Eigen::MatrixXd &Gbig, const Eigen::VectorXd &v, Eigen::MatrixXd &H) const;
 		double ref_volume_ = 0;
 		double mean_volume_ = 1; ///< mean rest volume of the elements
 
@@ -213,6 +235,24 @@ namespace polyfem::solver
 		/// 2D diagnostics: the deformed boundary of every element (samples along its edges) and its min b/J0, as CSV.
 		void write_element_curves(const Eigen::VectorXd &x, const std::string &path) const;
 
+		// Hessian assembly, built once by build_hessian_pattern(): the CSC pattern of
+		// the node blocks, per element where each of its node blocks lands, and an
+		// element coloring (no two elements of a color share a node), so that the
+		// elements of a color add their blocks to the values in parallel without races.
+		struct NodeEntry
+		{
+			int local;  ///< local basis
+			int node;   ///< global node
+			double val; ///< weight of the global node in the local basis
+		};
+		std::vector<std::vector<NodeEntry>> element_nodes_; ///< per element: the entries of bases[e].bases[j].global()
+		std::vector<std::vector<int>> block_rank_;          ///< per element, (p, q) at p * P + q: rank of node p among the row nodes of node q's columns
+		std::vector<std::vector<int>> colors_;              ///< elements of each color
+		StiffnessMatrix hessian_pattern_;                   ///< all node blocks, values 0
+		void build_hessian_pattern(const int ndof);
+		/// The previous assembly (triplets), as a reference for the self-test.
+		void assemble_hessian_triplets(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const;
+
 		// statistics
 		mutable long n_max_step_calls_ = 0;
 		mutable double max_step_time_ = 0;
@@ -227,9 +267,9 @@ namespace polyfem::solver
 		std::vector<Eigen::MatrixXd> matrices_at(const Eigen::MatrixXd &B, const Eigen::MatrixXd &C) const;
 		/// Reference gradients (n_local x dim) at points of a leaf.
 		std::vector<Eigen::MatrixXd> gradients_at(const Eigen::MatrixXd &B, const Leaf &leaf) const;
-		/// Bernstein coefficients of det J on one leaf, from the element's J coefficients Jc; optionally the lattice Jacobians.
-		/// Structural zeros are set to exactly 0.
-		Eigen::VectorXd leaf_coefficients(const Leaf &leaf, const Eigen::MatrixXd &Jc, std::vector<Eigen::MatrixXd> *J = nullptr) const;
+		/// Bernstein coefficients of det J on one leaf, from the element's J coefficients Jc; optionally the lattice
+		/// Jacobians, one per row (entry (i, d) at i * dim + d). Structural zeros are set to exactly 0.
+		Eigen::VectorXd leaf_coefficients(const Leaf &leaf, const Eigen::MatrixXd &Jc, RowMat *J = nullptr) const;
 		double element_min_coefficient(const int e, const Eigen::MatrixXd &U) const;
 		double element_max_step(const int e, const Eigen::MatrixXd &U0, const Eigen::MatrixXd &D) const;
 		/// Split the leaves of element e where the bound is loose (rel_tol). Returns the number of leaves split.
