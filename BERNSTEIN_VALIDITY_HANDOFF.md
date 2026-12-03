@@ -97,8 +97,9 @@ leaf's lattice points.
   the lattice points. The gradient alone goes through the lattice (cheaper there). The
   sparsity pattern is built once at `init`, and elements are colored so that no two of a
   color share a node; each color adds its element blocks straight into the matrix values in
-  parallel. On bone1 (12k P3 tets, 4 threads) a Hessian takes ~1.3 s instead of 7.8 s, and
-  the whole solve 55 s instead of 201 s, with the same iterates.
+  parallel. On bone1 (12k P3 tets, 4 threads, another 4-thread run alongside) a Hessian
+  takes 1.4 s instead of 7.8 s, and the whole solve 60 s instead of 201 s, with the same
+  iterates; knot1 150 → 45 s, armchair 397 → 140 s, 3_holes 381 → 156 s.
 
 ### Degenerate corners (`solver/advanced/degenerate_edges`)
 
