@@ -179,6 +179,7 @@ namespace polyfem::varform
 		stacked_form_ = nullptr;
 		converged_solution_.resize(0, 0);
 		prescribed_growth_.resize(0, 0);
+		initial_displacement_.resize(0, 0);
 		displacement_space_id_ = -1;
 		growth_space_id_ = -1;
 		elastic_formulation_ = "MaterialSum";
@@ -882,6 +883,63 @@ namespace polyfem::varform
 		return prescribed_growth_;
 	}
 
+	const Eigen::MatrixXd &GrowthElasticVarForm::displacement_nodal_field() const
+	{
+		if (initial_displacement_.size() > 0)
+			return initial_displacement_;
+
+		std::string path;
+		if (args.contains("initial_conditions") && args["initial_conditions"].is_object())
+			path = args["initial_conditions"].value("displacement_nodal_field", std::string());
+		if (path.empty())
+			return initial_displacement_; // empty: no initial displacement file
+
+		auto input = resources_.open(path, false);
+		if (!input || !*input)
+			log_and_throw_error("GrowthElasticity: cannot open displacement_nodal_field '{}'.", resources_.describe(path));
+		std::istream &in = *input;
+
+		const int dim = mesh_->dimension();
+		const int n_nodes = space_.n_bases;
+
+		std::vector<double> values;
+		values.reserve(n_nodes * dim);
+		double v;
+		while (in >> v)
+			values.push_back(v);
+
+		if (int(values.size()) != n_nodes * dim)
+			log_and_throw_error(
+				"GrowthElasticity: displacement_nodal_field '{}' has {} values, expected {} ({} per displacement node, mesh-vertex order).",
+				path, values.size(), n_nodes * dim, dim);
+
+		// Mesh-vertex (input) -> internal node order, the map output.data.solution
+		// uses to write this layout (reorder_nodes). Without it the rows cannot be
+		// placed, and a displacement on the wrong nodes is not detectable later.
+		const auto &map = space_.space_in_node_to_node;
+		if (map.size() != n_nodes)
+			log_and_throw_error(
+				"GrowthElasticity: displacement-space node map has {} entries for {} nodes; "
+				"displacement_nodal_field cannot be placed on the right nodes.",
+				map.size(), n_nodes);
+
+		Eigen::MatrixXd field = Eigen::MatrixXd::Zero(displacement_ndof(), 1);
+		for (int i = 0; i < n_nodes; ++i)
+		{
+			const int node = map(i);
+			if (node < 0 || node >= n_nodes)
+				log_and_throw_error("GrowthElasticity: displacement-space node map sends input node {} to {}.", i, node);
+			for (int d = 0; d < dim; ++d)
+				field(node * dim + d) = values[i * dim + d];
+		}
+
+		if (!field.allFinite())
+			log_and_throw_error("GrowthElasticity: displacement_nodal_field '{}' contains non-finite values.", path);
+
+		initial_displacement_ = field;
+		return initial_displacement_;
+	}
+
 	void GrowthElasticVarForm::initial_growth_solution(Eigen::MatrixXd &solution) const
 	{
 		// A whole-field prescription is also the initial solution: initial ==
@@ -1158,6 +1216,12 @@ namespace polyfem::varform
 			{
 				Eigen::MatrixXd displacement, growth;
 				initial_solution(displacement);
+				const Eigen::MatrixXd &nodal_displacement = displacement_nodal_field();
+				if (nodal_displacement.size() > 0)
+				{
+					displacement = nodal_displacement;
+					logger().info("GrowthElasticity: initial displacement from displacement_nodal_field.");
+				}
 				initial_growth_solution(growth);
 				const int cols = std::max(displacement.cols(), growth.cols());
 				if (displacement.cols() != cols)
