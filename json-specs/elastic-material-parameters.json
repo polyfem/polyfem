@@ -20,6 +20,7 @@
             "FixedCorotational",
             "VolumePenalty",
             "AMIPS",
+            "JensenAMIPS",
             "InversionBarrier"
         ],
         "doc": "Elastic material type"
@@ -436,6 +437,21 @@
             "rho"
         ],
         "doc": "Material Parameters including ID"
+    },
+    {
+        "pointer": "/",
+        "type": "object",
+        "type_name": "JensenAMIPS",
+        "required": [
+            "type"
+        ],
+        "optional": [
+            "weight",
+            "normalized",
+            "id",
+            "rho"
+        ],
+        "doc": "AMIPS with power 1 measured from the rest pose, solved through its Jensen upper bound on the Bernstein coefficients of det J (solver::BernsteinValidityForm, tuned by solver/advanced/bernstein_validity) instead of quadrature: the bound is the energy, every element is certified free of inversion (everywhere, not only at quadrature points), and the certificate caps each line-search step. solver/advanced/check_inversion still applies on top of it. Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
     },
     {
         "pointer": "/id",

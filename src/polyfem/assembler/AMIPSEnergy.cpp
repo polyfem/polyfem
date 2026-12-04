@@ -31,6 +31,18 @@ namespace polyfem::assembler
 		normalized_.add_multimaterial(index, params, "", resources);
 	}
 
+	void JensenAMIPSEnergy::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
+	{
+		if (params.contains("power") && !(params["power"].is_number() && params["power"].get<double>() == 1))
+			log_and_throw_error("JensenAMIPS: the Jensen bound exists only for power 1, not {}", params["power"].dump());
+		if (params.contains("use_rest_pose") && params["use_rest_pose"] != true)
+			log_and_throw_error("JensenAMIPS: the Jensen bound is measured from the rest pose; use_rest_pose cannot be {}", params["use_rest_pose"].dump());
+		json p = params;
+		p["power"] = 1;
+		p["use_rest_pose"] = true;
+		AMIPSEnergy::add_multimaterial(index, p, units, resources);
+	}
+
 	std::map<std::string, Assembler::ParamFunc> AMIPSEnergy::parameters() const
 	{
 		std::map<std::string, ParamFunc> res;

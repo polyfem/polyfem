@@ -21,6 +21,7 @@
 
 #include <polyfem/solver/ALSolver.hpp>
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
@@ -192,7 +193,7 @@ namespace polyfem::varform
 	{
 		auto elastic_fields = snapshot_elastic_output_fields(solution, opts, space.obstacle,
 															 solve_data_.time_integrator.get(), solve_data_.named_forms(),
-															 solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+															 solve_data_.elastic_energy_form(), solve_data_.contact_form.get());
 		std::vector<io::OutputField> contact_fields;
 		if (space.collision_mesh && (opts.contact_forces || opts.friction_forces || opts.normal_adhesion_forces || opts.tangential_adhesion_forces || (!opts.fields.empty() && opts.export_field("adaptive_dhat"))))
 		{
@@ -216,7 +217,7 @@ namespace polyfem::varform
 	{
 		std::vector<io::OutputField> fields = elastic_output_fields(
 			sample, solution, options, &obstacle, solve_data_.time_integrator.get(),
-			solve_data_.named_forms(), solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+			solve_data_.named_forms(), solve_data_.elastic_energy_form(), solve_data_.contact_form.get());
 		if (!mesh_ || !problem || solution.size() <= 0)
 			return fields;
 		if (sample.domain != io::OutputSample::Domain::Contact)
@@ -276,10 +277,10 @@ namespace polyfem::varform
 			}
 		}
 
-		if (options.export_field("gradient_of_elastic_potential") && solve_data_.elastic_form)
+		if (options.export_field("gradient_of_elastic_potential") && solve_data_.elastic_energy_form())
 		{
 			Eigen::VectorXd potential_grad;
-			solve_data_.elastic_form->first_derivative(solution, potential_grad);
+			solve_data_.elastic_energy_form()->first_derivative(solution, potential_grad);
 			append_collision_dof_field("gradient_of_elastic_potential", potential_grad);
 		}
 
@@ -994,6 +995,14 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		if (args["solver"]["advanced"]["bernstein_validity"].is_object() && args["solver"]["advanced"]["bernstein_validity"].value("enabled", false))
+			log_and_throw_error("solver/advanced/bernstein_validity/enabled is gone: choose the Jensen bound with the material type \"JensenAMIPS\" (AMIPS with power 1 on the rest pose)");
+		// Mixed with other types, the materials become MultiModels, which would
+		// evaluate JensenAMIPS pointwise as plain AMIPS: the bound covers every element or none.
+		if (primary_assembler_->name() != "JensenAMIPS")
+			for (const json &m : utils::json_as_array(args["materials"]))
+				if (m.is_object() && m.value("type", std::string()) == "JensenAMIPS")
+					log_and_throw_error("JensenAMIPS cannot be mixed with other material types (the Jensen bound replaces the elastic energy on every element)");
 
 		forms = solve_data_.init_forms(
 			// General
@@ -1070,16 +1079,38 @@ namespace polyfem::varform
 			args["boundary_conditions"]["periodic"], /*fe_space_id=*/-1);
 
 		const std::string degenerate_file = args["solver"]["advanced"].value("degenerate_edges", std::string());
-		// The Bernstein validity form needs the degenerate corners whatever check_inversion is.
-		const bool bernstein = solve_data_.bernstein_form != nullptr;
-		if (!degenerate_file.empty() && (is_conservative(check_inversion) || bernstein))
+		// The Jensen bound (JensenAMIPS) needs the degenerate corners whatever check_inversion is.
+		const bool jensen = solve_data_.bernstein_form != nullptr;
+		if (!degenerate_file.empty() && (is_conservative(check_inversion) || jensen))
 		{
 			if (args["space"].value("basis_type", std::string("Lagrange")) != "Bernstein")
 				log_and_throw_error("Degenerate edge metadata requires space.basis_type = Bernstein");
-			solve_data_.elastic_form->load_degenerate_edges(
-				utils::resolve_path(degenerate_file, args.value("root_path", std::string()), false), space_.space_in_node_to_node, bernstein);
-			if (bernstein)
-				solve_data_.bernstein_form->set_degenerate(solve_data_.elastic_form->degenerate());
+			const std::string path = utils::resolve_path(degenerate_file, args.value("root_path", std::string()), false);
+			if (!jensen)
+				solve_data_.elastic_form->load_degenerate_edges(path, space_.space_in_node_to_node);
+			else if (auto corners = utils::read_degenerate_edges(path, space_.space_in_node_to_node, *space_.bases); !corners.empty())
+			{
+				// No elastic form: the Jensen bound and the inversion check share the corners.
+				const auto &geom_bases = space_.geometry_basis_list();
+				solve_data_.degenerate_mesh = std::make_shared<const utils::DegenerateMesh>(
+					utils::make_degenerate_mesh(mesh_->dimension(), *space_.bases, geom_bases, std::move(corners)));
+				const auto &m = *solve_data_.degenerate_mesh;
+				solve_data_.bernstein_form->set_degenerate(&m);
+				if (solve_data_.inversion_check_form)
+					solve_data_.inversion_check_form->set_degenerate(solve_data_.degenerate_mesh);
+
+				// det J from the same control points the checks see, as the elastic
+				// form does when it loads them (output evaluates AMIPS pointwise).
+				std::vector<utils::ElementControlPoints> control_points(space_.bases->size());
+				for (int e = 0; e < (int)control_points.size(); ++e)
+					control_points[e] = utils::degenerate_control_points(m, e);
+				ass_vals_cache_.set_control_points(std::move(control_points));
+
+				int marked = 0;
+				for (const auto &c : m.corners)
+					marked += c.vertex >= 0;
+				logger().info("Degenerate corners: {} of {} elements", marked, space_.bases->size());
+			}
 		}
 
 		for (const auto &form : forms)
@@ -1409,7 +1440,7 @@ namespace polyfem::varform
 		// Initialize nonlinear problems
 
 		init_forms(args, mesh_->dimension(), sol, t);
-		if (solve_diagnostics_enabled_)
+		if (solve_diagnostics_enabled_ && solve_data_.elastic_form)
 			solve_data_.elastic_form->set_static_rejection_callback(
 				[this](const ElasticForm::StaticRejection &rejection, const ElasticForm::QuadratureSnapshot &after_refinement, double time) {
 					save_static_rejection(rejection, after_refinement, time);
@@ -1522,7 +1553,7 @@ namespace polyfem::varform
 			const auto invalidList = utils::count_invalid(
 				mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), sol,
 				args["solver"]["advanced"]["conservative_max_iter"], nullptr,
-				solve_data_.elastic_form ? solve_data_.elastic_form->degenerate() : nullptr);
+				solve_data_.elastic_form ? solve_data_.elastic_form->degenerate() : solve_data_.degenerate_mesh.get());
 			logger().debug("Flipped elements (cnt {}) : {}", invalidList.size(), invalidList);
 		}
 

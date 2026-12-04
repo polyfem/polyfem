@@ -125,6 +125,8 @@ namespace polyfem
 
 			else if (formulation == "AMIPS")
 				return std::make_shared<AMIPSEnergy>();
+			else if (formulation == "JensenAMIPS")
+				return std::make_shared<JensenAMIPSEnergy>();
 			else if (formulation == "FixedCorotational")
 				return std::make_shared<FixedCorotational>();
 
@@ -283,6 +285,7 @@ namespace polyfem
 				"FixedCorotational",
 				"VolumePenalty",
 				"AMIPS",
+				"JensenAMIPS",
 				"MaterialSum",
 				"MultiModels"};
 

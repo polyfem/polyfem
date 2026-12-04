@@ -94,6 +94,7 @@ namespace polyfem::solver
 		/// collapsed control points must be identified with their corner by the
 		/// solver (NLProblem's dof identifications), so that they stay collapsed.
 		void set_degenerate(const utils::DegenerateMesh *m);
+		const utils::DegenerateMesh *degenerate() const { return degenerate_; }
 
 		/// Smallest Bernstein coefficient over all leaves, divided by the element's J0.
 		/// Structural zeros of degenerate corners are left out.

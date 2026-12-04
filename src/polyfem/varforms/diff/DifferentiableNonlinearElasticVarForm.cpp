@@ -227,8 +227,8 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
-		if (args["solver"]["advanced"]["bernstein_validity"].value("enabled", false))
-			log_and_throw_error("solver/advanced/bernstein_validity is not supported in differentiable mode (no shape derivatives)");
+		if (primary_assembler_->name() == "JensenAMIPS")
+			log_and_throw_error("The JensenAMIPS material is not supported in differentiable mode (no shape derivatives)");
 
 		forms = solve_data_.init_forms(
 			units,

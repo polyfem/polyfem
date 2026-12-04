@@ -1810,7 +1810,7 @@
             "ConservativeStatic",
             "ConservativeContinuous"
         ],
-        "doc": "How to keep elements from inverting. \"Discrete\" performs no geometric check: inversion is only noticed when the energy sampled at the quadrature points turns non-finite, so inversion between sample points is missed. \"ConservativeStatic\" certifies that each step the line search accepts is inversion-free over the whole element, refining the quadrature where it is not, and is the conservative substitute for that sampling. \"ConservativeContinuous\" certifies the entire segment between two configurations and caps the step accordingly, which is strictly stronger but costs more. Both conservative modes require simplicial meshes and a MISO-enabled build."
+        "doc": "How to keep elements from inverting. \"Discrete\" performs no geometric check: inversion is only noticed when the energy sampled at the quadrature points turns non-finite, so inversion between sample points is missed. \"ConservativeStatic\" certifies that each step the line search accepts is inversion-free over the whole element, refining the quadrature where it is not, and is the conservative substitute for that sampling. \"ConservativeContinuous\" certifies the entire segment between two configurations and caps the step accordingly, which is strictly stronger but costs more. Both conservative modes require simplicial meshes and a MISO-enabled build. With the \"JensenAMIPS\" material, the conservative modes run alongside the Bernstein certificate, with no quadrature to refine: a static rejection makes the line search backtrack along the same direction, and the continuous check caps the step; \"Discrete\" leaves only the certificate."
     },
     {
         "pointer": "/solver/advanced/jacobian_threshold",
@@ -1902,13 +1902,13 @@
             "element_weight",
             "diagnostics"
         ],
-        "doc": "AMIPS replaced by its Jensen upper bound on the Bernstein coefficients of det J (\"option 2\"): the bound is the energy, the coefficients of every element are certified positive (no inversion anywhere in the element), and they cap each line-search step. {\"enabled\": true} is a complete setup; while it is on, the elastic form (quadrature AMIPS) and solver/advanced/check_inversion are unused, so \"Discrete\" avoids the conservative check's setup cost. Requires AMIPS with power 1 and use_rest_pose on simplicial meshes, in 2D or 3D. Not supported in differentiable mode."
+        "doc": "Settings of the Jensen bound of AMIPS (solver::BernsteinValidityForm), used when the material is \"JensenAMIPS\": the bound is the energy, the coefficients of every element are certified positive (no inversion anywhere in the element), and they cap each line-search step. The defaults are a complete setup. solver/advanced/check_inversion still applies on top of the certificate."
     },
     {
         "pointer": "/solver/advanced/bernstein_validity/enabled",
         "default": false,
         "type": "bool",
-        "doc": "Replace AMIPS by its Jensen bound (BernsteinValidityForm). Off: the elastic form and solver/advanced/check_inversion behave as without this option."
+        "doc": "Removed: the Jensen bound is chosen with the material type \"JensenAMIPS\". Setting this to true is an error that says so."
     },
     {
         "pointer": "/solver/advanced/bernstein_validity/tau",

@@ -14,6 +14,7 @@
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
@@ -212,18 +213,23 @@ namespace polyfem::solver
 		std::vector<std::shared_ptr<Form>> forms;
 		al_form.clear();
 
-		elastic_form = std::make_shared<ElasticForm>(
-			n_bases, bases, geom_bases, assembler, ass_vals_cache,
-			t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
-		forms.push_back(elastic_form);
-
+		elastic_form = nullptr;
 		bernstein_form = nullptr;
-		if (bernstein_validity.is_object() && bernstein_validity.value("enabled", false))
+		inversion_check_form = nullptr;
+		degenerate_mesh = nullptr;
+		if (assembler.name() != "JensenAMIPS")
 		{
-			// AMIPS is replaced by its Jensen upper bound on the Bernstein
-			// coefficients of det J (BernsteinValidityForm), whose certificate also
-			// caps the line search step.
-			const json &bv = bernstein_validity;
+			elastic_form = std::make_shared<ElasticForm>(
+				n_bases, bases, geom_bases, assembler, ass_vals_cache,
+				t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
+			forms.push_back(elastic_form);
+		}
+		else
+		{
+			// The JensenAMIPS material: AMIPS's Jensen upper bound on the Bernstein
+			// coefficients of det J (BernsteinValidityForm) is the elastic energy,
+			// and its certificate caps the line search step.
+			const json bv = bernstein_validity.is_object() ? bernstein_validity : json::object();
 			BernsteinValidityForm::Params p;
 			p.tau = bv.value("tau", p.tau);
 			p.max_depth = bv.value("max_depth", p.max_depth);
@@ -239,16 +245,17 @@ namespace polyfem::solver
 			p.mean_element_weight = element_weight == "mean";
 			p.diagnostics = bv.value("diagnostics", p.diagnostics);
 			bernstein_form = std::make_shared<BernsteinValidityForm>(n_bases, bases, geom_bases, assembler, is_volume, p);
-			// Before the elastic form: FullNLProblem::is_step_valid stops at the
-			// first form that rejects, and this one should see the full step.
-			assert(forms.back() == elastic_form);
-			forms.insert(forms.end() - 1, bernstein_form);
-			// The bound replaces the quadrature AMIPS of the elastic form. Disabled
-			// forms take no part in the line search, so the elastic form's
-			// inversion check (solver/advanced/check_inversion) is not used either.
-			elastic_form->disable();
-			if (check_inversion != ElementInversionCheck::Discrete)
-				logger().info("Bernstein validity: the certificate replaces solver/advanced/check_inversion (the elastic form is disabled); \"Discrete\" avoids its setup cost");
+			forms.push_back(bernstein_form);
+
+			// check_inversion on top of the certificate, from a form of its own: the
+			// elastic form's check is tied to its quadrature, which is not used here.
+			if (is_conservative(check_inversion))
+			{
+				inversion_check_form = std::make_shared<InversionCheckForm>(
+					n_bases, bases, geom_bases, is_volume, check_inversion, jacobian_threshold, conservative_max_iter);
+				forms.push_back(inversion_check_form);
+			}
+			logger().info("JensenAMIPS: line-search inversion check {}", json(check_inversion).get<std::string>());
 		}
 
 		if (rhs_assembler != nullptr)
@@ -701,11 +708,19 @@ namespace polyfem::solver
 		}
 	}
 
+	const solver::Form *SolveData::elastic_energy_form() const
+	{
+		if (elastic_form)
+			return elastic_form.get();
+		return bernstein_form.get();
+	}
+
 	std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> SolveData::named_forms() const
 	{
 		std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> res{
 			{"elastic", elastic_form},
 			{"bernstein_validity", bernstein_form},
+			{"inversion_check", inversion_check_form},
 			{"inertia", inertia_form},
 			{"body", body_form},
 			{"contact", contact_form},

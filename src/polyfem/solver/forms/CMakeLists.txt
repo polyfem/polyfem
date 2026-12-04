@@ -8,6 +8,8 @@ set(SOURCES
 	BodyForm.cpp
 	ElasticForm.hpp
 	ElasticForm.cpp
+	InversionCheckForm.hpp
+	InversionCheckForm.cpp
 	MixedAssemblerForm.hpp
 	MixedAssemblerForm.cpp
 	NavierStokesForm.hpp

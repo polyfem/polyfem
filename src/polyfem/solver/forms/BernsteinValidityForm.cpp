@@ -273,8 +273,8 @@ namespace polyfem::solver
 		// Material parameters (the Jensen bound reimplements AMIPS).
 		elements_.resize(bases_.size());
 		{
-			if (assembler_.name() != "AMIPS")
-				log_and_throw_error("Jensen bound: only AMIPS is supported, not {}", assembler_.name());
+			if (assembler_.name() != "JensenAMIPS")
+				log_and_throw_error("Jensen bound: the material must be JensenAMIPS, not {}", assembler_.name());
 			const auto par = assembler_.parameters();
 			for (size_t e = 0; e < bases_.size(); ++e)
 			{

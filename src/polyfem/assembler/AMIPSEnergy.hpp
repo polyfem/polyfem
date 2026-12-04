@@ -145,4 +145,17 @@ namespace polyfem::assembler
 			const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3> &F) const override;
 	};
 
+	/// AMIPS with power 1 measured from the rest pose. Choosing this material
+	/// makes the solver use solver::BernsteinValidityForm, AMIPS's Jensen upper
+	/// bound on the Bernstein coefficients of det J, in place of the elastic
+	/// form. Evaluated pointwise (output), it is plain AMIPS.
+	class JensenAMIPSEnergy : public AMIPSEnergy
+	{
+	public:
+		/// Sets power 1 and use_rest_pose, the only case the bound covers.
+		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
+
+		std::string name() const override { return "JensenAMIPS"; }
+	};
+
 } // namespace polyfem::assembler

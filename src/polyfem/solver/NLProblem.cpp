@@ -1,5 +1,6 @@
 #include "NLProblem.hpp"
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/EnergyTrace.hpp>
 #include <numeric>
@@ -163,17 +164,25 @@ namespace polyfem::solver
 	{
 		std::vector<std::pair<int, int>> pairs;
 		for (const auto &form : forms_)
+		{
+			// The degenerate corners come with the elastic energy: the elastic
+			// form's, or the Jensen bound's (JensenAMIPS material).
+			const utils::DegenerateMesh *m = nullptr;
 			if (const auto elastic = std::dynamic_pointer_cast<ElasticForm>(form))
-				if (const auto *m = elastic->degenerate())
-					for (size_t e = 0; e < m->corners.size(); ++e)
-					{
-						const auto &c = m->corners[e];
-						if (c.vertex < 0) continue;
-						for (const int near : c.near_nodes)
-							for (int k = 0; k < m->dim; ++k)
-								pairs.emplace_back(m->dofs[e * m->n_per + c.vertex] * m->dim + k,
-									m->dofs[e * m->n_per + near] * m->dim + k);
-					}
+				m = elastic->degenerate();
+			else if (const auto jensen = std::dynamic_pointer_cast<BernsteinValidityForm>(form))
+				m = jensen->degenerate();
+			if (m)
+				for (size_t e = 0; e < m->corners.size(); ++e)
+				{
+					const auto &c = m->corners[e];
+					if (c.vertex < 0) continue;
+					for (const int near : c.near_nodes)
+						for (int k = 0; k < m->dim; ++k)
+							pairs.emplace_back(m->dofs[e * m->n_per + c.vertex] * m->dim + k,
+								m->dofs[e * m->n_per + near] * m->dim + k);
+				}
+		}
 		build_dof_identifications(pairs);
 	}
 

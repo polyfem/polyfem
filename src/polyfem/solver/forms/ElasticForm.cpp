@@ -1186,9 +1186,9 @@ namespace polyfem::solver
 		rest_validated_ = true;
 	}
 
-	void ElasticForm::load_degenerate_edges(const std::string &path, const Eigen::VectorXi &input_to_node, const bool force)
+	void ElasticForm::load_degenerate_edges(const std::string &path, const Eigen::VectorXi &input_to_node)
 	{
-		if (!force && !is_conservative(check_inversion_))
+		if (!is_conservative(check_inversion_))
 			return;
 		const int dim = is_volume_ ? 3 : 2;
 		std::vector<utils::DegenerateCorner> corners = utils::read_degenerate_edges(path, input_to_node, bases_);
