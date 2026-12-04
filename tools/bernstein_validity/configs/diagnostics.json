@@ -1,7 +1,8 @@
 {
   "input": {"checkpoint": {"path": "robocat_warm_start.h5"}},
+  "materials": [{"id": 1, "type": "JensenAMIPS"}],
   "solver": {
-    "advanced": {"check_inversion": "Discrete", "bernstein_validity": {"enabled": true, "diagnostics": true}},
+    "advanced": {"check_inversion": "Discrete", "bernstein_validity": {"diagnostics": true}},
     "nonlinear": {"max_iterations": 1}
   },
   "output": {"log": {"path": "log.txt"}}

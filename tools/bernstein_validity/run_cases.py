@@ -12,9 +12,10 @@ Variants:
   main               the input as given, run with --main-bin (e.g. a build of polyfem main)
   pr575_continuous   option 2 off, check_inversion ConservativeContinuous (the input's "Conservative")
   pr575_static       option 2 off, check_inversion ConservativeStatic
-  option2            solver/advanced/bernstein_validity on (defaults: element_weight mean), check_inversion Discrete
+  option2            material JensenAMIPS (the Jensen bound; defaults: element_weight mean), check_inversion Discrete
   option2_volume     as option2 with element_weight volume (the AMIPS bound itself)
-  option2_static     as option2 with check_inversion ConservativeStatic (unused while option 2 is on)
+  option2_static     as option2 with check_inversion ConservativeStatic (static check of each accepted step)
+  option2_continuous as option2 with check_inversion ConservativeContinuous (continuous check caps each step)
 """
 import argparse
 import concurrent.futures as cf
@@ -34,8 +35,16 @@ def with_check(c, mode):
 
 
 def with_option2(c, check="Discrete", **extra):
+    """The Jensen bound: AMIPS materials become JensenAMIPS (power 1 on the rest pose)."""
     with_check(c, check)
-    c["solver"]["advanced"]["bernstein_validity"] = {"enabled": True, "diagnostics": True, **extra}
+    materials = c["materials"] if isinstance(c["materials"], list) else [c["materials"]]
+    for m in materials:
+        if m.get("type") != "AMIPS" or m.get("power", 1) != 1 or not m.get("use_rest_pose", False):
+            raise SystemExit(f"option 2 needs AMIPS with power 1 and use_rest_pose, not {m}")
+        m["type"] = "JensenAMIPS"
+        m.pop("power", None)
+        m.pop("use_rest_pose", None)
+    c["solver"]["advanced"]["bernstein_validity"] = {"diagnostics": True, **extra}
     return c
 
 
@@ -47,6 +56,7 @@ VARIANTS = {
     "option2": lambda c: with_option2(c),
     "option2_volume": lambda c: with_option2(c, element_weight="volume"),
     "option2_static": lambda c: with_option2(c, check="ConservativeStatic"),
+    "option2_continuous": lambda c: with_option2(c, check="ConservativeContinuous"),
 }
 
 

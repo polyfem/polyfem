@@ -12,9 +12,13 @@ Claude session, can pick it up.
   - the energy (the bound), which is finite only if every coefficient is positive;
   - a certificate that no element is inverted anywhere (not only at quadrature points);
   - a closed-form cap on each line-search step that keeps the certificate.
-- **One switch.** `solver/advanced/bernstein_validity/enabled` (default `false`). Off, the
-  solver is exactly the PR #575 one (elastic form, `check_inversion`, ...). On, the form
-  replaces the elastic form; nothing else needs to be set.
+- **One switch: the material.** `"type": "JensenAMIPS"` (AMIPS with power 1 on the rest
+  pose). With it, the solver builds `BernsteinValidityForm` instead of the elastic form;
+  with `"AMIPS"`, the solver is exactly the PR #575 one. Nothing else needs to be set.
+- **`check_inversion` stays a free choice on top of the certificate**, from a form of its
+  own (`InversionCheckForm`): `Discrete` (the certificate only), `ConservativeStatic`
+  (static MiSo check of each step the line search accepts) or `ConservativeContinuous`
+  (continuous check caps each step).
 - **Works in 2D and 3D**, for simplices of any order (tested with P3 Bernstein triangles
   and tets), including meshes with degenerate corners (`solver/advanced/degenerate_edges`,
   see below).
@@ -34,30 +38,38 @@ Claude session, can pick it up.
 ## Using it
 
 ```json
-"solver": {
-  "advanced": {
-    "bernstein_validity": {"enabled": true}
-  }
-}
+"materials": [{"id": 1, "type": "JensenAMIPS"}],
+"solver": {"advanced": {"check_inversion": "ConservativeStatic"}}
 ```
 
-That is a complete setup. While it is on:
-- the elastic form (quadrature AMIPS) is disabled, and with it
-  `solver/advanced/check_inversion`, which is unused (checked: `ConservativeStatic` and
-  `Discrete` give identical runs). Use `"Discrete"` to skip the conservative check's setup;
-- the materials must be AMIPS with `power: 1` and `use_rest_pose: true` (an error says so
-  otherwise); the material `weight` is honoured;
+The material is a complete setup; `solver/advanced/bernstein_validity` only tunes the bound
+(table below). With it:
+- there is no elastic form: `BernsteinValidityForm` is the elastic energy (its energy is
+  logged as `jensen_amips`);
+- `solver/advanced/check_inversion` runs on top of the certificate, from
+  `InversionCheckForm` (no energy, logged as `inversion_check`, absent with `Discrete`):
+  - `"Discrete"`: the Bernstein certificate only;
+  - `"ConservativeStatic"`: the static MiSo check of each step the line search accepts; a
+    rejection makes the line search backtrack along the same direction (there is no
+    quadrature to refine);
+  - `"ConservativeContinuous"`: the continuous check of the segment caps each step (at 0.9
+    of the certified step, as in the elastic form).
+
+  Both conservative modes also check the configurations the augmented Lagrangian solver
+  projects to;
+- `JensenAMIPS` takes `weight`, `normalized`, `id` and `rho`; `power` and `use_rest_pose`
+  are fixed (1 and true: the only case the bound covers), and setting them is an error;
 - `solver/advanced/degenerate_edges` is supported whatever `check_inversion` is (see
   Degenerate corners);
 - it is rejected in differentiable mode (no shape derivatives).
 
-Removing the block, or `"enabled": false`, gives the baseline.
+`"type": "AMIPS"` gives the baseline. The old switch,
+`solver/advanced/bernstein_validity/enabled: true`, is an error that names the material.
 
 ### Settings (`solver/advanced/bernstein_validity/...`)
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Replace AMIPS by its Jensen bound (this form). |
 | `element_weight` | `"mean"` | `mean`: every element's bound is scaled by the mean rest volume instead of its own, so each element counts as much as one of mean size. This stiffens small elements; it is the fast setting (2–10× fewer iterations in 2D, and it is what made the 3D isolated-surface run converge). `volume`: the element's own volume, so the energy bounds AMIPS itself; slightly better fits, many more iterations. |
 | `tau` | `0.1` | Certified step margin: along a step, every coefficient stays ≥ tau × its value at the start. |
 | `certify_depth` | `16` | Deepest leaf the initial certification may create (the robocat warm start needs 16: 73 elements need up to 12249 leaves). |
@@ -123,9 +135,10 @@ configuration and det J vanishes there by construction.
   interior, so s > 0 there.
 - **Guard.** `check_collapse` throws if a collapsed control point's displacement differs
   from its corner's (at init, on every trial step and every accepted step).
-- **Loading.** With the option on, the degenerate edges are loaded (and the dofs identified)
-  even if `check_inversion` is not conservative. The final MiSo check gets the degenerate
-  mesh.
+- **Loading.** With JensenAMIPS, the var form loads the degenerate edges itself, whatever
+  `check_inversion` is, into `SolveData::degenerate_mesh`, shared by the Jensen form and the
+  inversion check; `NLProblem` identifies the dofs from the Jensen form's corners. The final
+  MiSo check gets the degenerate mesh.
 - **Checked** on the bone1 C1 input (12010 P3 tets, 1440 with a degenerate corner: 848 with
   one collapsed control point, 592 with two): structural zeros at rest ≤ 1.3e-14 J0; every
   element certified without subdivision (min b/J0 0.27); the self-test passes on degenerate
@@ -184,6 +197,31 @@ Run `tools/bernstein_validity/configs/diagnostics.json`, then
   corner; every tet with step < 0.01 has 1–2 frozen corners and 2–3 on the Laplacian
   surface. Tets with 3 frozen corners are not the problem (none limits the step).
 
+### `check_inversion` on top of the certificate
+
+JensenAMIPS with each `check_inversion`, P3 Bernstein, 1 thread per 2D run and 4 per 3D run
+(two runs at a time). `tools/bernstein_validity/run_cases.py` variants `option2`,
+`option2_static`, `option2_continuous` in 2D.
+
+| Input | Iterations | Solve time: none / static / continuous | Peak memory (GB): none / static / continuous |
+|---|---|---|---|
+| 2D C1-fitting failures (22 cases, total) | 441 | 10.3 / 10.7 / 11.1 s | — |
+| bone1 C1 (12010 tets, degenerate corners) | 13 | 53 / 57 / 85 s | 6.5 / 8.4 / 8.8 |
+| knot1 C1 | 8 | 39 / 42 / 66 s | 8.3 / 10.9 / 10.7 |
+| armchair C1 | 14 | 135 / 143 / 196 s | 10.5 / 14.1 / 13.6 |
+| 3_holes C1 | 13 | 147 / 169 / 237 s | 11.8 / 15.2 / 15.0 |
+| indorelax ring (soft fitting + Laplacian) | 50 | 298 / 330 / 604 s | 6.6 / 8.6 / 8.7 |
+| indorelax full box | 49 | 984 / 1075 / 1273 s | 13.8 / 17.4 / 17.6 |
+
+- Every run gives the same iterations and final energy with each check; the final
+  solutions agree to 1e-10 (2D) and 5e-12 (3D), and every final MiSo check passes.
+- The static check rejected no step. The continuous check capped 3 steps (two 2D cases
+  and the full box), each time above the Jensen certified step (e.g. 0.58 against 0.48), so
+  the cap never bound: the certificate keeps every coefficient at least `tau` of its start,
+  which stops short of the continuous check's limit.
+- Cost in 3D: the static check takes 0.3–0.9 s per call (4–8% of the solve), the
+  continuous check 2.5–6 s per call (30–70% of the solve). Both add 2–4 GB of peak memory.
+
 ## Diagnostics
 
 With `diagnostics: true`, in the working directory:
@@ -214,13 +252,15 @@ get worse as h shrinks.
 |---|---|
 | `src/polyfem/utils/BernsteinDet.{hpp,cpp}` | Simplex Bernstein utilities: degree-n lattice and Vandermonde inverse (det J at lattice points → coefficients), `det_polynomial` (coefficients of det(J + tD) in t), `smallest_root_in_unit_interval`. |
 | `src/polyfem/solver/forms/BernsteinValidityForm.{hpp,cpp}` | The form: subdivision trees, certification, energy/gradient/Hessian, certified step, refinement, final check, self-test, diagnostics. |
-| `src/polyfem/solver/SolveData.{hpp,cpp}` | `init_forms` takes `solver/advanced/bernstein_validity`; if enabled, builds the form, inserts it before the elastic form (so its `is_step_valid` sees the full step) and disables the elastic form. With `diagnostics`, passes Dirichlet and soft-constraint dofs to the form. |
-| `src/polyfem/varforms/NonlinearElasticVarForm.cpp`, `.../diff/DifferentiableNonlinearElasticVarForm.cpp` | Pass the setting; the differentiable path rejects it. With the option on, load `degenerate_edges` whatever `check_inversion` is and pass the corners to the form. |
-| `src/polyfem/solver/forms/ElasticForm.{hpp,cpp}` | `load_degenerate_edges(..., force)`: load without a conservative check (for the dof identification and the Bernstein form). |
+| `src/polyfem/assembler/AMIPSEnergy.{hpp,cpp}`, `AssemblerUtils.cpp`, `varforms/VarFormFactory.cpp` | The `JensenAMIPS` material: `JensenAMIPSEnergy`, AMIPS with power 1 on the rest pose (pointwise it is AMIPS, for output); registered as an elastic material. |
+| `src/polyfem/solver/forms/InversionCheckForm.{hpp,cpp}` | `check_inversion` as a form with no energy: static check in `is_step_acceptable` (a rejection keeps the problem, so the line search backtracks), continuous check in `max_step_size`, whole-configuration check in `is_step_collision_free`. |
+| `src/polyfem/solver/SolveData.{hpp,cpp}` | `init_forms`: with the JensenAMIPS assembler, builds `BernsteinValidityForm` (settings from `solver/advanced/bernstein_validity`) instead of the elastic form, plus `InversionCheckForm` unless `check_inversion` is `Discrete`. `elastic_energy_form()`: the elastic form or the Jensen form (output). `degenerate_mesh`: the corners the two share. With `diagnostics`, passes Dirichlet and soft-constraint dofs to the form. |
+| `src/polyfem/varforms/NonlinearElasticVarForm.cpp`, `.../diff/DifferentiableNonlinearElasticVarForm.cpp` | With JensenAMIPS, load `degenerate_edges` whatever `check_inversion` is and give the corners to both forms; output uses `elastic_energy_form()`. The old `enabled` switch is an error; the differentiable path rejects JensenAMIPS. |
+| `src/polyfem/solver/NLProblem.cpp` (dof identification) | Takes the degenerate corners from the elastic form or the Jensen form. |
 | `src/polyfem/solver/forms/QuadraticPenaltyForm.hpp` | `penalty_weight()`, `matrix()` accessors for the diagnostics. |
 | `src/polyfem/solver/NLProblem.cpp` | The energy trace also writes each form's gradient norm on the free dofs. |
 | `src/polyfem/main.cpp` | In a JSON that points at a checkpoint, every other key now patches the checkpoint's configuration (before, only the path was read). |
-| `json-specs/input-spec.json` | `/solver/advanced/bernstein_validity/*`. |
+| `json-specs/input-spec.json`, `json-specs/elastic-material-parameters.json` | `/solver/advanced/bernstein_validity/*` (`enabled` kept only to point at the material); the `JensenAMIPS` material. |
 | `tools/bernstein_validity/` | Configs, runner, summaries and viewers (below). |
 
 This branch is PR #575 (`federico/convergence-fixes`) with JcDai/polyfem#2
