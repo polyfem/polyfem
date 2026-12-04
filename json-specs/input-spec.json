@@ -2181,9 +2181,16 @@
         "optional": [
             "solution",
             "velocity",
-            "acceleration"
+            "acceleration",
+            "displacement_nodal_field"
         ],
         "doc": "Initial conditions for the time-dependent problem, imposed on the main variable, its derivative or second derivative"
+    },
+    {
+        "pointer": "/initial_conditions/displacement_nodal_field",
+        "type": "string",
+        "default": "",
+        "doc": "Path to a per-mesh-vertex displacement file (one row per vertex, in mesh-vertex order, as written by output.data.solution with reorder_nodes); when set, it is the initial displacement of the solve (GrowthElasticity only)."
     },
     {
         "pointer": "/initial_conditions/solution",

@@ -76,6 +76,10 @@ namespace polyfem::varform
 		const Eigen::VectorXd &growth_dissipation() const { return dissipation_; }
 		const Eigen::VectorXd &growth_shear_supply_work() const { return shear_work_; }
 
+		/// initial_conditions.displacement_nodal_field in internal node order
+		/// (empty when not set); loaded lazily, after the bases are built.
+		const Eigen::MatrixXd &displacement_nodal_field() const;
+
 		std::vector<io::OutputField> output_fields(
 			const io::OutputSample &sample,
 			const Eigen::MatrixXd &solution,
@@ -222,6 +226,13 @@ namespace polyfem::varform
 		/// is Dirichlet with these targets (via BCLagrangianForm's tabulated-target
 		/// constructor) and the same field is the growth initial solution.
 		mutable Eigen::MatrixXd prescribed_growth_;
+
+		/// Initial displacement (initial_conditions.displacement_nodal_field):
+		/// one row per mesh vertex in the file, stored here in internal node
+		/// order. A converged state of another solve on the same mesh (an
+		/// elastic run, or a previous growth solve) is a valid starting point,
+		/// since the growth block has its own initial solution.
+		mutable Eigen::MatrixXd initial_displacement_;
 
 		int displacement_space_id_ = -1;
 		int growth_space_id_ = -1;

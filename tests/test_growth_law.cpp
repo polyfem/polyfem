@@ -38,6 +38,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <vector>
 
 using namespace polyfem;
 
@@ -877,5 +878,122 @@ TEST_CASE("growth_law_stress_output", "[growth][growth_stress]")
 			CHECK((exported_stress.row(i).transpose() - s_ref.col(2)).cwiseAbs().maxCoeff()
 				  < tol * std::max(1.0, s_ref.cwiseAbs().maxCoeff()));
 		}
+	}
+}
+
+TEST_CASE("growth_displacement_nodal_field", "[growth][growth_law]")
+{
+	// The displacement of a converged prescribed-growth solve, exported per mesh
+	// vertex (output.data.solution with reorder_nodes), is read back as the
+	// initial displacement of a second solve on the same mesh.
+	const int n = 2;
+	const int nv = (n + 1) * (n + 1) * (n + 1);
+	const auto dir = scratch_dir();
+	const std::string mesh = write_cube_mesh(dir, n);
+	const double lambda = std::sqrt(1.5);
+	const double theta = lambda * lambda / activation_stretch(469.0);
+	// cube_args writes the boundary stretch through std::to_string
+	const double stretch = std::stod(std::to_string(lambda - 1.0));
+
+	const std::string theta_file = (dir / "theta_initial_displacement.txt").string();
+	{
+		std::ofstream out(theta_file);
+		out.precision(17);
+		for (int a = 0; a < nv; ++a)
+			out << theta << "\n";
+	}
+
+	const auto out_dir = dir / "initial_displacement";
+	std::filesystem::remove_all(out_dir);
+	std::filesystem::create_directories(out_dir);
+
+	json args = cube_args(mesh, lambda, 469.0, 1, 1.0, "t");
+	args["materials"].erase("growth_law");
+	args["boundary_conditions"]["growth_nodal_field"] = theta_file;
+	// the prescribed path is a static solve at t = 1
+	for (auto &bc : args["boundary_conditions"]["dirichlet_boundary"])
+		for (auto &v : bc["value"])
+			if (v.is_string())
+			{
+				std::string s = v;
+				for (size_t p = s.find("(t)"); p != std::string::npos; p = s.find("(t)"))
+					s.replace(p, 3, "(1)");
+				v = s;
+			}
+	args["output"]["directory"] = out_dir.string();
+
+	const auto displacement_file = out_dir / "displacement.txt";
+	Eigen::MatrixXd reference;
+	{
+		json first = args;
+		first["output"]["data"]["solution"] = "displacement.txt";
+		first["output"]["data"]["advanced"]["reorder_nodes"] = true;
+
+		State state;
+		state.init(first, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		state.solve(reference);
+		REQUIRE(reference.rows() == 4 * nv);
+		state.variational_formulation->export_data(reference);
+	}
+	REQUIRE(std::filesystem::exists(displacement_file));
+
+	// The export has one row per mesh vertex, in file order: the homogeneous
+	// state has u_x = stretch * x and u_y = stretch * y at vertex (i, j, k) / n.
+	std::vector<double> exported;
+	{
+		std::ifstream in(displacement_file);
+		double value;
+		while (in >> value)
+			exported.push_back(value);
+	}
+	REQUIRE(int(exported.size()) == 3 * nv);
+	for (int a = 0; a < nv; ++a)
+	{
+		const double x = double(a / ((n + 1) * (n + 1))) / n;
+		const double y = double((a / (n + 1)) % (n + 1)) / n;
+		CHECK(exported[3 * a + 0] == Catch::Approx(stretch * x).margin(1e-6));
+		CHECK(exported[3 * a + 1] == Catch::Approx(stretch * y).margin(1e-6));
+	}
+
+	SECTION("the file is placed on the nodes it was exported from")
+	{
+		json second = args;
+		second["initial_conditions"]["displacement_nodal_field"] = displacement_file.string();
+
+		State state;
+		state.init(second, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		state.solve(sol);
+		REQUIRE(sol.rows() == 4 * nv);
+
+		const auto vf = std::dynamic_pointer_cast<varform::GrowthElasticVarForm>(state.variational_formulation);
+		REQUIRE(vf);
+		const Eigen::MatrixXd &initial = vf->displacement_nodal_field();
+		REQUIRE(initial.rows() == 3 * nv);
+		// the text file keeps 15 digits
+		CHECK((initial - reference.topRows(3 * nv)).cwiseAbs().maxCoeff() < 1e-12);
+		CHECK((sol - reference).cwiseAbs().maxCoeff() < 1e-8);
+	}
+
+	SECTION("a file of the wrong size is refused")
+	{
+		const std::string short_file = (dir / "displacement_short.txt").string();
+		{
+			std::ofstream out(short_file);
+			out << "0 0 0\n";
+		}
+		json bad = args;
+		bad["initial_conditions"]["displacement_nodal_field"] = short_file;
+
+		State state;
+		state.init(bad, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		CHECK_THROWS(state.solve(sol));
 	}
 }
