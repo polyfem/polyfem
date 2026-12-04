@@ -9,6 +9,7 @@
 
 #include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/varforms/NonlinearElasticVarForm.hpp>
 #include <polyfem/varforms/VarForm.hpp>
 #include <polyfem/io/ResourceIO.hpp>
 #include <polyfem/io/InputLoader.hpp>
@@ -77,8 +78,31 @@ int run_forward_simulation(State &state)
 {
 	state.load_mesh();
 
+	auto *elastic = dynamic_cast<varform::NonlinearElasticVarForm *>(state.variational_formulation.get());
+	if (elastic)
+		elastic->enable_solve_diagnostics();
+
 	Eigen::MatrixXd sol;
-	state.solve(sol);
+	try
+	{
+		state.solve(sol);
+	}
+	catch (const std::exception &error)
+	{
+		logger().error("Solve failed: {}", error.what());
+		if (elastic)
+		{
+			try
+			{
+				elastic->save_last_accepted_result();
+			}
+			catch (const std::exception &output_error)
+			{
+				logger().error("Could not export last accepted result: {}", output_error.what());
+			}
+		}
+		return EXIT_FAILURE;
+	}
 
 	state.variational_formulation->compute_errors(sol);
 
@@ -223,6 +247,14 @@ int forward_simulation(const CLI::App &command_line,
 											   : resources.host_directory() / checkpoint_path;
 		io::CheckpointReader checkpoint(path.lexically_normal());
 		json continuation = checkpoint.config();
+		// Everything else in the file referring to the checkpoint (and the
+		// command-line overrides merged into it above) patches the
+		// checkpoint's configuration.
+		json overrides = in_args;
+		overrides["input"].erase("checkpoint");
+		if (overrides["input"].empty())
+			overrides.erase("input");
+		continuation.merge_patch(overrides);
 		continuation["input"]["checkpoint"]["path"] = "";
 		continuation["input"]["checkpoint"]["reorder"] =
 			in_args.contains("/input/checkpoint/reorder"_json_pointer)

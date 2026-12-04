@@ -61,6 +61,7 @@ namespace polyfem::varform
 		void assemble_rhs(const mesh::Mesh &mesh) override;
 		void assemble_mass_mat(const mesh::Mesh &mesh, const json &args) override;
 		void build_rhs_assembler() override;
+		bool save_solution_matrix(const std::string &path, const Eigen::MatrixXd &solution, bool reorder_output) const;
 
 		void initial_solution(
 			Eigen::MatrixXd &solution,

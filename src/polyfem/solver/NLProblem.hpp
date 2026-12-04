@@ -1,4 +1,6 @@
 #pragma once
+#include <limits>
+#include <optional>
 
 #include <polyfem/solver/FullNLProblem.hpp>
 #include <polyfem/solver/forms/lagrangian/AugmentedLagrangianForm.hpp>
@@ -40,15 +42,27 @@ namespace polyfem::solver
 				  const bool is_residual = false);
 		virtual ~NLProblem() = default;
 
-		virtual double value(const TVector &x) override;
+		// Structural equalities remain eliminated even in the AL phase.
+		void set_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
+		void init(const TVector &x) override;
 		virtual void gradient(const TVector &x, TVector &gradv) override;
 		virtual void hessian(const TVector &x, THessian &hessian) override;
 
 		virtual bool is_step_valid(const TVector &x0, const TVector &x1) override;
+		virtual bool is_step_acceptable(const TVector &x0, const TVector &x1) override;
 		virtual bool is_step_collision_free(const TVector &x0, const TVector &x1) override;
 		virtual double max_step_size(const TVector &x0, const TVector &x1) override;
 		void line_search_begin(const TVector &x0, const TVector &x1) override;
 		virtual void post_step(const polysolve::nonlinear::PostStepData &data) override;
+		bool callback(const polysolve::nonlinear::Criteria &state, const TVector &x) override;
+
+		struct AcceptedIterate
+		{
+			TVector solution;
+			double time = 0;
+		};
+		void track_accepted_iterates() { last_accepted_iterate_.emplace(); }
+		const std::optional<AcceptedIterate> &last_accepted_iterate() const { return last_accepted_iterate_; }
 
 		void solution_changed(const TVector &new_x) override;
 
@@ -81,6 +95,8 @@ namespace polyfem::solver
 		virtual double step_norm(const TVector &x, const polysolve::nonlinear::NormType norm_type) const override;
 
 	protected:
+		double energy(const TVector &x, EnergyComponents *components) override;
+
 		const int full_size_; ///< Size of the full problem
 		int reduced_size_;    ///< Size of the reduced problem
 
@@ -92,7 +108,7 @@ namespace polyfem::solver
 		CurrentSize current_size_; ///< Current size of the problem (either full or reduced size)
 		int current_size() const
 		{
-			return current_size_ == CurrentSize::FULL_SIZE ? full_size() : reduced_size();
+			return current_size_ == CurrentSize::FULL_SIZE ? structural_size() : reduced_size();
 		}
 
 		Eigen::DiagonalMatrix<double, Eigen::Dynamic> current_lumped_mass() const
@@ -120,7 +136,28 @@ namespace polyfem::solver
 		std::shared_ptr<FullNLProblem> penalty_problem_;
 		int num_penalty_constraints_ = 0;
 
+		// S copies each independent displacement into all identified rows.
+		StiffnessMatrix structural_map_;
+		std::vector<int> structural_roots_, representative_;
+		bool use_constraint_projection_ = false;
+		bool has_identifications() const { return !representative_.empty(); }
+		int structural_size() const { return has_identifications() ? structural_map_.cols() : full_size_; }
+		bool al_phase() const { return current_size_ == CurrentSize::FULL_SIZE; }
+		bool can_project() const { return !has_identifications() && penalty_forms_.size() == 1 && penalty_forms_.front()->can_project(); }
+		TVector canonicalize(const TVector &full) const;
+		void build_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
+		void discover_dof_identifications();
+		/// experiments/adaptive_elastic_stiffness: set (first call of a solve)
+		/// or update (after an accepted step) the elastic form's weight.
+		void update_adaptive_elastic_stiffness(const TVector &full);
+		/// experiments/energy_trace: append every form's energy at @p full.
+		void trace_energies(const TVector &full, const TVector &reduced_grad) const;
+		bool adaptive_initialized_ = false;
+		double adaptive_prev_min_det_ = std::numeric_limits<double>::infinity();
 		void setup_constraints();
 		void update_constraint_values();
+
+	private:
+		std::optional<AcceptedIterate> last_accepted_iterate_;
 	};
 } // namespace polyfem::solver

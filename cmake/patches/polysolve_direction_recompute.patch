@@ -1,0 +1,164 @@
+diff --git a/src/polysolve/nonlinear/Problem.hpp b/src/polysolve/nonlinear/Problem.hpp
+index 91edbd3..eaa17b7 100644
+--- a/src/polysolve/nonlinear/Problem.hpp
++++ b/src/polysolve/nonlinear/Problem.hpp
+@@ -89,6 +89,23 @@ namespace polysolve::nonlinear
+         /// @return Maximum step size.
+         virtual double max_step_size(const TVector &x0, const TVector &x1) { return 1; }
+ 
++        /// Asked right after max_step_size(), and after is_step_acceptable()
++        /// rejected a step: true if the objective changed at x0 (e.g. its
++        /// quadrature was refined) so that the current direction is stale.
++        /// The line search then stops without a step and the solver
++        /// recomputes the direction at the same x, without changing strategy.
++        /// Reading it resets it.
++        virtual bool direction_needs_recompute() { return false; }
++
++        /// Asked after is_step_acceptable() rejected a step: true if the
++        /// rejection left the objective unchanged, so the line search keeps
++        /// backtracking along the same direction (as for a non-finite energy)
++        /// instead of ending. Reading it resets it.
++        virtual bool rejection_kept_problem() { return false; }
++
++        /// Called when a rejected trial ends the line search in failure.
++        virtual void line_search_failed_after_rejection() {}
++
+         // --- Callbacks ------------------------------------------------------
+ 
+         /// @brief Callback function for the start of a line search.
+diff --git a/src/polysolve/nonlinear/Solver.cpp b/src/polysolve/nonlinear/Solver.cpp
+index 57b1ea9..03b2638 100644
+--- a/src/polysolve/nonlinear/Solver.cpp
++++ b/src/polysolve/nonlinear/Solver.cpp
+@@ -289,6 +289,9 @@ namespace polysolve::nonlinear
+ 
+         double initial_grad_norm;
+         double initial_delta_x_norm;
++        // Set once: a recompute at the same x (Problem::direction_needs_recompute)
++        // stays in iteration 0 but must not move the reference.
++        bool have_initial_norms = false;
+ 
+         do
+         {
+@@ -326,7 +329,8 @@ namespace polysolve::nonlinear
+             m_current.gradNorm = compute_grad_norm(objFunc, x, grad);
+             if (m_current.iterations == 0)
+             {
+-                initial_grad_norm = m_current.gradNorm;
++                if (!have_initial_norms)
++                    initial_grad_norm = m_current.gradNorm;
+                 m_current.relGradNorm = NaN;
+             }
+             else
+@@ -366,7 +370,9 @@ namespace polysolve::nonlinear
+             m_current.xDelta = objFunc.step_norm(delta_x, m_norm_type);
+             if (m_current.iterations == 0)
+             {
+-                initial_delta_x_norm = m_current.xDelta;
++                if (!have_initial_norms)
++                    initial_delta_x_norm = m_current.xDelta;
++                have_initial_norms = true;
+                 m_current.relXDelta = NaN;
+             }
+             else
+@@ -477,6 +483,13 @@ namespace polysolve::nonlinear
+             }
+             m_current.alpha = rate;
+ 
++            if (std::isnan(rate) && m_line_search->recompute_requested)
++            {
++                objFunc.solution_changed(x);
++                m_logger.debug("[{}][{}] Objective changed at x; recomputing the direction", descent_strategy_name(), m_line_search->name());
++                continue;
++            }
++
+             if (std::isnan(rate))
+             {
+                 const auto current_name = descent_strategy_name();
+diff --git a/src/polysolve/nonlinear/line_search/Backtracking.cpp b/src/polysolve/nonlinear/line_search/Backtracking.cpp
+index 21993e1..34b92b9 100644
+--- a/src/polysolve/nonlinear/line_search/Backtracking.cpp
++++ b/src/polysolve/nonlinear/line_search/Backtracking.cpp
+@@ -60,6 +60,12 @@ namespace polysolve::nonlinear::line_search
+             if (objFunc.is_step_acceptable(x, new_x))
+                 break; // found a good step size
+ 
++            if (objFunc.rejection_kept_problem())
++            {
++                m_logger.debug("Step of size {} rejected by the problem, which is unchanged; backtracking", step_size);
++                continue;
++            }
++
+             // Rejected. The problem may have changed its discretization, and
+             // delta_x was computed for the old one, so do not keep searching
+             // along it: fail through the caller's usual path (which restores
+diff --git a/src/polysolve/nonlinear/line_search/LineSearch.cpp b/src/polysolve/nonlinear/line_search/LineSearch.cpp
+index b456562..493d1a3 100644
+--- a/src/polysolve/nonlinear/line_search/LineSearch.cpp
++++ b/src/polysolve/nonlinear/line_search/LineSearch.cpp
+@@ -86,6 +86,7 @@ namespace polysolve::nonlinear::line_search
+ 
+             cur_iter = 0;
+             problem_changed = false;
++            recompute_requested = false;
+ 
+             initial_energy = objFunc(x);
+             if (std::isnan(initial_energy))
+@@ -131,6 +132,14 @@ namespace polysolve::nonlinear::line_search
+             POLYSOLVE_SCOPED_STOPWATCH("CCD narrow-phase", narrow_phase_ccd_time, m_logger);
+             m_logger.trace("Performing narrow-phase CCD");
+             step_size = compute_max_step_size(x, delta_x, objFunc, step_size);
++            if (objFunc.direction_needs_recompute())
++            {
++                m_logger.debug("Line search stopped: objective changed at x, recomputing the direction");
++                if (!std::isnan(step_size))
++                    objFunc.line_search_end();
++                recompute_requested = true;
++                return NaN;
++            }
+             if (std::isnan(step_size))
+                 return NaN;
+         }
+@@ -161,10 +170,24 @@ namespace polysolve::nonlinear::line_search
+ 
+         const double descent_step_size = step_size;
+ 
++        if (problem_changed && objFunc.direction_needs_recompute())
++        {
++            // A step was rejected by is_step_acceptable(), which changed the
++            // objective at x and asked for a new direction: stop without a
++            // step, as after max_step_size(), instead of failing.
++            m_logger.debug("Line search stopped: step rejected and objective changed at x, recomputing the direction");
++            objFunc.solution_changed(x);
++            objFunc.line_search_end();
++            recompute_requested = true;
++            return NaN;
++        }
++
+         if (cur_iter >= current_max_step_size_iter() || step_size <= current_min_step_size())
+         {
+             m_logger.log(is_final_strategy ? spdlog::level::warn : spdlog::level::debug,
+                          "Line search failed to find descent step (f(x)={:g} f(x+αΔx)={:g} α_CCD={:g} α={:g}, ||Δx||={:g}  use_grad_norm={} iter={:d})",
+                          initial_energy, cur_energy, starting_step_size,
+                          step_size, objFunc.step_norm(delta_x, norm_type), use_grad_norm, cur_iter);
++            if (problem_changed)
++                objFunc.line_search_failed_after_rejection();
+             objFunc.solution_changed(x);
+diff --git a/src/polysolve/nonlinear/line_search/LineSearch.hpp b/src/polysolve/nonlinear/line_search/LineSearch.hpp
+index f20e612..8e8fb4b 100644
+--- a/src/polysolve/nonlinear/line_search/LineSearch.hpp
++++ b/src/polysolve/nonlinear/line_search/LineSearch.hpp
+@@ -107,6 +107,13 @@ namespace polysolve::nonlinear::line_search
+         /// from the one the line search started from.
+         bool problem_changed = false;
+ 
++    public:
++        /// Set when the last line_search() stopped because the objective asked
++        /// for the direction to be recomputed (Problem::direction_needs_recompute).
++        bool recompute_requested = false;
++
++    protected:
++
+     private:
+         /// @brief Compute step size that avoids nan/infinite energy
+         /// @param x Current input (n x 1)

@@ -227,13 +227,15 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		if (primary_assembler_->name() == "JensenAMIPS")
+			log_and_throw_error("The JensenAMIPS material is not supported in differentiable mode (no shape derivatives)");
 
 		forms = solve_data_.init_forms(
 			units,
 			resources_,
 			dim, time, space_.space_in_node_to_node,
 			space_.n_bases, *space_.bases, space_.geometry_basis_list(), *primary_assembler_, ass_vals_cache_, mass_ass_vals_cache_, args["solver"]["advanced"]["jacobian_threshold"], check_inversion,
-			args["solver"]["advanced"]["conservative_max_iter"],
+			args["solver"]["advanced"]["conservative_max_iter"], json(),
 			0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary,
 			elastic_boundary_samples(), rhs_, solution, mass_assembler_->density(),

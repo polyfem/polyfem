@@ -20,9 +20,111 @@
             "constraints",
             "output",
             "input",
-            "tests"
+            "tests",
+            "experiments"
         ],
         "doc": "Root of the configuration file."
+    },
+    {
+        "pointer": "/experiments",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "robust_jacobian",
+            "softening_eps",
+            "subtract_rest_value",
+            "adaptive_elastic_stiffness",
+            "check_inversion_retry",
+            "energy_trace",
+            "deep_leaf_depth"
+        ],
+        "doc": "Experimental options, all off by default. They apply to the whole process."
+    },
+    {
+        "pointer": "/experiments/robust_jacobian",
+        "default": false,
+        "type": "bool",
+        "doc": "AMIPS takes det F from the robust (certified) evaluation the conservative inversion checks use, as the ratio of the reference determinants of the deformed and rest maps, instead of from F in floating point. Only used with a conservative inversion check (solver/advanced/check_inversion)."
+    },
+    {
+        "pointer": "/experiments/softening_eps",
+        "default": 0,
+        "type": "float",
+        "min": 0,
+        "doc": "Softening of AMIPS: tr(F^T F) is replaced by S(T) = T + eps (1 - T/eps)^3 for T < eps, which keeps the energy finite as F shrinks to zero while keeping it C2 and at or above the unsoftened value. 0 disables it. Requires robust_jacobian."
+    },
+    {
+        "pointer": "/experiments/subtract_rest_value",
+        "default": false,
+        "type": "bool",
+        "doc": "Subtract from the AMIPS energy its pointwise minimum (d/n)^power, its value at the rest pose, so the elastic energy is 0 at rest instead of a constant that can dominate the total in floating point. Changes the value only, not the gradient or Hessian."
+    },
+    {
+        "pointer": "/experiments/adaptive_elastic_stiffness",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "enabled",
+            "max_scale",
+            "det_threshold"
+        ],
+        "doc": "Adaptive elastic stiffness, following IPC's adaptive barrier stiffness: the elastic form's weight kappa (a multiplier on the material weight) is set at the start of each nonlinear solve by balancing the elastic gradient against the other forms' gradients, clamped to [1, max_scale], and doubled after an accepted step when the smallest det F over the elastic quadrature points is below det_threshold and decreasing."
+    },
+    {
+        "pointer": "/experiments/adaptive_elastic_stiffness/enabled",
+        "default": false,
+        "type": "bool",
+        "doc": "Enable the adaptive elastic stiffness."
+    },
+    {
+        "pointer": "/experiments/adaptive_elastic_stiffness/max_scale",
+        "default": 100,
+        "type": "float",
+        "min": 1,
+        "doc": "Largest kappa, as a multiple of the configured material weight (IPC uses 100)."
+    },
+    {
+        "pointer": "/experiments/adaptive_elastic_stiffness/det_threshold",
+        "default": 1e-09,
+        "type": "float",
+        "min": 0,
+        "doc": "kappa is doubled when the smallest det F over the elastic quadrature points is below this and decreasing (IPC's distance threshold is 1e-9 times the bounding box diagonal)."
+    },
+    {
+        "pointer": "/experiments/check_inversion_retry",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "enabled",
+            "max_retries"
+        ],
+        "doc": "When the continuous inversion check cuts a step, refine the blocking element's quadrature at the current point and, if that changed the quadrature, recompute the direction there instead of taking the truncated step. With the static check, a rejected step that refined the quadrature likewise recomputes the direction instead of counting as a failed line search (which moves on to the next descent strategy); a rejection that changes nothing (the check gave up, or nothing is left to refine) lets the line search back off along the current direction instead."
+    },
+    {
+        "pointer": "/experiments/check_inversion_retry/enabled",
+        "default": false,
+        "type": "bool",
+        "doc": "Enable recomputing the direction after a cut (continuous) or rejected (static) step."
+    },
+    {
+        "pointer": "/experiments/check_inversion_retry/max_retries",
+        "default": 5,
+        "type": "int",
+        "min": 0,
+        "doc": "Most recomputations between two accepted steps; after that the truncated step is taken (continuous) or the rejection counts as a failed line search (static)."
+    },
+    {
+        "pointer": "/experiments/energy_trace",
+        "default": "",
+        "type": "string",
+        "doc": "Directory to write the energy trace to (iterations.csv: every form's weighted energy, the gradient norms and the elastic weight after each accepted step; plot with tools/plot_energy_terms.py). Empty disables it."
+    },
+    {
+        "pointer": "/experiments/deep_leaf_depth",
+        "default": 0,
+        "type": "int",
+        "min": 0,
+        "doc": "Deep-leaf quadrature; 0 disables it (refinement adds two levels per capped step). When set, the witness of a capped (continuous check) or rejected (static check) step is merged into the element's quadrature tree in full down to this depth, and a witness deeper than that gives its leaf one point carrying the leaf's mass, at the minimum of det F in the leaf (Newton search); in a leaf touching a degenerate corner (solver/advanced/degenerate_edges) it is a directional node: the limit of F at the corner along the direction within the leaf that minimizes det F (grid and Newton search)."
     },
     {
         "pointer": "/common",
@@ -136,7 +238,7 @@
     },
     {
         "pointer": "/tests/margin",
-        "default": 1e-5,
+        "default": 1e-05,
         "type": "float",
         "doc": "Reference tolerance used in tests."
     },
@@ -727,7 +829,7 @@
     },
     {
         "pointer": "/space/remesh/split/acceptance_tolerance",
-        "default": 1e-3,
+        "default": 0.001,
         "min": 0,
         "type": "float",
         "doc": "Accept split operation if energy decreased by at least x"
@@ -749,7 +851,7 @@
     },
     {
         "pointer": "/space/remesh/split/min_edge_length",
-        "default": 1e-6,
+        "default": 1e-06,
         "type": "float",
         "min": 0,
         "doc": "Minimum edge length to split"
@@ -776,7 +878,7 @@
     },
     {
         "pointer": "/space/remesh/collapse/acceptance_tolerance",
-        "default": -1e-8,
+        "default": -1e-08,
         "max": 0,
         "type": "float",
         "doc": "Accept collapse operation if energy decreased by at least x"
@@ -805,7 +907,7 @@
     },
     {
         "pointer": "/space/remesh/collapse/abs_max_edge_length",
-        "default": 1e100,
+        "default": 1e+100,
         "type": "float",
         "min": 0,
         "doc": "Length of maximum edge length to collapse in absolute units of distance"
@@ -829,7 +931,7 @@
     },
     {
         "pointer": "/space/remesh/swap/acceptance_tolerance",
-        "default": -1e-8,
+        "default": -1e-08,
         "max": 0,
         "type": "float",
         "doc": "Accept swap operation if energy decreased by at least x"
@@ -860,7 +962,7 @@
     },
     {
         "pointer": "/space/remesh/smooth/acceptance_tolerance",
-        "default": -1e-8,
+        "default": -1e-08,
         "max": 0,
         "type": "float",
         "doc": "Accept smooth operation if energy decreased by at least x"
@@ -1506,14 +1608,14 @@
     },
     {
         "pointer": "/solver/augmented_lagrangian/initial_weight",
-        "default": 1e6,
+        "default": 1000000.0,
         "min": 0,
         "type": "float",
         "doc": "Initial weight for AL"
     },
     {
         "pointer": "/solver/augmented_lagrangian/error",
-        "default": 1e-2,
+        "default": 0.01,
         "min": 0,
         "type": "float",
         "doc": "Don't stop AL unless the error is smaller than this number."
@@ -1526,7 +1628,7 @@
     },
     {
         "pointer": "/solver/augmented_lagrangian/max_weight",
-        "default": 1e8,
+        "default": 100000000.0,
         "type": "float",
         "doc": "Maximum weight"
     },
@@ -1561,7 +1663,7 @@
     },
     {
         "pointer": "/solver/contact/dhat_epsilon_scale",
-        "default": 1e-9,
+        "default": 1e-09,
         "min": 0,
         "type": "float",
         "doc": "Passed to ipc::update_barrier_stiffness during the adaptive per-step update: the stiffness is doubled only while the minimum distance is below dhat_epsilon_scale * bbox_diagonal and still decreasing. Only used when barrier_stiffness is 'adaptive' and the simulation is time dependent. Defaults to the ipc-toolkit default (1e-9)."
@@ -1705,15 +1807,22 @@
         "default": "Discrete",
         "options": [
             "Discrete",
-            "Conservative"
+            "ConservativeStatic",
+            "ConservativeContinuous"
         ],
-        "doc": "The method for checking if any element is flipped. \"Discrete\" skips the check; \"Conservative\" uses continuous CCD (max_time_step) to guarantee no inversion along the step."
+        "doc": "How to keep elements from inverting. \"Discrete\" performs no geometric check: inversion is only noticed when the energy sampled at the quadrature points turns non-finite, so inversion between sample points is missed. \"ConservativeStatic\" certifies that each step the line search accepts is inversion-free over the whole element, refining the quadrature where it is not, and is the conservative substitute for that sampling. \"ConservativeContinuous\" certifies the entire segment between two configurations and caps the step accordingly, which is strictly stronger but costs more. Both conservative modes require simplicial meshes and a MISO-enabled build. With the \"JensenAMIPS\" material, the conservative modes run alongside the Bernstein certificate, with no quadrature to refine: a static rejection makes the line search backtrack along the same direction, and the continuous check caps the step; \"Discrete\" leaves only the certificate."
     },
     {
         "pointer": "/solver/advanced/jacobian_threshold",
         "type": "float",
         "default": 0,
-        "doc": "."
+        "doc": "Minimum Jacobian determinant an element must keep for the conservative inversion check to accept it. 0 forbids only actual inversion; a small positive value additionally rejects near-degenerate elements. Ignored when check_inversion is \"Discrete\"."
+    },
+    {
+        "pointer": "/solver/advanced/degenerate_edges",
+        "type": "string",
+        "default": "",
+        "doc": "File of directed edges, one pair of zero-based input mesh point rows per line: an element corner and the control point next to it on an incident edge, collapsed onto it. Requires a conservative check_inversion and cubic Bernstein elements (one collapsed control point per corner for triangles, one or two for tetrahedra; the collapse must hold throughout the simulation). The conservative checks then allow det J to vanish at those corners, and every element is checked with the degenerate solvers and integrated with an interior quadrature rule of positive weights."
     },
     {
         "pointer": "/solver/advanced/conservative_max_iter",
@@ -1733,8 +1842,10 @@
             "check_inversion",
             "jacobian_threshold",
             "conservative_max_iter",
+            "degenerate_edges",
             "characteristic_length",
-            "characteristic_force_density"
+            "characteristic_force_density",
+            "bernstein_validity"
         ],
         "doc": "Advanced settings for the solver"
     },
@@ -1773,6 +1884,100 @@
         "default": 1,
         "type": "int",
         "doc": "Number of regularize singular static problems."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "enabled",
+            "tau",
+            "max_depth",
+            "certify_depth",
+            "rel_tol",
+            "refine",
+            "project_hessian",
+            "quadrature_order",
+            "final_check",
+            "element_weight",
+            "diagnostics"
+        ],
+        "doc": "Settings of the Jensen bound of AMIPS (solver::BernsteinValidityForm), used when the material is \"JensenAMIPS\": the bound is the energy, the coefficients of every element are certified positive (no inversion anywhere in the element), and they cap each line-search step. The defaults are a complete setup. solver/advanced/check_inversion still applies on top of the certificate."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/enabled",
+        "default": false,
+        "type": "bool",
+        "doc": "Removed: the Jensen bound is chosen with the material type \"JensenAMIPS\". Setting this to true is an error that says so."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/tau",
+        "default": 0.1,
+        "type": "float",
+        "min": 0,
+        "max": 1,
+        "doc": "Certified step margin: every coefficient stays at least tau times its value at the start of the step."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/max_depth",
+        "default": 3,
+        "type": "int",
+        "min": 0,
+        "doc": "Deepest leaf created by refinement after accepted steps."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/certify_depth",
+        "default": 16,
+        "type": "int",
+        "min": 0,
+        "doc": "Deepest leaf the initial certification may create."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/rel_tol",
+        "default": 0.02,
+        "type": "float",
+        "min": 0,
+        "doc": "Split leaves whose bound exceeds a quadrature estimate of AMIPS by more than rel_tol times the element's energy (after each accepted step)."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/refine",
+        "default": true,
+        "type": "bool",
+        "doc": "Refine the trees after accepted steps."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/project_hessian",
+        "default": true,
+        "type": "bool",
+        "doc": "Project each element's Hessian of the form to PSD."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/quadrature_order",
+        "default": -1,
+        "type": "int",
+        "doc": "Quadrature order of the bound's numerators; <= 0 for the order exact on straight elements."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/final_check",
+        "default": true,
+        "type": "bool",
+        "doc": "Run the conservative static check on the result when the solve finishes."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/element_weight",
+        "default": "mean",
+        "type": "string",
+        "options": [
+            "volume",
+            "mean"
+        ],
+        "doc": "Element factor of the AMIPS bound: \"mean\" (the mean element volume for every element: each element counts as much as one of mean size, which stiffens small elements and needed far fewer iterations in the tests) or \"volume\" (the element's rest volume, so the energy bounds AMIPS itself)."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/diagnostics",
+        "default": false,
+        "type": "bool",
+        "doc": "Log per-element constraint statistics (Dirichlet and soft-constraint vertices), analyse which elements block each rejected step, and write bernstein_elements.csv and bernstein_blocked_<i>.csv to the working directory."
     },
     {
         "pointer": "/materials",
@@ -1889,7 +2094,7 @@
         "pointer": "/boundary_conditions/periodic/*/tolerance",
         "type": "float",
         "min": 1e-16,
-        "default": 1e-5,
+        "default": 1e-05,
         "doc": "Relative tolerance used to match translated boundary nodes."
     },
     {
@@ -2427,9 +2632,16 @@
         "type": "object",
         "optional": [
             "weight",
-            "data"
+            "data",
+            "name"
         ],
         "doc": "constraint hdf5 file for soft constraint w||Ax-b||^2. The file must contain these datasets: weight w, local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
+    },
+    {
+        "pointer": "/constraints/soft/*/name",
+        "default": "",
+        "type": "string",
+        "doc": "Optional name for this energy term in the per-iteration log."
     },
     {
         "pointer": "/constraints/soft/*/weight",
