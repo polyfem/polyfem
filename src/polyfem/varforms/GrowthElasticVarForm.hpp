@@ -210,6 +210,9 @@ namespace polyfem::varform
 
 		void initial_growth_solution(Eigen::MatrixXd &solution) const;
 		const Eigen::MatrixXd &prescribed_growth_field() const;
+		const Eigen::MatrixXd &initial_growth_field() const;
+		/// One theta per mesh vertex read from a file, in internal node order.
+		Eigen::MatrixXd read_growth_nodal_field(const std::string &path, const std::string &key) const;
 		void split_solution(
 			const Eigen::MatrixXd &solution,
 			Eigen::MatrixXd &displacement,
@@ -255,6 +258,11 @@ namespace polyfem::varform
 		/// is Dirichlet with these targets (via BCLagrangianForm's tabulated-target
 		/// constructor) and the same field is the growth initial solution.
 		mutable Eigen::MatrixXd prescribed_growth_;
+
+		/// Initial growth (initial_conditions.growth_nodal_field): nodal theta
+		/// values loaded lazily from file, in internal node order. With
+		/// growth_law they are theta_n of the first increment.
+		mutable Eigen::MatrixXd initial_growth_;
 
 		/// Initial displacement (initial_conditions.displacement_nodal_field):
 		/// one row per mesh vertex in the file, stored here in internal node

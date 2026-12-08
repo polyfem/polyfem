@@ -179,6 +179,7 @@ namespace polyfem::varform
 		stacked_form_ = nullptr;
 		converged_solution_.resize(0, 0);
 		prescribed_growth_.resize(0, 0);
+		initial_growth_.resize(0, 0);
 		initial_displacement_.resize(0, 0);
 		displacement_space_id_ = -1;
 		growth_space_id_ = -1;
@@ -833,18 +834,11 @@ namespace polyfem::varform
 		logger().info("sparsity: {}/{}", stats.nn_zero, stats.mat_size);
 	}
 
-	const Eigen::MatrixXd &GrowthElasticVarForm::prescribed_growth_field() const
+	Eigen::MatrixXd GrowthElasticVarForm::read_growth_nodal_field(const std::string &path, const std::string &key) const
 	{
-		if (prescribed_growth_.size() > 0)
-			return prescribed_growth_;
-
-		const std::string path = args["boundary_conditions"]["growth_nodal_field"];
-		if (path.empty())
-			return prescribed_growth_; // empty: no whole-field prescription
-
 		auto input = resources_.open(path, false);
 		if (!input || !*input)
-			log_and_throw_error("GrowthElasticity: cannot open growth_nodal_field '{}'.", resources_.describe(path));
+			log_and_throw_error("GrowthElasticity: cannot open {} '{}'.", key, resources_.describe(path));
 		std::istream &in = *input;
 
 		std::vector<double> values;
@@ -855,8 +849,8 @@ namespace polyfem::varform
 
 		if (int(values.size()) != growth_ndof())
 			log_and_throw_error(
-				"GrowthElasticity: growth_nodal_field '{}' has {} values, expected {} (one per growth node, mesh-vertex order).",
-				path, values.size(), growth_ndof());
+				"GrowthElasticity: {} '{}' has {} values, expected {} (one per growth node, mesh-vertex order).",
+				key, path, values.size(), growth_ndof());
 
 		Eigen::MatrixXd field = Eigen::Map<Eigen::VectorXd>(values.data(), values.size());
 
@@ -867,8 +861,8 @@ namespace polyfem::varform
 		if (map.size() != field.rows())
 			log_and_throw_error(
 				"GrowthElasticity: growth-space node map has {} entries for {} values; "
-				"growth_nodal_field cannot be placed on the right nodes.",
-				map.size(), field.rows());
+				"{} cannot be placed on the right nodes.",
+				map.size(), field.rows(), key);
 		Eigen::MatrixXd remapped(field.rows(), 1);
 		for (int i = 0; i < map.size(); ++i)
 			remapped(map(i)) = field(i);
@@ -876,11 +870,38 @@ namespace polyfem::varform
 
 		if ((field.array() <= 0).any())
 			log_and_throw_error(
-				"GrowthElasticity: growth_nodal_field '{}' contains non-positive theta (min {}).",
-				path, field.minCoeff());
+				"GrowthElasticity: {} '{}' contains non-positive theta (min {}).",
+				key, path, field.minCoeff());
 
-		prescribed_growth_ = field;
+		return field;
+	}
+
+	const Eigen::MatrixXd &GrowthElasticVarForm::prescribed_growth_field() const
+	{
+		if (prescribed_growth_.size() > 0)
+			return prescribed_growth_;
+
+		const std::string path = args["boundary_conditions"]["growth_nodal_field"];
+		if (path.empty())
+			return prescribed_growth_; // empty: no whole-field prescription
+
+		prescribed_growth_ = read_growth_nodal_field(path, "growth_nodal_field");
 		return prescribed_growth_;
+	}
+
+	const Eigen::MatrixXd &GrowthElasticVarForm::initial_growth_field() const
+	{
+		if (initial_growth_.size() > 0)
+			return initial_growth_;
+
+		std::string path;
+		if (args.contains("initial_conditions") && args["initial_conditions"].is_object())
+			path = args["initial_conditions"].value("growth_nodal_field", std::string());
+		if (path.empty())
+			return initial_growth_; // empty: no initial growth file
+
+		initial_growth_ = read_growth_nodal_field(path, "initial_conditions.growth_nodal_field");
+		return initial_growth_;
 	}
 
 	const Eigen::MatrixXd &GrowthElasticVarForm::displacement_nodal_field() const
@@ -945,9 +966,24 @@ namespace polyfem::varform
 		// A whole-field prescription is also the initial solution: initial ==
 		// target makes the AL start error ~0 and the first iterate consistent.
 		const Eigen::MatrixXd &prescribed = prescribed_growth_field();
+		const Eigen::MatrixXd &initial = initial_growth_field();
 		if (prescribed.size() > 0)
 		{
+			if (initial.size() > 0)
+				log_and_throw_error("initial_conditions.growth_nodal_field cannot be combined with "
+									"boundary_conditions.growth_nodal_field (a prescribed field is its own initial solution).");
 			solution = prescribed;
+			return;
+		}
+
+		// A growth field from file, e.g. the solved theta of an earlier state on
+		// the same mesh. With growth_law it is theta_n of the first increment,
+		// so growth continues from that state and irreversibility holds against it.
+		if (initial.size() > 0)
+		{
+			solution = initial;
+			logger().info("GrowthElasticity: initial growth from growth_nodal_field, theta in [{:.6g}, {:.6g}].",
+						  initial.minCoeff(), initial.maxCoeff());
 			return;
 		}
 

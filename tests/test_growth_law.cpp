@@ -1171,3 +1171,96 @@ TEST_CASE("growth_displacement_nodal_field", "[growth][growth_law]")
 		CHECK_THROWS(state.solve(sol));
 	}
 }
+
+TEST_CASE("growth_initial_nodal_field", "[growth][growth_law]")
+{
+	// initial_conditions.growth_nodal_field is theta_n of the first increment:
+	// a solve started from an earlier growth state continues from it, and
+	// irreversibility holds against the file, vertex by vertex.
+	const int n = 2;
+	const int nv = (n + 1) * (n + 1) * (n + 1);
+	const auto dir = scratch_dir();
+	const std::string mesh = write_cube_mesh(dir, n);
+	const double phi = 469.0;
+	const double lambda = std::sqrt(1.5);
+	const double solved = lambda * lambda / activation_stretch(phi);
+	REQUIRE(solved > 1.0);
+
+	const auto write_field = [&](const std::string &name, const std::function<double(int)> &value) {
+		const std::string path = (dir / name).string();
+		std::ofstream out(path);
+		out.precision(17);
+		for (int a = 0; a < nv; ++a)
+			out << value(a) << "\n";
+		return path;
+	};
+
+	const json args = cube_args(mesh, lambda, phi, 1, 1.0, "t");
+
+	SECTION("a field of ones is the default initial state")
+	{
+		json with_file = args;
+		with_file["initial_conditions"]["growth_nodal_field"] = write_field("theta_n_ones.txt", [](int) { return 1.0; });
+		const Eigen::VectorXd reference = solve_growth(args, nv);
+		const Eigen::VectorXd theta = solve_growth(with_file, nv);
+		CHECK((theta - reference).cwiseAbs().maxCoeff() < 1e-14);
+	}
+
+	SECTION("below the solved state: growth continues to the same theta")
+	{
+		json restart = args;
+		restart["initial_conditions"]["growth_nodal_field"] =
+			write_field("theta_n_below.txt", [&](int) { return 0.5 * (1.0 + solved); });
+		const Eigen::VectorXd theta = solve_growth(restart, nv);
+		for (int a = 0; a < nv; ++a)
+			CHECK(theta(a) == Catch::Approx(solved).epsilon(1e-6));
+	}
+
+	SECTION("above the solved state: theta stays at the file's value at every vertex")
+	{
+		// Non-uniform, so a value on the wrong node shows. The prescribed route
+		// (boundary_conditions.growth_nodal_field) places the same file through
+		// the same node map and is the reference for the internal node order.
+		const std::string field =
+			write_field("theta_n_above.txt", [&](int a) { return solved * (1.2 + 0.005 * a); });
+
+		json prescribed = args;
+		prescribed["materials"].erase("growth_law");
+		prescribed["boundary_conditions"]["growth_nodal_field"] = field;
+		// the prescribed path is a static solve at t = 1
+		for (auto &bc : prescribed["boundary_conditions"]["dirichlet_boundary"])
+			for (auto &v : bc["value"])
+				if (v.is_string())
+				{
+					std::string s = v;
+					for (size_t p = s.find("(t)"); p != std::string::npos; p = s.find("(t)"))
+						s.replace(p, 3, "(1)");
+					v = s;
+				}
+		const Eigen::VectorXd reference = solve_growth(prescribed, nv);
+		REQUIRE(reference.maxCoeff() - reference.minCoeff() > 0.1 * solved);
+
+		json restart = args;
+		restart["initial_conditions"]["growth_nodal_field"] = field;
+		const Eigen::VectorXd theta = solve_growth(restart, nv);
+		CHECK((theta - reference).cwiseAbs().maxCoeff() < 1e-12);
+	}
+
+	SECTION("a file of the wrong size is refused")
+	{
+		const std::string short_file = (dir / "theta_n_short.txt").string();
+		{
+			std::ofstream out(short_file);
+			out << "1.5\n";
+		}
+		json bad = args;
+		bad["initial_conditions"]["growth_nodal_field"] = short_file;
+
+		State state;
+		state.init(bad, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		CHECK_THROWS(state.solve(sol));
+	}
+}
