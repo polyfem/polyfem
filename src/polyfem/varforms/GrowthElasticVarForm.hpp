@@ -27,6 +27,35 @@ namespace polyfem::solver
 
 namespace polyfem::varform
 {
+	/// Relaxation factor of the growth_law from_state threshold iteration
+	/// x_{k+1} = x_k + omega_k r_k, r_k = G(x_k) - x_k, x = (PHI_PAR, f_gamma) per
+	/// element. One object per increment, one call per threshold update:
+	///  - the first update is a full step (the threshold built on the elastic predictor);
+	///  - active set unchanged since the previous update: Aitken's secant,
+	///    omega_k = -omega_{k-1} r_{k-1}.(r_k - r_{k-1}) / |r_k - r_{k-1}|^2, clamped
+	///    to [omega_min, omega_max];
+	///  - active set changed (G changed with it, so the secant does not hold): a
+	///    damping factor that starts at 1 and is halved, down to omega_min, each time
+	///    the update overshot, i.e. the lag max |d phi| did not decrease and
+	///    r_k.r_{k-1} < 0. Where the threshold is sensitive to the state the set
+	///    changes on every pass, and a full step there can cycle.
+	/// The fixed point x = G(x) does not depend on omega.
+	struct ThresholdRelaxation
+	{
+		static constexpr double omega_min = 0.05, omega_max = 5.0;
+
+		/// omega for this update. r: G(x) - x; lag: max |d phi| of this update [Pa];
+		/// set_changed: the active set changed since the previous update
+		double next(const Eigen::VectorXd &r, const double lag, const bool set_changed);
+
+		int n_updates = 0;  ///< updates so far in this increment
+		int n_halvings = 0; ///< times the damping factor was halved
+
+	private:
+		Eigen::VectorXd r_prev_;
+		double omega_prev_ = 1.0, omega_damp_ = 1.0, lag_prev_ = 0;
+	};
+
 	/// Variational form for the (displacement, growth) problem built on the
 	/// GrowthElasticity mixed assembler, structured like ThermoElasticVarForm
 	/// without the transient machinery. Two modes:
@@ -254,7 +283,7 @@ namespace polyfem::varform
 			bool save_increments = false;      ///< write growth_step_<k>.vtu + growth_steps.pvd per increment
 			/// threshold "from_state": phi_e = max(f_par, 0) + f_gamma at C_check of the
 			/// current displacement, built by the solver and re-evaluated after every
-			/// active-set pass (Aitken-relaxed) until it moves by less than relag_tol,
+			/// active-set pass (relaxed, see ThresholdRelaxation) until it moves by less than relag_tol,
 			/// or at most relag_max_updates times per increment (0 = no cap; the first
 			/// update is on the elastic predictor). Otherwise the threshold is the
 			/// given number or file, fixed for the run.

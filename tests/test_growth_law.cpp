@@ -611,6 +611,180 @@ TEST_CASE("growth_law_threshold_from_state", "[growth][growth_law]")
 	}
 }
 
+namespace
+{
+	// Scalar model of the from_state threshold iteration, for ThresholdRelaxation
+	// alone (no solve). Element i has total area stretch T_i and grows to
+	// theta_i = T_i / (1 + x_i / mu) at threshold x_i once released (theta_i = 1
+	// while pinned); the threshold the state implies is
+	//     G_i = mu (crit - 1) (1 - beta_i / (1 + exp(-kappa_i (s0_i - s_i)))),
+	//     s_i = theta_i + coupling x (mean theta of the two neighbours),
+	// a logistic gate, so dG_i/dx_i < 0 with magnitude ("slope") set through
+	// kappa_i. Every eighth element is on the steep part of its gate (slope up to
+	// tail_slope_max > 1, where a full step overshoots); the rest contract. The
+	// active set (release when the driving force exceeds the threshold, pin when
+	// theta < 1) is updated after each threshold update, as in the solver.
+	struct ThresholdModel
+	{
+		static constexpr double mu = 1000.0, crit = 1.75, coupling = 0.3;
+		int n;
+		Eigen::VectorXd T, beta, kappa, s0;
+
+		ThresholdModel(const int n_, const double tail_slope_max) : n(n_), T(n_), beta(n_), kappa(n_), s0(n_)
+		{
+			const auto frac = [](const double v) { return v - std::floor(v); };
+			for (int i = 0; i < n; ++i)
+			{
+				const bool tail = tail_slope_max > 0 && i % 8 == 0;
+				T(i) = 1.1 + 1.5 * frac(0.618034 * i);
+				beta(i) = tail ? 0.5 + 0.4 * frac(0.137 * i) : 0.1 + 0.2 * frac(0.137 * i);
+				const double slope = tail ? 1.0 + (tail_slope_max - 1.0) * frac(0.721 * i) : 0.1 + 0.5 * frac(0.721 * i);
+				kappa(i) = slope / (0.128 * beta(i));
+				s0(i) = std::max(1.0, T(i) / crit) * (1.0 + coupling);
+			}
+		}
+
+		Eigen::VectorXd target(const Eigen::VectorXd &theta) const
+		{
+			Eigen::VectorXd out(n);
+			for (int i = 0; i < n; ++i)
+			{
+				const double s = theta(i) + coupling * 0.5 * (theta((i + n - 1) % n) + theta((i + 1) % n));
+				out(i) = mu * (crit - 1.0) * (1.0 - beta(i) / (1.0 + std::exp(-kappa(i) * (s0(i) - s))));
+			}
+			return out;
+		}
+
+		/// passes until the threshold moves by less than tol and the set has settled
+		/// (0 = not within max_pass). fixed = 0: ThresholdRelaxation; fixed > 0: that
+		/// omega on every update after the first, as a reference
+		int iterate(const double fixed, const int max_pass, const double tol, Eigen::VectorXd &theta, int &n_halvings) const
+		{
+			Eigen::VectorXd x = Eigen::VectorXd::Zero(n);
+			std::vector<char> pinned(n, 1);
+			varform::ThresholdRelaxation relaxation;
+			bool set_changed = true;
+			theta.resize(n);
+			for (int pass = 1; pass <= max_pass; ++pass)
+			{
+				for (int i = 0; i < n; ++i)
+					theta(i) = pinned[i] ? 1.0 : T(i) / (1.0 + x(i) / mu);
+				const Eigen::VectorXd r = target(theta) - x;
+				const double lag = r.cwiseAbs().maxCoeff();
+				const double omega = relaxation.next(r, lag, set_changed);
+				x += (fixed > 0 && pass > 1 ? fixed : omega) * r;
+				n_halvings = relaxation.n_halvings;
+
+				const bool any_free = std::find(pinned.begin(), pinned.end(), 0) != pinned.end();
+				int n_flipped = 0;
+				std::vector<char> next = pinned;
+				for (int i = 0; i < n; ++i)
+				{
+					if (pinned[i] && mu * (T(i) - 1.0) - x(i) > 1e-8 * mu)
+					{
+						next[i] = 0;
+						++n_flipped;
+					}
+					else if (!pinned[i] && theta(i) < 1.0 - 1e-12)
+					{
+						next[i] = 1;
+						++n_flipped;
+					}
+				}
+				set_changed = n_flipped != 0;
+				if (n_flipped == 0 && !(any_free && lag > tol))
+					return pass;
+				pinned = next;
+			}
+			return 0;
+		}
+	};
+} // namespace
+
+TEST_CASE("growth_law_threshold_relaxation", "[growth][growth_law]")
+{
+	// The relaxation factor of the from_state threshold iteration.
+	using varform::ThresholdRelaxation;
+	Eigen::VectorXd r(3);
+	r << 1.0, -2.0, 0.5;
+
+	SECTION("active set unchanged: Aitken's secant, exact on a linear map")
+	{
+		// G(x) = c - a x from x = 0: r_0 = c, a full step, r_1 = -a c, then
+		// omega = 1 / (1 + a) lands on the fixed point c / (1 + a)
+		const double a = 0.46;
+		ThresholdRelaxation relaxation;
+		CHECK(relaxation.next(r, 2.0, true) == 1.0);
+		CHECK(relaxation.next(-a * r, 2.0 * a, false) == Catch::Approx(1.0 / (1.0 + a)).epsilon(1e-12));
+		CHECK(relaxation.n_halvings == 0);
+	}
+
+	SECTION("active set changed: a full step while the lag decreases or keeps its sign")
+	{
+		ThresholdRelaxation decreasing;
+		CHECK(decreasing.next(r, 2.0, true) == 1.0);
+		CHECK(decreasing.next(-0.5 * r, 1.0, true) == 1.0);
+		CHECK(decreasing.next(0.25 * r, 0.5, true) == 1.0);
+		CHECK(decreasing.next(-0.125 * r, 0.25, true) == 1.0);
+		CHECK(decreasing.n_halvings == 0);
+
+		ThresholdRelaxation same_sign; // a lag that grows without reversing is not an overshoot
+		CHECK(same_sign.next(r, 2.0, true) == 1.0);
+		CHECK(same_sign.next(r, 2.0, true) == 1.0);
+		CHECK(same_sign.next(1.5 * r, 3.0, true) == 1.0);
+		CHECK(same_sign.n_halvings == 0);
+	}
+
+	SECTION("active set changed: halved on every overshoot, down to omega_min")
+	{
+		// a 2-cycle: the lag comes back with the opposite sign and the same size
+		ThresholdRelaxation relaxation;
+		CHECK(relaxation.next(r, 2.0, true) == 1.0);
+		CHECK(relaxation.next(-r, 2.0, true) == 1.0); // the first update is the predictor build, not compared
+		CHECK(relaxation.next(r, 2.0, true) == 0.5);
+		CHECK(relaxation.next(-r, 2.0, true) == 0.25);
+		CHECK(relaxation.next(r, 2.0, true) == 0.125);
+		CHECK(relaxation.next(-r, 2.0, true) == 0.0625);
+		CHECK(relaxation.next(r, 2.0, true) == ThresholdRelaxation::omega_min);
+		CHECK(relaxation.next(-r, 2.0, true) == ThresholdRelaxation::omega_min);
+		// the damping is kept when a decreasing lag follows
+		CHECK(relaxation.next(0.5 * r, 1.0, true) == ThresholdRelaxation::omega_min);
+		// and the secant takes over, from the omega last used, once the set is unchanged
+		CHECK(relaxation.next(0.25 * r, 0.5, false) == Catch::Approx(2.0 * ThresholdRelaxation::omega_min).epsilon(1e-12));
+	}
+
+	SECTION("a contracting iteration takes full steps across set changes")
+	{
+		const ThresholdModel model(400, 0.0);
+		Eigen::VectorXd theta, theta_ref;
+		int n_halvings = -1, unused = 0;
+		const int passes = model.iterate(0.0, 200, 1e-6, theta, n_halvings);
+		CHECK(passes > 0);
+		CHECK(n_halvings == 0);
+		REQUIRE(model.iterate(0.05, 5000, 1e-6, theta_ref, unused) > 0);
+		CHECK((theta - theta_ref).cwiseAbs().maxCoeff() < 1e-8);
+	}
+
+	SECTION("an iteration that cycles at full steps converges to the same fixed point")
+	{
+		for (const double tail_slope_max : {3.0, 6.0, 12.0})
+		{
+			const ThresholdModel model(400, tail_slope_max);
+			Eigen::VectorXd theta, theta_ref, theta_full;
+			int n_halvings = 0, unused = 0;
+			// full steps on every update do not settle
+			CHECK(model.iterate(1.0, 200, 1e-6, theta_full, unused) == 0);
+			// automatic: damped where it overshoots
+			const int passes = model.iterate(0.0, 100, 1e-6, theta, n_halvings);
+			CHECK(passes > 0);
+			CHECK(n_halvings > 0);
+			// the fixed point of a heavily damped iteration
+			REQUIRE(model.iterate(0.05, 5000, 1e-6, theta_ref, unused) > 0);
+			CHECK((theta - theta_ref).cwiseAbs().maxCoeff() < 1e-8);
+		}
+	}
+}
+
 TEST_CASE("growth_law_final_tolerance_pass", "[growth][growth_law]")
 {
 	// The confirmation pass re-solves the settled set with a tighter gradient
