@@ -179,6 +179,8 @@ namespace polyfem::varform
 		stacked_form_ = nullptr;
 		converged_solution_.resize(0, 0);
 		prescribed_growth_.resize(0, 0);
+		initial_growth_.resize(0, 0);
+		initial_displacement_.resize(0, 0);
 		displacement_space_id_ = -1;
 		growth_space_id_ = -1;
 		elastic_formulation_ = "MaterialSum";
@@ -832,18 +834,11 @@ namespace polyfem::varform
 		logger().info("sparsity: {}/{}", stats.nn_zero, stats.mat_size);
 	}
 
-	const Eigen::MatrixXd &GrowthElasticVarForm::prescribed_growth_field() const
+	Eigen::MatrixXd GrowthElasticVarForm::read_growth_nodal_field(const std::string &path, const std::string &key) const
 	{
-		if (prescribed_growth_.size() > 0)
-			return prescribed_growth_;
-
-		const std::string path = args["boundary_conditions"]["growth_nodal_field"];
-		if (path.empty())
-			return prescribed_growth_; // empty: no whole-field prescription
-
 		auto input = resources_.open(path, false);
 		if (!input || !*input)
-			log_and_throw_error("GrowthElasticity: cannot open growth_nodal_field '{}'.", resources_.describe(path));
+			log_and_throw_error("GrowthElasticity: cannot open {} '{}'.", key, resources_.describe(path));
 		std::istream &in = *input;
 
 		std::vector<double> values;
@@ -854,8 +849,8 @@ namespace polyfem::varform
 
 		if (int(values.size()) != growth_ndof())
 			log_and_throw_error(
-				"GrowthElasticity: growth_nodal_field '{}' has {} values, expected {} (one per growth node, mesh-vertex order).",
-				path, values.size(), growth_ndof());
+				"GrowthElasticity: {} '{}' has {} values, expected {} (one per growth node, mesh-vertex order).",
+				key, path, values.size(), growth_ndof());
 
 		Eigen::MatrixXd field = Eigen::Map<Eigen::VectorXd>(values.data(), values.size());
 
@@ -866,8 +861,8 @@ namespace polyfem::varform
 		if (map.size() != field.rows())
 			log_and_throw_error(
 				"GrowthElasticity: growth-space node map has {} entries for {} values; "
-				"growth_nodal_field cannot be placed on the right nodes.",
-				map.size(), field.rows());
+				"{} cannot be placed on the right nodes.",
+				map.size(), field.rows(), key);
 		Eigen::MatrixXd remapped(field.rows(), 1);
 		for (int i = 0; i < map.size(); ++i)
 			remapped(map(i)) = field(i);
@@ -875,11 +870,95 @@ namespace polyfem::varform
 
 		if ((field.array() <= 0).any())
 			log_and_throw_error(
-				"GrowthElasticity: growth_nodal_field '{}' contains non-positive theta (min {}).",
-				path, field.minCoeff());
+				"GrowthElasticity: {} '{}' contains non-positive theta (min {}).",
+				key, path, field.minCoeff());
 
-		prescribed_growth_ = field;
+		return field;
+	}
+
+	const Eigen::MatrixXd &GrowthElasticVarForm::prescribed_growth_field() const
+	{
+		if (prescribed_growth_.size() > 0)
+			return prescribed_growth_;
+
+		const std::string path = args["boundary_conditions"]["growth_nodal_field"];
+		if (path.empty())
+			return prescribed_growth_; // empty: no whole-field prescription
+
+		prescribed_growth_ = read_growth_nodal_field(path, "growth_nodal_field");
 		return prescribed_growth_;
+	}
+
+	const Eigen::MatrixXd &GrowthElasticVarForm::initial_growth_field() const
+	{
+		if (initial_growth_.size() > 0)
+			return initial_growth_;
+
+		std::string path;
+		if (args.contains("initial_conditions") && args["initial_conditions"].is_object())
+			path = args["initial_conditions"].value("growth_nodal_field", std::string());
+		if (path.empty())
+			return initial_growth_; // empty: no initial growth file
+
+		initial_growth_ = read_growth_nodal_field(path, "initial_conditions.growth_nodal_field");
+		return initial_growth_;
+	}
+
+	const Eigen::MatrixXd &GrowthElasticVarForm::displacement_nodal_field() const
+	{
+		if (initial_displacement_.size() > 0)
+			return initial_displacement_;
+
+		std::string path;
+		if (args.contains("initial_conditions") && args["initial_conditions"].is_object())
+			path = args["initial_conditions"].value("displacement_nodal_field", std::string());
+		if (path.empty())
+			return initial_displacement_; // empty: no initial displacement file
+
+		auto input = resources_.open(path, false);
+		if (!input || !*input)
+			log_and_throw_error("GrowthElasticity: cannot open displacement_nodal_field '{}'.", resources_.describe(path));
+		std::istream &in = *input;
+
+		const int dim = mesh_->dimension();
+		const int n_nodes = space_.n_bases;
+
+		std::vector<double> values;
+		values.reserve(n_nodes * dim);
+		double v;
+		while (in >> v)
+			values.push_back(v);
+
+		if (int(values.size()) != n_nodes * dim)
+			log_and_throw_error(
+				"GrowthElasticity: displacement_nodal_field '{}' has {} values, expected {} ({} per displacement node, mesh-vertex order).",
+				path, values.size(), n_nodes * dim, dim);
+
+		// Mesh-vertex (input) -> internal node order, the map output.data.solution
+		// uses to write this layout (reorder_nodes). Without it the rows cannot be
+		// placed, and a displacement on the wrong nodes is not detectable later.
+		const auto &map = space_.space_in_node_to_node;
+		if (map.size() != n_nodes)
+			log_and_throw_error(
+				"GrowthElasticity: displacement-space node map has {} entries for {} nodes; "
+				"displacement_nodal_field cannot be placed on the right nodes.",
+				map.size(), n_nodes);
+
+		Eigen::MatrixXd field = Eigen::MatrixXd::Zero(displacement_ndof(), 1);
+		for (int i = 0; i < n_nodes; ++i)
+		{
+			const int node = map(i);
+			if (node < 0 || node >= n_nodes)
+				log_and_throw_error("GrowthElasticity: displacement-space node map sends input node {} to {}.", i, node);
+			for (int d = 0; d < dim; ++d)
+				field(node * dim + d) = values[i * dim + d];
+		}
+
+		if (!field.allFinite())
+			log_and_throw_error("GrowthElasticity: displacement_nodal_field '{}' contains non-finite values.", path);
+
+		initial_displacement_ = field;
+		return initial_displacement_;
 	}
 
 	void GrowthElasticVarForm::initial_growth_solution(Eigen::MatrixXd &solution) const
@@ -887,9 +966,24 @@ namespace polyfem::varform
 		// A whole-field prescription is also the initial solution: initial ==
 		// target makes the AL start error ~0 and the first iterate consistent.
 		const Eigen::MatrixXd &prescribed = prescribed_growth_field();
+		const Eigen::MatrixXd &initial = initial_growth_field();
 		if (prescribed.size() > 0)
 		{
+			if (initial.size() > 0)
+				log_and_throw_error("initial_conditions.growth_nodal_field cannot be combined with "
+									"boundary_conditions.growth_nodal_field (a prescribed field is its own initial solution).");
 			solution = prescribed;
+			return;
+		}
+
+		// A growth field from file, e.g. the solved theta of an earlier state on
+		// the same mesh. With growth_law it is theta_n of the first increment,
+		// so growth continues from that state and irreversibility holds against it.
+		if (initial.size() > 0)
+		{
+			solution = initial;
+			logger().info("GrowthElasticity: initial growth from growth_nodal_field, theta in [{:.6g}, {:.6g}].",
+						  initial.minCoeff(), initial.maxCoeff());
 			return;
 		}
 
@@ -1158,6 +1252,12 @@ namespace polyfem::varform
 			{
 				Eigen::MatrixXd displacement, growth;
 				initial_solution(displacement);
+				const Eigen::MatrixXd &nodal_displacement = displacement_nodal_field();
+				if (nodal_displacement.size() > 0)
+				{
+					displacement = nodal_displacement;
+					logger().info("GrowthElasticity: initial displacement from displacement_nodal_field.");
+				}
 				initial_growth_solution(growth);
 				const int cols = std::max(displacement.cols(), growth.cols());
 				if (displacement.cols() != cols)
@@ -1395,6 +1495,32 @@ namespace polyfem::varform
 			log_and_throw_error("growth_law: non-finite C_check threshold.");
 	}
 
+	double ThresholdRelaxation::next(const Eigen::VectorXd &r, const double lag, const bool set_changed)
+	{
+		++n_updates;
+		double omega = 1.0;
+		if (!set_changed && r_prev_.size() == r.size())
+		{
+			const Eigen::VectorXd dr = r - r_prev_;
+			const double den = dr.squaredNorm();
+			if (den > 0)
+				omega = std::clamp(-omega_prev_ * r_prev_.dot(dr) / den, omega_min, omega_max);
+		}
+		else if (n_updates > 2 && r_prev_.size() == r.size())
+		{
+			if (lag >= lag_prev_ && r.dot(r_prev_) < 0)
+			{
+				omega_damp_ = std::max(omega_min, 0.5 * omega_damp_);
+				++n_halvings;
+			}
+			omega = omega_damp_;
+		}
+		r_prev_ = r;
+		omega_prev_ = omega;
+		lag_prev_ = lag;
+		return omega;
+	}
+
 	void GrowthElasticVarForm::threshold_target(const Eigen::MatrixXd &solution, const double t,
 												Eigen::VectorXd &par, Eigen::VectorXd &gam, Eigen::VectorXd &clamped)
 	{
@@ -1592,15 +1718,13 @@ namespace polyfem::varform
 		std::vector<char> pinned(ng, 1);
 		bool tight = false;
 
-		// from_state: the threshold is re-evaluated on every pass's state, with Aitken
-		// dynamic relaxation of the iteration: x_{k+1} = x_k + omega_k (G(x_k) - x_k),
-		// x = (PHI_PAR, f_gamma) per element,
-		// omega_k = -omega_{k-1} r_{k-1}.(r_k - r_{k-1}) / |r_k - r_{k-1}|^2, clamped.
-		// Restarted (omega = 1) whenever the active set changed in between, since the
-		// map G then changes too. The fixed point is the same as without relaxation.
-		constexpr double omega_min = 0.05, omega_max = 5.0;
-		Eigen::VectorXd r_prev;
-		double omega_prev = 1.0;
+		// from_state: the threshold is re-evaluated on every pass's state, and the
+		// iteration x_{k+1} = x_k + omega_k (G(x_k) - x_k), x = (PHI_PAR, f_gamma) per
+		// element, is relaxed by ThresholdRelaxation: Aitken's secant while the active
+		// set is unchanged, a damping factor halved on overshoot when the set changed
+		// in between (the map G then changes too). The fixed point is the same as
+		// without relaxation.
+		ThresholdRelaxation relaxation;
 		bool set_changed_last_pass = true;
 		int n_threshold_updates = 0;
 		for (int pass = 1; pass <= growth_law_.max_active_set_iterations; ++pass)
@@ -1636,16 +1760,8 @@ namespace polyfem::varform
 				Eigen::VectorXd r(2 * n_el);
 				r << par_g - threshold_parallel_, gam_g - shear_supply_;
 				const double dphi = ((par_g + gam_g) - phi_old).cwiseAbs().maxCoeff(); // |G(x) - x|, the lag
-				double omega = 1.0;
-				if (!set_changed_last_pass && r_prev.size() == r.size())
-				{
-					const Eigen::VectorXd dr = r - r_prev;
-					const double den = dr.squaredNorm();
-					if (den > 0)
-						omega = std::clamp(-omega_prev * r_prev.dot(dr) / den, omega_min, omega_max);
-				}
-				r_prev = r;
-				omega_prev = omega;
+				const int n_halvings = relaxation.n_halvings;
+				const double omega = relaxation.next(r, dphi, set_changed_last_pass);
 				set_threshold((threshold_parallel_ + omega * r.head(n_el)).cwiseMax(0.0),
 							  shear_supply_ + omega * r.tail(n_el), clamped_g, t, omega);
 				mult += growth_node_weights_ - w_old;
@@ -1654,10 +1770,12 @@ namespace polyfem::varform
 				threshold_moved = any_free && dphi > growth_law_.relag_tol;
 				const bool cap_now = growth_law_.relag_max_updates > 0
 									 && n_threshold_updates >= growth_law_.relag_max_updates;
-				logger().info("growth step {} (t = {:g}) pass {}: threshold updated, max |d phi| {:.4g} Pa{}{}",
+				logger().info("growth step {} (t = {:g}) pass {}: threshold updated, max |d phi| {:.4g} Pa{}{}{}",
 							  step, t, pass, dphi, threshold_moved ? " (re-solving)" : "",
 							  cap_now ? fmt::format("; update cap {} reached, threshold held from here", growth_law_.relag_max_updates)
-									  : std::string());
+									  : std::string(),
+							  relaxation.n_halvings > n_halvings ? fmt::format("; overshoot across an active-set change, relaxation halved to {:.3g}", omega)
+																 : std::string());
 			}
 
 			// scale from the threshold in use (it may have just been updated)

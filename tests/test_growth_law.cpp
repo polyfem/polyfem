@@ -38,6 +38,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <vector>
 
 using namespace polyfem;
 
@@ -610,6 +611,180 @@ TEST_CASE("growth_law_threshold_from_state", "[growth][growth_law]")
 	}
 }
 
+namespace
+{
+	// Scalar model of the from_state threshold iteration, for ThresholdRelaxation
+	// alone (no solve). Element i has total area stretch T_i and grows to
+	// theta_i = T_i / (1 + x_i / mu) at threshold x_i once released (theta_i = 1
+	// while pinned); the threshold the state implies is
+	//     G_i = mu (crit - 1) (1 - beta_i / (1 + exp(-kappa_i (s0_i - s_i)))),
+	//     s_i = theta_i + coupling x (mean theta of the two neighbours),
+	// a logistic gate, so dG_i/dx_i < 0 with magnitude ("slope") set through
+	// kappa_i. Every eighth element is on the steep part of its gate (slope up to
+	// tail_slope_max > 1, where a full step overshoots); the rest contract. The
+	// active set (release when the driving force exceeds the threshold, pin when
+	// theta < 1) is updated after each threshold update, as in the solver.
+	struct ThresholdModel
+	{
+		static constexpr double mu = 1000.0, crit = 1.75, coupling = 0.3;
+		int n;
+		Eigen::VectorXd T, beta, kappa, s0;
+
+		ThresholdModel(const int n_, const double tail_slope_max) : n(n_), T(n_), beta(n_), kappa(n_), s0(n_)
+		{
+			const auto frac = [](const double v) { return v - std::floor(v); };
+			for (int i = 0; i < n; ++i)
+			{
+				const bool tail = tail_slope_max > 0 && i % 8 == 0;
+				T(i) = 1.1 + 1.5 * frac(0.618034 * i);
+				beta(i) = tail ? 0.5 + 0.4 * frac(0.137 * i) : 0.1 + 0.2 * frac(0.137 * i);
+				const double slope = tail ? 1.0 + (tail_slope_max - 1.0) * frac(0.721 * i) : 0.1 + 0.5 * frac(0.721 * i);
+				kappa(i) = slope / (0.128 * beta(i));
+				s0(i) = std::max(1.0, T(i) / crit) * (1.0 + coupling);
+			}
+		}
+
+		Eigen::VectorXd target(const Eigen::VectorXd &theta) const
+		{
+			Eigen::VectorXd out(n);
+			for (int i = 0; i < n; ++i)
+			{
+				const double s = theta(i) + coupling * 0.5 * (theta((i + n - 1) % n) + theta((i + 1) % n));
+				out(i) = mu * (crit - 1.0) * (1.0 - beta(i) / (1.0 + std::exp(-kappa(i) * (s0(i) - s))));
+			}
+			return out;
+		}
+
+		/// passes until the threshold moves by less than tol and the set has settled
+		/// (0 = not within max_pass). fixed = 0: ThresholdRelaxation; fixed > 0: that
+		/// omega on every update after the first, as a reference
+		int iterate(const double fixed, const int max_pass, const double tol, Eigen::VectorXd &theta, int &n_halvings) const
+		{
+			Eigen::VectorXd x = Eigen::VectorXd::Zero(n);
+			std::vector<char> pinned(n, 1);
+			varform::ThresholdRelaxation relaxation;
+			bool set_changed = true;
+			theta.resize(n);
+			for (int pass = 1; pass <= max_pass; ++pass)
+			{
+				for (int i = 0; i < n; ++i)
+					theta(i) = pinned[i] ? 1.0 : T(i) / (1.0 + x(i) / mu);
+				const Eigen::VectorXd r = target(theta) - x;
+				const double lag = r.cwiseAbs().maxCoeff();
+				const double omega = relaxation.next(r, lag, set_changed);
+				x += (fixed > 0 && pass > 1 ? fixed : omega) * r;
+				n_halvings = relaxation.n_halvings;
+
+				const bool any_free = std::find(pinned.begin(), pinned.end(), 0) != pinned.end();
+				int n_flipped = 0;
+				std::vector<char> next = pinned;
+				for (int i = 0; i < n; ++i)
+				{
+					if (pinned[i] && mu * (T(i) - 1.0) - x(i) > 1e-8 * mu)
+					{
+						next[i] = 0;
+						++n_flipped;
+					}
+					else if (!pinned[i] && theta(i) < 1.0 - 1e-12)
+					{
+						next[i] = 1;
+						++n_flipped;
+					}
+				}
+				set_changed = n_flipped != 0;
+				if (n_flipped == 0 && !(any_free && lag > tol))
+					return pass;
+				pinned = next;
+			}
+			return 0;
+		}
+	};
+} // namespace
+
+TEST_CASE("growth_law_threshold_relaxation", "[growth][growth_law]")
+{
+	// The relaxation factor of the from_state threshold iteration.
+	using varform::ThresholdRelaxation;
+	Eigen::VectorXd r(3);
+	r << 1.0, -2.0, 0.5;
+
+	SECTION("active set unchanged: Aitken's secant, exact on a linear map")
+	{
+		// G(x) = c - a x from x = 0: r_0 = c, a full step, r_1 = -a c, then
+		// omega = 1 / (1 + a) lands on the fixed point c / (1 + a)
+		const double a = 0.46;
+		ThresholdRelaxation relaxation;
+		CHECK(relaxation.next(r, 2.0, true) == 1.0);
+		CHECK(relaxation.next(-a * r, 2.0 * a, false) == Catch::Approx(1.0 / (1.0 + a)).epsilon(1e-12));
+		CHECK(relaxation.n_halvings == 0);
+	}
+
+	SECTION("active set changed: a full step while the lag decreases or keeps its sign")
+	{
+		ThresholdRelaxation decreasing;
+		CHECK(decreasing.next(r, 2.0, true) == 1.0);
+		CHECK(decreasing.next(-0.5 * r, 1.0, true) == 1.0);
+		CHECK(decreasing.next(0.25 * r, 0.5, true) == 1.0);
+		CHECK(decreasing.next(-0.125 * r, 0.25, true) == 1.0);
+		CHECK(decreasing.n_halvings == 0);
+
+		ThresholdRelaxation same_sign; // a lag that grows without reversing is not an overshoot
+		CHECK(same_sign.next(r, 2.0, true) == 1.0);
+		CHECK(same_sign.next(r, 2.0, true) == 1.0);
+		CHECK(same_sign.next(1.5 * r, 3.0, true) == 1.0);
+		CHECK(same_sign.n_halvings == 0);
+	}
+
+	SECTION("active set changed: halved on every overshoot, down to omega_min")
+	{
+		// a 2-cycle: the lag comes back with the opposite sign and the same size
+		ThresholdRelaxation relaxation;
+		CHECK(relaxation.next(r, 2.0, true) == 1.0);
+		CHECK(relaxation.next(-r, 2.0, true) == 1.0); // the first update is the predictor build, not compared
+		CHECK(relaxation.next(r, 2.0, true) == 0.5);
+		CHECK(relaxation.next(-r, 2.0, true) == 0.25);
+		CHECK(relaxation.next(r, 2.0, true) == 0.125);
+		CHECK(relaxation.next(-r, 2.0, true) == 0.0625);
+		CHECK(relaxation.next(r, 2.0, true) == ThresholdRelaxation::omega_min);
+		CHECK(relaxation.next(-r, 2.0, true) == ThresholdRelaxation::omega_min);
+		// the damping is kept when a decreasing lag follows
+		CHECK(relaxation.next(0.5 * r, 1.0, true) == ThresholdRelaxation::omega_min);
+		// and the secant takes over, from the omega last used, once the set is unchanged
+		CHECK(relaxation.next(0.25 * r, 0.5, false) == Catch::Approx(2.0 * ThresholdRelaxation::omega_min).epsilon(1e-12));
+	}
+
+	SECTION("a contracting iteration takes full steps across set changes")
+	{
+		const ThresholdModel model(400, 0.0);
+		Eigen::VectorXd theta, theta_ref;
+		int n_halvings = -1, unused = 0;
+		const int passes = model.iterate(0.0, 200, 1e-6, theta, n_halvings);
+		CHECK(passes > 0);
+		CHECK(n_halvings == 0);
+		REQUIRE(model.iterate(0.05, 5000, 1e-6, theta_ref, unused) > 0);
+		CHECK((theta - theta_ref).cwiseAbs().maxCoeff() < 1e-8);
+	}
+
+	SECTION("an iteration that cycles at full steps converges to the same fixed point")
+	{
+		for (const double tail_slope_max : {3.0, 6.0, 12.0})
+		{
+			const ThresholdModel model(400, tail_slope_max);
+			Eigen::VectorXd theta, theta_ref, theta_full;
+			int n_halvings = 0, unused = 0;
+			// full steps on every update do not settle
+			CHECK(model.iterate(1.0, 200, 1e-6, theta_full, unused) == 0);
+			// automatic: damped where it overshoots
+			const int passes = model.iterate(0.0, 100, 1e-6, theta, n_halvings);
+			CHECK(passes > 0);
+			CHECK(n_halvings > 0);
+			// the fixed point of a heavily damped iteration
+			REQUIRE(model.iterate(0.05, 5000, 1e-6, theta_ref, unused) > 0);
+			CHECK((theta - theta_ref).cwiseAbs().maxCoeff() < 1e-8);
+		}
+	}
+}
+
 TEST_CASE("growth_law_final_tolerance_pass", "[growth][growth_law]")
 {
 	// The confirmation pass re-solves the settled set with a tighter gradient
@@ -877,5 +1052,215 @@ TEST_CASE("growth_law_stress_output", "[growth][growth_stress]")
 			CHECK((exported_stress.row(i).transpose() - s_ref.col(2)).cwiseAbs().maxCoeff()
 				  < tol * std::max(1.0, s_ref.cwiseAbs().maxCoeff()));
 		}
+	}
+}
+
+TEST_CASE("growth_displacement_nodal_field", "[growth][growth_law]")
+{
+	// The displacement of a converged prescribed-growth solve, exported per mesh
+	// vertex (output.data.solution with reorder_nodes), is read back as the
+	// initial displacement of a second solve on the same mesh.
+	const int n = 2;
+	const int nv = (n + 1) * (n + 1) * (n + 1);
+	const auto dir = scratch_dir();
+	const std::string mesh = write_cube_mesh(dir, n);
+	const double lambda = std::sqrt(1.5);
+	const double theta = lambda * lambda / activation_stretch(469.0);
+	// cube_args writes the boundary stretch through std::to_string
+	const double stretch = std::stod(std::to_string(lambda - 1.0));
+
+	const std::string theta_file = (dir / "theta_initial_displacement.txt").string();
+	{
+		std::ofstream out(theta_file);
+		out.precision(17);
+		for (int a = 0; a < nv; ++a)
+			out << theta << "\n";
+	}
+
+	const auto out_dir = dir / "initial_displacement";
+	std::filesystem::remove_all(out_dir);
+	std::filesystem::create_directories(out_dir);
+
+	json args = cube_args(mesh, lambda, 469.0, 1, 1.0, "t");
+	args["materials"].erase("growth_law");
+	args["boundary_conditions"]["growth_nodal_field"] = theta_file;
+	// the prescribed path is a static solve at t = 1
+	for (auto &bc : args["boundary_conditions"]["dirichlet_boundary"])
+		for (auto &v : bc["value"])
+			if (v.is_string())
+			{
+				std::string s = v;
+				for (size_t p = s.find("(t)"); p != std::string::npos; p = s.find("(t)"))
+					s.replace(p, 3, "(1)");
+				v = s;
+			}
+	args["output"]["directory"] = out_dir.string();
+
+	const auto displacement_file = out_dir / "displacement.txt";
+	Eigen::MatrixXd reference;
+	{
+		json first = args;
+		first["output"]["data"]["solution"] = "displacement.txt";
+		first["output"]["data"]["advanced"]["reorder_nodes"] = true;
+
+		State state;
+		state.init(first, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		state.solve(reference);
+		REQUIRE(reference.rows() == 4 * nv);
+		state.variational_formulation->export_data(reference);
+	}
+	REQUIRE(std::filesystem::exists(displacement_file));
+
+	// The export has one row per mesh vertex, in file order: the homogeneous
+	// state has u_x = stretch * x and u_y = stretch * y at vertex (i, j, k) / n.
+	std::vector<double> exported;
+	{
+		std::ifstream in(displacement_file);
+		double value;
+		while (in >> value)
+			exported.push_back(value);
+	}
+	REQUIRE(int(exported.size()) == 3 * nv);
+	for (int a = 0; a < nv; ++a)
+	{
+		const double x = double(a / ((n + 1) * (n + 1))) / n;
+		const double y = double((a / (n + 1)) % (n + 1)) / n;
+		CHECK(exported[3 * a + 0] == Catch::Approx(stretch * x).margin(1e-6));
+		CHECK(exported[3 * a + 1] == Catch::Approx(stretch * y).margin(1e-6));
+	}
+
+	SECTION("the file is placed on the nodes it was exported from")
+	{
+		json second = args;
+		second["initial_conditions"]["displacement_nodal_field"] = displacement_file.string();
+
+		State state;
+		state.init(second, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		state.solve(sol);
+		REQUIRE(sol.rows() == 4 * nv);
+
+		const auto vf = std::dynamic_pointer_cast<varform::GrowthElasticVarForm>(state.variational_formulation);
+		REQUIRE(vf);
+		const Eigen::MatrixXd &initial = vf->displacement_nodal_field();
+		REQUIRE(initial.rows() == 3 * nv);
+		// the text file keeps 15 digits
+		CHECK((initial - reference.topRows(3 * nv)).cwiseAbs().maxCoeff() < 1e-12);
+		CHECK((sol - reference).cwiseAbs().maxCoeff() < 1e-8);
+	}
+
+	SECTION("a file of the wrong size is refused")
+	{
+		const std::string short_file = (dir / "displacement_short.txt").string();
+		{
+			std::ofstream out(short_file);
+			out << "0 0 0\n";
+		}
+		json bad = args;
+		bad["initial_conditions"]["displacement_nodal_field"] = short_file;
+
+		State state;
+		state.init(bad, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		CHECK_THROWS(state.solve(sol));
+	}
+}
+
+TEST_CASE("growth_initial_nodal_field", "[growth][growth_law]")
+{
+	// initial_conditions.growth_nodal_field is theta_n of the first increment:
+	// a solve started from an earlier growth state continues from it, and
+	// irreversibility holds against the file, vertex by vertex.
+	const int n = 2;
+	const int nv = (n + 1) * (n + 1) * (n + 1);
+	const auto dir = scratch_dir();
+	const std::string mesh = write_cube_mesh(dir, n);
+	const double phi = 469.0;
+	const double lambda = std::sqrt(1.5);
+	const double solved = lambda * lambda / activation_stretch(phi);
+	REQUIRE(solved > 1.0);
+
+	const auto write_field = [&](const std::string &name, const std::function<double(int)> &value) {
+		const std::string path = (dir / name).string();
+		std::ofstream out(path);
+		out.precision(17);
+		for (int a = 0; a < nv; ++a)
+			out << value(a) << "\n";
+		return path;
+	};
+
+	const json args = cube_args(mesh, lambda, phi, 1, 1.0, "t");
+
+	SECTION("a field of ones is the default initial state")
+	{
+		json with_file = args;
+		with_file["initial_conditions"]["growth_nodal_field"] = write_field("theta_n_ones.txt", [](int) { return 1.0; });
+		const Eigen::VectorXd reference = solve_growth(args, nv);
+		const Eigen::VectorXd theta = solve_growth(with_file, nv);
+		CHECK((theta - reference).cwiseAbs().maxCoeff() < 1e-14);
+	}
+
+	SECTION("below the solved state: growth continues to the same theta")
+	{
+		json restart = args;
+		restart["initial_conditions"]["growth_nodal_field"] =
+			write_field("theta_n_below.txt", [&](int) { return 0.5 * (1.0 + solved); });
+		const Eigen::VectorXd theta = solve_growth(restart, nv);
+		for (int a = 0; a < nv; ++a)
+			CHECK(theta(a) == Catch::Approx(solved).epsilon(1e-6));
+	}
+
+	SECTION("above the solved state: theta stays at the file's value at every vertex")
+	{
+		// Non-uniform, so a value on the wrong node shows. The prescribed route
+		// (boundary_conditions.growth_nodal_field) places the same file through
+		// the same node map and is the reference for the internal node order.
+		const std::string field =
+			write_field("theta_n_above.txt", [&](int a) { return solved * (1.2 + 0.005 * a); });
+
+		json prescribed = args;
+		prescribed["materials"].erase("growth_law");
+		prescribed["boundary_conditions"]["growth_nodal_field"] = field;
+		// the prescribed path is a static solve at t = 1
+		for (auto &bc : prescribed["boundary_conditions"]["dirichlet_boundary"])
+			for (auto &v : bc["value"])
+				if (v.is_string())
+				{
+					std::string s = v;
+					for (size_t p = s.find("(t)"); p != std::string::npos; p = s.find("(t)"))
+						s.replace(p, 3, "(1)");
+					v = s;
+				}
+		const Eigen::VectorXd reference = solve_growth(prescribed, nv);
+		REQUIRE(reference.maxCoeff() - reference.minCoeff() > 0.1 * solved);
+
+		json restart = args;
+		restart["initial_conditions"]["growth_nodal_field"] = field;
+		const Eigen::VectorXd theta = solve_growth(restart, nv);
+		CHECK((theta - reference).cwiseAbs().maxCoeff() < 1e-12);
+	}
+
+	SECTION("a file of the wrong size is refused")
+	{
+		const std::string short_file = (dir / "theta_n_short.txt").string();
+		{
+			std::ofstream out(short_file);
+			out << "1.5\n";
+		}
+		json bad = args;
+		bad["initial_conditions"]["growth_nodal_field"] = short_file;
+
+		State state;
+		state.init(bad, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		CHECK_THROWS(state.solve(sol));
 	}
 }
