@@ -21,5 +21,11 @@ namespace polyfem
 
 			local_index_ = local_index;
 		}
+
+		void Basis::init_constrained(const int order, const int local_index)
+		{
+			order_ = order;
+			local_index_ = local_index;
+		}
 	} // namespace basis
 } // namespace polyfem
