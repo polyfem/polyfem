@@ -591,14 +591,21 @@ namespace polyfem::mesh
 
 		// --------------------------------------------------------------------
 
-		if (orders_.size() == 0)
-			orders_.setOnes(n_elements(), 1);
-		Eigen::MatrixXi mesh_orders = mesh.orders_;
-		if (mesh_orders.size() == 0)
-			mesh_orders.setOnes(mesh.n_elements(), 1);
-		assert(orders_.cols() == mesh_orders.cols());
-		orders_.conservativeResize(orders_.rows() + mesh_orders.rows(), orders_.cols());
-		orders_.bottomRows(mesh_orders.rows()) = mesh_orders;
+		// Empty orders_ means every element is linear; keep it empty when both meshes are linear,
+		// so it does not go stale when a non-conforming mesh is refined afterwards.
+		if (orders_.size() > 0 || mesh.orders_.size() > 0)
+		{
+			if (orders_.size() == 0)
+				orders_.setOnes(n_elements(), 1);
+			Eigen::MatrixXi mesh_orders = mesh.orders_;
+			if (mesh_orders.size() == 0)
+				mesh_orders.setOnes(mesh.n_elements(), 1);
+			assert(orders_.cols() == mesh_orders.cols());
+			orders_.conservativeResize(orders_.rows() + mesh_orders.rows(), orders_.cols());
+			orders_.bottomRows(mesh_orders.rows()) = mesh_orders;
+			if (orders_.maxCoeff() == 1)
+				orders_.resize(0, 0);
+		}
 
 		is_rational_ = is_rational_ || mesh.is_rational_;
 
