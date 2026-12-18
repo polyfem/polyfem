@@ -77,6 +77,13 @@ namespace polyfem::experiments
 		/// Directory for the energy trace CSV files (solver/EnergyTrace.hpp);
 		/// empty = off.
 		std::string energy_trace;
+
+		/// Factor on the weights of the soft constraints (QuadraticPenaltyForm)
+		/// during the augmented Lagrangian phase; the weights are restored for
+		/// the solve in the reduced space. 0 = the AL phase sees only the
+		/// elastic energy and the hard constraints, so the soft terms cannot
+		/// pull against them.
+		double al_soft_scale = 1;
 	};
 
 	/// The process-wide settings.

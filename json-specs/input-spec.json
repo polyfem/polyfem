@@ -36,7 +36,8 @@
             "adaptive_elastic_stiffness",
             "check_inversion_retry",
             "energy_trace",
-            "deep_leaf_depth"
+            "deep_leaf_depth",
+            "al_soft_scale"
         ],
         "doc": "Experimental options, all off by default. They apply to the whole process."
     },
@@ -125,6 +126,13 @@
         "type": "int",
         "min": 0,
         "doc": "Deep-leaf quadrature; 0 disables it (refinement adds two levels per capped step). When set, the witness of a capped (continuous check) or rejected (static check) step is merged into the element's quadrature tree in full down to this depth, and a witness deeper than that gives its leaf one point carrying the leaf's mass, at the minimum of det F in the leaf (Newton search); in a leaf touching a degenerate corner (solver/advanced/degenerate_edges) it is a directional node: the limit of F at the corner along the direction within the leaf that minimizes det F (grid and Newton search)."
+    },
+    {
+        "pointer": "/experiments/al_soft_scale",
+        "type": "float",
+        "default": 1,
+        "min": 0,
+        "doc": "Factor on the soft constraints' weights during the augmented Lagrangian phase; restored for the solve in the reduced space. 0 = the AL phase sees only the elastic energy and the hard constraints."
     },
     {
         "pointer": "/common",

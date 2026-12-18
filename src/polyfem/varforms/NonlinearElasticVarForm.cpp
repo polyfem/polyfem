@@ -20,6 +20,8 @@
 #include <polyfem/io/SolverCSVWriter.hpp>
 
 #include <polyfem/solver/ALSolver.hpp>
+#include <polyfem/solver/forms/QuadraticPenaltyForm.hpp>
+#include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/solver/NLProblem.hpp>
@@ -1542,8 +1544,36 @@ namespace polyfem::varform
 		};
 
 		Eigen::MatrixXd prev_sol = sol;
-		al_solver.solve_al(nl_problem, sol,
-						   args["solver"]["augmented_lagrangian"]["nonlinear"], args["solver"]["linear"], units.characteristic_length());
+		{
+			// Experiments (al_soft_scale): the soft constraints' weights are
+			// scaled for the AL phase only.
+			std::vector<std::pair<std::shared_ptr<solver::Form>, double>> scaled_soft;
+			if (experiments::settings().al_soft_scale != 1)
+				for (const auto &f : nl_problem.forms())
+					if (std::dynamic_pointer_cast<solver::QuadraticPenaltyForm>(f))
+					{
+						const double w = f->solver::Form::weight();
+						scaled_soft.emplace_back(f, w);
+						f->set_weight(w * experiments::settings().al_soft_scale);
+					}
+			const auto restore = [&]() {
+				for (auto &[f, w] : scaled_soft)
+					f->set_weight(w);
+			};
+			try
+			{
+				al_solver.solve_al(nl_problem, sol,
+								   args["solver"]["augmented_lagrangian"]["nonlinear"], args["solver"]["linear"], units.characteristic_length());
+			}
+			catch (...)
+			{
+				restore();
+				throw;
+			}
+			restore();
+			if (!scaled_soft.empty())
+				logger().info("Restored the weights of {} soft constraints for the solve in the reduced space", scaled_soft.size());
+		}
 
 		al_solver.solve_reduced(nl_problem, sol,
 								args["solver"]["nonlinear"], args["solver"]["linear"], units.characteristic_length());
