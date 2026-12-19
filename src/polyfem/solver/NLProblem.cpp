@@ -3,6 +3,7 @@
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/EnergyTrace.hpp>
+#include <algorithm>
 #include <numeric>
 
 #include <polyfem/io/OBJWriter.hpp>
@@ -10,6 +11,7 @@
 #include <polyfem/utils/MatrixUtils.hpp>
 
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/utils/MaybeParallelFor.hpp>
 
 #include <polysolve/linear/Solver.hpp>
 #ifdef POLYSOLVE_WITH_SPQR
@@ -190,7 +192,9 @@ namespace polyfem::solver
 	{
 		representative_.clear();
 		structural_roots_.clear();
+		structural_index_.clear();
 		structural_map_.resize(0, 0);
+		identified_hessian_plan_ = IdentifiedHessianPlan();
 		if (pairs.empty()) return;
 		representative_.resize(full_size_);
 		std::iota(representative_.begin(), representative_.end(), 0);
@@ -212,8 +216,10 @@ namespace polyfem::solver
 				column[i] = structural_roots_.size();
 				structural_roots_.push_back(i);
 			}
+		structural_index_.resize(full_size_);
+		for (int i = 0; i < full_size_; ++i) structural_index_[i] = column[representative_[i]];
 		std::vector<Eigen::Triplet<double>> entries;
-		for (int i = 0; i < full_size_; ++i) entries.emplace_back(i, column[representative_[i]], 1.);
+		for (int i = 0; i < full_size_; ++i) entries.emplace_back(i, structural_index_[i], 1.);
 		structural_map_.resize(full_size_, structural_roots_.size());
 		structural_map_.setFromTriplets(entries.begin(), entries.end());
 	}
@@ -891,7 +897,100 @@ namespace polyfem::solver
 			penalty_problem_->hessian(reduced_to_full(x), tmp);
 			hessian += tmp;
 		}
-		if (al_phase() && has_identifications()) hessian = structural_map_.transpose() * hessian * structural_map_;
+		if (al_phase() && has_identifications()) identify_hessian(hessian);
+	}
+
+	void NLProblem::identify_hessian(StiffnessMatrix &hessian)
+	{
+		using Index = StiffnessMatrix::StorageIndex;
+		assert(hessian.rows() == full_size_ && hessian.cols() == full_size_);
+		hessian.makeCompressed();
+		IdentifiedHessianPlan &plan = identified_hessian_plan_;
+		const int n = hessian.cols();
+		const int m = structural_roots_.size();
+		const Index nnz = hessian.nonZeros();
+		const Index *outer = hessian.outerIndexPtr();
+		const Index *inner = hessian.innerIndexPtr();
+
+		const bool same_pattern = plan.outer.size() == size_t(n) + 1 && plan.inner.size() == size_t(nnz)
+								  && std::equal(outer, outer + n + 1, plan.outer.begin())
+								  && std::equal(inner, inner + nnz, plan.inner.begin());
+		if (!same_pattern)
+		{
+			igl::Timer timer;
+			timer.start();
+			plan.outer.assign(outer, outer + n + 1);
+			plan.inner.assign(inner, inner + nnz);
+
+			// columns of H grouped by the column of S^T H S they land in
+			plan.group_start.assign(m + 1, 0);
+			for (int j = 0; j < n; ++j)
+				++plan.group_start[structural_index_[j] + 1];
+			std::partial_sum(plan.group_start.begin(), plan.group_start.end(), plan.group_start.begin());
+			plan.group_columns.resize(n);
+			std::vector<int> next(plan.group_start.begin(), plan.group_start.end() - 1);
+			for (int j = 0; j < n; ++j)
+				plan.group_columns[next[structural_index_[j]]++] = j;
+
+			// sorted rows of each column of S^T H S
+			std::vector<std::vector<Index>> rows(m);
+			utils::maybe_parallel_for(m, [&](int start, int end, int) {
+				for (int c = start; c < end; ++c)
+				{
+					std::vector<Index> &r = rows[c];
+					for (int g = plan.group_start[c]; g < plan.group_start[c + 1]; ++g)
+					{
+						const int j = plan.group_columns[g];
+						for (Index k = outer[j]; k < outer[j + 1]; ++k)
+							r.push_back(structural_index_[inner[k]]);
+					}
+					std::sort(r.begin(), r.end());
+					r.erase(std::unique(r.begin(), r.end()), r.end());
+				}
+			});
+
+			plan.result_outer.resize(m + 1);
+			plan.result_outer[0] = 0;
+			for (int c = 0; c < m; ++c)
+				plan.result_outer[c + 1] = plan.result_outer[c] + rows[c].size();
+			plan.result_inner.resize(plan.result_outer[m]);
+			plan.slot.resize(nnz);
+			utils::maybe_parallel_for(m, [&](int start, int end, int) {
+				for (int c = start; c < end; ++c)
+				{
+					const std::vector<Index> &r = rows[c];
+					std::copy(r.begin(), r.end(), plan.result_inner.begin() + plan.result_outer[c]);
+					for (int g = plan.group_start[c]; g < plan.group_start[c + 1]; ++g)
+					{
+						const int j = plan.group_columns[g];
+						for (Index k = outer[j]; k < outer[j + 1]; ++k)
+							plan.slot[k] = plan.result_outer[c] + Index(std::lower_bound(r.begin(), r.end(), Index(structural_index_[inner[k]])) - r.begin());
+					}
+				}
+			});
+			timer.stop();
+			logger().debug("Identified Hessian pattern: {} x {} with {} nonzeros, from {} nonzeros ({:.3g}s)", m, m, plan.result_inner.size(), nnz, timer.getElapsedTime());
+		}
+
+		StiffnessMatrix result(m, m);
+		result.resizeNonZeros(plan.result_inner.size());
+		std::copy(plan.result_outer.begin(), plan.result_outer.end(), result.outerIndexPtr());
+		Index *result_inner = result.innerIndexPtr();
+		double *values = result.valuePtr();
+		const double *hessian_values = hessian.valuePtr();
+		utils::maybe_parallel_for(m, [&](int start, int end, int) {
+			const Index begin = plan.result_outer[start], stop = plan.result_outer[end];
+			std::copy(plan.result_inner.begin() + begin, plan.result_inner.begin() + stop, result_inner + begin);
+			std::fill(values + begin, values + stop, 0.);
+			for (int c = start; c < end; ++c)
+				for (int g = plan.group_start[c]; g < plan.group_start[c + 1]; ++g)
+				{
+					const int j = plan.group_columns[g];
+					for (Index k = outer[j]; k < outer[j + 1]; ++k)
+						values[plan.slot[k]] += hessian_values[k];
+				}
+		});
+		hessian = std::move(result);
 	}
 
 	void NLProblem::solution_changed(const TVector &newX)

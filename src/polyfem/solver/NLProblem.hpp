@@ -139,6 +139,20 @@ namespace polyfem::solver
 		// S copies each independent displacement into all identified rows.
 		StiffnessMatrix structural_map_;
 		std::vector<int> structural_roots_, representative_;
+		std::vector<int> structural_index_; ///< column of S for each full dof: S(i, structural_index_[i]) = 1
+
+		/// S^T H S for the AL-phase Hessian. S has a single 1 per row, so the product only renames
+		/// the indices of H and sums the entries that land on the same position. The plan for that
+		/// is built once per pattern of H and reused while the pattern does not change.
+		void identify_hessian(StiffnessMatrix &hessian);
+		struct IdentifiedHessianPlan
+		{
+			std::vector<StiffnessMatrix::StorageIndex> outer, inner;               ///< pattern of H the plan was built for
+			std::vector<StiffnessMatrix::StorageIndex> result_outer, result_inner; ///< pattern of S^T H S
+			std::vector<StiffnessMatrix::StorageIndex> slot;                       ///< for each entry of H, its position in S^T H S
+			std::vector<int> group_start, group_columns;                           ///< columns of H that land in each column of S^T H S
+		};
+		IdentifiedHessianPlan identified_hessian_plan_;
 		bool use_constraint_projection_ = false;
 		bool has_identifications() const { return !representative_.empty(); }
 		int structural_size() const { return has_identifications() ? structural_map_.cols() : full_size_; }
