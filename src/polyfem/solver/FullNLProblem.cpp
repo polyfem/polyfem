@@ -168,7 +168,10 @@ namespace polyfem::solver
 		hessian.resize(x.size(), x.size());
 		for (auto &f : forms_)
 		{
-			if (!f->enabled())
+			// second_derivative scales by weight(), so a form with weight 0 only adds zeros, and
+			// merging them into the sum costs as much as a real term (e.g. soft terms switched
+			// off during the AL phase)
+			if (!f->enabled() || f->weight() == 0)
 				continue;
 			THessian tmp;
 			f->second_derivative(x, tmp);

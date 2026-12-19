@@ -1354,6 +1354,78 @@ TEST_CASE("structural displacements remain shared in AL and reduced coordinates"
 	}
 }
 
+namespace
+{
+	/// x^T K x / 2 for a symmetric K the test can change between Hessian calls.
+	class CoupledQuadratic : public solver::Form
+	{
+	public:
+		StiffnessMatrix K;
+		std::string name() const override { return "coupled-quadratic-test"; }
+		double value_unweighted(const Eigen::VectorXd &x) const override { return .5 * x.dot(K * x); }
+		void first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &g) const override { g = K * x; }
+		void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &h) const override { h = K; }
+	};
+
+	StiffnessMatrix random_symmetric(const int n, const int pairs, std::mt19937 &gen)
+	{
+		std::uniform_int_distribution<int> index(0, n - 1);
+		std::uniform_real_distribution<double> value(-1, 1);
+		std::vector<Eigen::Triplet<double>> entries;
+		for (int i = 0; i < n; ++i)
+			entries.emplace_back(i, i, 4 + value(gen));
+		for (int k = 0; k < pairs; ++k)
+		{
+			const int i = index(gen), j = index(gen);
+			const double v = value(gen);
+			entries.emplace_back(i, j, v);
+			entries.emplace_back(j, i, v);
+		}
+		StiffnessMatrix K(n, n);
+		K.setFromTriplets(entries.begin(), entries.end());
+		return K;
+	}
+} // namespace
+
+TEST_CASE("AL Hessian with shared displacements is S^T H S", "[degenerate][trusted-collapse]")
+{
+	const int n = 12;
+	std::mt19937 gen(5);
+	auto coupled = std::make_shared<CoupledQuadratic>();
+	auto switched_off = std::make_shared<CoupledQuadratic>();
+	switched_off->K = random_symmetric(n, 30, gen);
+	switched_off->set_weight(0);
+	StiffnessMatrix mass(n, n);
+	mass.setIdentity();
+	solver::NLProblem problem(n, 0, {coupled, switched_off}, {},
+							  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+	problem.set_dof_identifications({{0, 5}, {5, 7}, {2, 9}, {3, 4}, {10, 11}});
+	problem.use_full_size();
+
+	// S from the problem itself: column j is the full displacement of the j-th shared dof
+	const int m = problem.full_to_reduced(Eigen::VectorXd::Zero(n)).size();
+	REQUIRE(m == 7);
+	Eigen::MatrixXd S(n, m);
+	for (int j = 0; j < m; ++j)
+		S.col(j) = problem.reduced_to_full(Eigen::VectorXd::Unit(m, j));
+
+	const Eigen::VectorXd x = Eigen::VectorXd::LinSpaced(m, -1, 1);
+	// each new pattern rebuilds the cached index plan; new values on the same pattern reuse it
+	for (const int pairs : {20, 35, 5})
+	{
+		coupled->K = random_symmetric(n, pairs, gen);
+		for (const bool same_pattern : {false, true})
+		{
+			CAPTURE(pairs, same_pattern);
+			if (same_pattern)
+				coupled->K *= -.5;
+			StiffnessMatrix hessian;
+			problem.hessian(x, hessian);
+			const Eigen::MatrixXd expected = S.transpose() * Eigen::MatrixXd(coupled->K) * S;
+			CHECK((Eigen::MatrixXd(hessian) - expected).norm() < 1e-12 * expected.norm());
+		}
+	}
+}
 
 TEST_CASE("supplied constraint projections preserve trusted shared displacements", "[degenerate][trusted-collapse]")
 {
