@@ -1,21 +1,21 @@
 diff --git a/src/polysolve/Utils.hpp b/src/polysolve/Utils.hpp
-index e6141a1..1f2e6eb 100644
+index 21bfb8c..4a0e404 100644
 --- a/src/polysolve/Utils.hpp
 +++ b/src/polysolve/Utils.hpp
 @@ -3,6 +3,9 @@
  #include "Types.hpp"
-
+ 
  #include <spdlog/spdlog.h>
 +#include <limits>
 +#include <cmath>
 +#include <cassert>
-
- #define POLYSOLVE_SCOPED_STOPWATCH(...) polysolve::StopWatch __polysolve_stopwatch(__VA_ARGS__)
-
-@@ -62,6 +65,33 @@ namespace polysolve
-
-     double extract_param(const std::string &key, const std::string &name, const json &json);
-
+ 
+ #include <functional>
+ #include <optional>
+@@ -91,6 +94,42 @@ namespace polysolve
+         const std::function<json()> &make_rules,
+         spdlog::logger &logger);
+ 
 +    /// @brief x + s * dx, each coefficient rounded once (fused multiply-add).
 +    ///
 +    /// Every place the nonlinear solver forms a trial or accepted step goes
@@ -24,12 +24,21 @@ index e6141a1..1f2e6eb 100644
 +    /// half an ulp per coefficient. That is what lets a problem certify a
 +    /// whole segment and trust any point the line search picks on it.
 +    /// std::fma rounds once on every platform (in hardware where available).
-+    inline Eigen::VectorXd step_along(const Eigen::VectorXd &x, const double s, const Eigen::VectorXd &dx)
++    /// @param out Result, which must not alias x or dx; its storage is reused.
++    inline void step_along(const Eigen::VectorXd &x, const double s, const Eigen::VectorXd &dx, Eigen::VectorXd &out)
 +    {
 +        assert(x.size() == dx.size());
-+        Eigen::VectorXd out(x.size());
++        assert(&out != &x && &out != &dx);
++        out.resize(x.size());
 +        for (Eigen::Index i = 0; i < x.size(); ++i)
 +            out[i] = std::fma(s, dx[i], x[i]);
++    }
++
++    /// @brief x + s * dx as step_along(x, s, dx, out), in a new vector.
++    inline Eigen::VectorXd step_along(const Eigen::VectorXd &x, const double s, const Eigen::VectorXd &dx)
++    {
++        Eigen::VectorXd out;
++        step_along(x, s, dx, out);
 +        return out;
 +    }
 +
@@ -47,13 +56,13 @@ index e6141a1..1f2e6eb 100644
      {
  #ifdef POLYSOLVE_WITH_UNICODE
 diff --git a/src/polysolve/nonlinear/Problem.hpp b/src/polysolve/nonlinear/Problem.hpp
-index 92711ef..026640a 100644
+index cad6a07..91edbd3 100644
 --- a/src/polysolve/nonlinear/Problem.hpp
 +++ b/src/polysolve/nonlinear/Problem.hpp
-@@ -102,6 +102,28 @@ namespace polysolve::nonlinear
-
+@@ -113,6 +113,28 @@ namespace polysolve::nonlinear
+ 
          virtual bool after_line_search_custom_operation(const TVector &x0, const TVector &x1) { return false; }
-
+ 
 +        /// @brief Last word on a step the line search is about to accept.
 +        ///
 +        /// Called once a trial step has passed the line search's descent
@@ -80,35 +89,35 @@ index 92711ef..026640a 100644
          /// @param state Current state of the solver.
          /// @param x Current solution.
 diff --git a/src/polysolve/nonlinear/Solver.cpp b/src/polysolve/nonlinear/Solver.cpp
-index b7c3e8b..1277e81 100644
+index 8b3a5fe..57d2dad 100644
 --- a/src/polysolve/nonlinear/Solver.cpp
 +++ b/src/polysolve/nonlinear/Solver.cpp
-@@ -493,7 +493,7 @@ namespace polysolve::nonlinear
-             }
-
+@@ -502,7 +502,7 @@ namespace polysolve::nonlinear
+ 
              {
--                TVector x1 = x + rate * delta_x;
-+                TVector x1 = step_along(x, rate, delta_x);
+                 TVector &x1 = m_next_x;
+-                x1 = x + rate * delta_x;
++                step_along(x, rate, delta_x, x1);
                  if (objFunc.after_line_search_custom_operation(x, x1))
                      objFunc.solution_changed(x1);
                  x = x1;
 diff --git a/src/polysolve/nonlinear/line_search/Backtracking.cpp b/src/polysolve/nonlinear/line_search/Backtracking.cpp
-index 70f480c..66582a6 100644
+index 95d8ab6..85d6802 100644
 --- a/src/polysolve/nonlinear/line_search/Backtracking.cpp
 +++ b/src/polysolve/nonlinear/line_search/Backtracking.cpp
 @@ -27,7 +27,7 @@ namespace polysolve::nonlinear::line_search
-
+ 
          for (; step_size > current_min_step_size() && cur_iter < current_max_step_size_iter(); step_size *= step_ratio, ++cur_iter)
          {
--            const TVector new_x = x + step_size * delta_x;
-+            const TVector new_x = step_along(x, step_size, delta_x);
-
+-            m_trial_x = x + step_size * delta_x;
++            step_along(x, step_size, delta_x, m_trial_x);
+             const TVector &new_x = m_trial_x;
+ 
              try
-             {
-@@ -54,10 +54,21 @@ namespace polysolve::nonlinear::line_search
-
-             m_logger.trace("ls it: {} {}: {}, {}: {}", cur_iter, log::delta("E"), new_energy - old_energy, log::delta("x"), objFunc.step_norm(delta_x, norm_type));
-
+@@ -56,10 +56,21 @@ namespace polysolve::nonlinear::line_search
+             if (m_logger.should_log(spdlog::level::trace))
+                 m_logger.trace("ls it: {} {}: {}, {}: {}", cur_iter, log::delta("E"), new_energy - old_energy, log::delta("x"), objFunc.step_norm(delta_x, norm_type));
+ 
 -            if (criteria(delta_x, objFunc, use_grad_norm, old_energy, old_grad, new_x, new_energy, step_size))
 -            {
 +            if (!criteria(delta_x, objFunc, use_grad_norm, old_energy, old_grad, new_x, new_energy, step_size))
@@ -128,90 +137,93 @@ index 70f480c..66582a6 100644
 +            problem_changed = true;
 +            return 0;
          }
-
+ 
          return step_size;
 diff --git a/src/polysolve/nonlinear/line_search/LineSearch.cpp b/src/polysolve/nonlinear/line_search/LineSearch.cpp
-index 515a44f..6efb56a 100644
+index f6951fc..df61244 100644
 --- a/src/polysolve/nonlinear/line_search/LineSearch.cpp
 +++ b/src/polysolve/nonlinear/line_search/LineSearch.cpp
 @@ -16,8 +16,6 @@
  #include <spdlog/fmt/bundled/color.h>
  #endif
-
+ 
 -#include <cfenv>
 -
  namespace polysolve::nonlinear::line_search
  {
      static constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
-@@ -84,6 +82,7 @@ namespace polysolve::nonlinear::line_search
-             POLYSOLVE_SCOPED_STOPWATCH("LS begin", m_logger);
-
+@@ -87,6 +85,7 @@ namespace polysolve::nonlinear::line_search
+             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "LS begin", m_logger);
+ 
              cur_iter = 0;
 +            problem_changed = false;
-
+ 
              initial_energy = objFunc(x);
              if (std::isnan(initial_energy))
-@@ -121,7 +120,7 @@ namespace polysolve::nonlinear::line_search
+@@ -124,7 +123,7 @@ namespace polysolve::nonlinear::line_search
          // -----------------------------
          {
-             POLYSOLVE_SCOPED_STOPWATCH("Line Search Begin - CCD broad-phase", broad_phase_ccd_time, m_logger);
--            TVector new_x = x + step_size * delta_x;
-+            TVector new_x = step_along(x, step_size, delta_x);
-             objFunc.line_search_begin(x, new_x);
+             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "Line Search Begin - CCD broad-phase", broad_phase_ccd_time, m_logger);
+-            m_trial_x = x + step_size * delta_x;
++            step_along(x, step_size, delta_x, m_trial_x);
+             objFunc.line_search_begin(x, m_trial_x);
          }
-
-@@ -155,7 +154,7 @@ namespace polysolve::nonlinear::line_search
+ 
+@@ -159,7 +158,7 @@ namespace polysolve::nonlinear::line_search
              }
          }
-
--        const double cur_energy = objFunc(x + step_size * delta_x);
-+        const double cur_energy = objFunc(step_along(x, step_size, delta_x));
-
+ 
+-        m_trial_x = x + step_size * delta_x;
++        step_along(x, step_size, delta_x, m_trial_x);
+         const double cur_energy = objFunc(m_trial_x);
+ 
          const double descent_step_size = step_size;
-
-@@ -167,8 +166,9 @@ namespace polysolve::nonlinear::line_search
+@@ -172,8 +171,9 @@ namespace polysolve::nonlinear::line_search
                           step_size, objFunc.step_norm(delta_x, norm_type), use_grad_norm, cur_iter);
              objFunc.solution_changed(x);
-
+ 
 -            // tolerance for rounding error due to multithreading
 -            assert(abs(initial_energy - objFunc(x)) < 1e-15);
 +            // tolerance for rounding error due to multithreading; the energy at
 +            // x only has to match if the problem did not change underneath us
 +            assert(problem_changed || abs(initial_energy - objFunc(x)) < 1e-15);
-
+ 
              objFunc.line_search_end();
              return NaN;
-@@ -194,7 +194,7 @@ namespace polysolve::nonlinear::line_search
-         const double rate)
+@@ -201,7 +201,7 @@ namespace polysolve::nonlinear::line_search
      {
          double step_size = starting_step_size;
--        TVector new_x = x + step_size * delta_x;
-+        TVector new_x = step_along(x, step_size, delta_x);
-
+         TVector &new_x = m_trial_x;
+-        new_x = x + step_size * delta_x;
++        step_along(x, step_size, delta_x, new_x);
+ 
          // Find step that does not result in nan or infinite energy
          while (step_size > current_min_step_size() && cur_iter < current_max_step_size_iter())
-@@ -202,7 +202,7 @@ namespace polysolve::nonlinear::line_search
+@@ -209,7 +209,7 @@ namespace polysolve::nonlinear::line_search
              if (!objFunc.is_step_valid(x, new_x) || !std::isfinite(objFunc(new_x)))
              {
                  step_size *= rate;
 -                new_x = x + step_size * delta_x;
-+                new_x = step_along(x, step_size, delta_x);
++                step_along(x, step_size, delta_x, new_x);
              }
              else
              {
-@@ -230,7 +230,7 @@ namespace polysolve::nonlinear::line_search
+@@ -237,7 +237,7 @@ namespace polysolve::nonlinear::line_search
          const double starting_step_size)
      {
          double step_size = starting_step_size;
--        TVector new_x = x + step_size * delta_x;
-+        TVector new_x = step_along(x, step_size, delta_x);
-
+-        m_trial_x = x + step_size * delta_x;
++        step_along(x, step_size, delta_x, m_trial_x);
+ 
          // Find step that is collision free
-         double max_step_size = objFunc.max_step_size(x, new_x);
-@@ -242,13 +242,11 @@ namespace polysolve::nonlinear::line_search
+         double max_step_size = objFunc.max_step_size(x, m_trial_x);
+@@ -249,16 +249,11 @@ namespace polysolve::nonlinear::line_search
              return NaN;
          }
-
+ 
+-        // Scaling by 1 is exact in every rounding mode: switching it (slow on some CPUs) is only
+-        // needed for another factor.
+-        if (max_step_size != 1)
 -        {
 -            // #pragma STDC FENV_ACCESS ON
 -            const int current_round = std::fegetround();
@@ -224,17 +236,17 @@ index 515a44f..6efb56a 100644
 +        // around the multiply, this does not depend on the compiler honoring
 +        // the rounding mode (no FENV_ACCESS or -frounding-math needed).
 +        step_size = product_rounded_down(step_size, max_step_size);
-
+ 
          return step_size;
      }
 diff --git a/src/polysolve/nonlinear/line_search/LineSearch.hpp b/src/polysolve/nonlinear/line_search/LineSearch.hpp
-index ad9ebbd..2c9de04 100644
+index 32af1ac..22bbb49 100644
 --- a/src/polysolve/nonlinear/line_search/LineSearch.hpp
 +++ b/src/polysolve/nonlinear/line_search/LineSearch.hpp
-@@ -99,6 +99,12 @@ namespace polysolve::nonlinear::line_search
-         double step_ratio;
-         int cur_iter;
-
+@@ -108,6 +108,12 @@ namespace polysolve::nonlinear::line_search
+         /// little else).
+         TVector m_trial_x;
+ 
 +        /// Set when Problem::is_step_acceptable() rejected a step, which ends
 +        /// the line search. The problem may have changed in the process (e.g.
 +        /// refined its discretization), so its energy at x may then differ

@@ -1,5 +1,5 @@
 diff --git a/src/polysolve/nonlinear/Problem.hpp b/src/polysolve/nonlinear/Problem.hpp
-index 91edbd3..eaa17b7 100644
+index 91edbd3..df8d100 100644
 --- a/src/polysolve/nonlinear/Problem.hpp
 +++ b/src/polysolve/nonlinear/Problem.hpp
 @@ -89,6 +89,23 @@ namespace polysolve::nonlinear
@@ -27,20 +27,20 @@ index 91edbd3..eaa17b7 100644
  
          /// @brief Callback function for the start of a line search.
 diff --git a/src/polysolve/nonlinear/Solver.cpp b/src/polysolve/nonlinear/Solver.cpp
-index 57b1ea9..03b2638 100644
+index 57d2dad..390c77e 100644
 --- a/src/polysolve/nonlinear/Solver.cpp
 +++ b/src/polysolve/nonlinear/Solver.cpp
-@@ -289,6 +289,9 @@ namespace polysolve::nonlinear
- 
-         double initial_grad_norm;
-         double initial_delta_x_norm;
+@@ -294,6 +294,9 @@ namespace polysolve::nonlinear
+         // Both are set in the first iteration, before anything reads them.
+         double initial_grad_norm = NaN;
+         double initial_delta_x_norm = NaN;
 +        // Set once: a recompute at the same x (Problem::direction_needs_recompute)
 +        // stays in iteration 0 but must not move the reference.
 +        bool have_initial_norms = false;
  
          do
          {
-@@ -326,7 +329,8 @@ namespace polysolve::nonlinear
+@@ -331,7 +334,8 @@ namespace polysolve::nonlinear
              m_current.gradNorm = compute_grad_norm(objFunc, x, grad);
              if (m_current.iterations == 0)
              {
@@ -50,7 +50,7 @@ index 57b1ea9..03b2638 100644
                  m_current.relGradNorm = NaN;
              }
              else
-@@ -366,7 +370,9 @@ namespace polysolve::nonlinear
+@@ -371,7 +375,9 @@ namespace polysolve::nonlinear
              m_current.xDelta = objFunc.step_norm(delta_x, m_norm_type);
              if (m_current.iterations == 0)
              {
@@ -61,7 +61,7 @@ index 57b1ea9..03b2638 100644
                  m_current.relXDelta = NaN;
              }
              else
-@@ -477,6 +483,13 @@ namespace polysolve::nonlinear
+@@ -483,6 +489,13 @@ namespace polysolve::nonlinear
              }
              m_current.alpha = rate;
  
@@ -76,10 +76,10 @@ index 57b1ea9..03b2638 100644
              {
                  const auto current_name = descent_strategy_name();
 diff --git a/src/polysolve/nonlinear/line_search/Backtracking.cpp b/src/polysolve/nonlinear/line_search/Backtracking.cpp
-index 21993e1..34b92b9 100644
+index 85d6802..c819784 100644
 --- a/src/polysolve/nonlinear/line_search/Backtracking.cpp
 +++ b/src/polysolve/nonlinear/line_search/Backtracking.cpp
-@@ -60,6 +60,12 @@ namespace polysolve::nonlinear::line_search
+@@ -62,6 +62,12 @@ namespace polysolve::nonlinear::line_search
              if (objFunc.is_step_acceptable(x, new_x))
                  break; // found a good step size
  
@@ -93,7 +93,7 @@ index 21993e1..34b92b9 100644
              // delta_x was computed for the old one, so do not keep searching
              // along it: fail through the caller's usual path (which restores
 diff --git a/src/polysolve/nonlinear/line_search/LineSearch.cpp b/src/polysolve/nonlinear/line_search/LineSearch.cpp
-index b456562..493d1a3 100644
+index df61244..56451f3 100644
 --- a/src/polysolve/nonlinear/line_search/LineSearch.cpp
 +++ b/src/polysolve/nonlinear/line_search/LineSearch.cpp
 @@ -86,6 +86,7 @@ namespace polysolve::nonlinear::line_search
@@ -104,9 +104,9 @@ index b456562..493d1a3 100644
  
              initial_energy = objFunc(x);
              if (std::isnan(initial_energy))
-@@ -131,6 +132,14 @@ namespace polysolve::nonlinear::line_search
-             POLYSOLVE_SCOPED_STOPWATCH("CCD narrow-phase", narrow_phase_ccd_time, m_logger);
-             m_logger.trace("Performing narrow-phase CCD");
+@@ -132,6 +133,14 @@ namespace polysolve::nonlinear::line_search
+             if (m_logger.should_log(spdlog::level::trace))
+                 m_logger.trace("Performing narrow-phase CCD");
              step_size = compute_max_step_size(x, delta_x, objFunc, step_size);
 +            if (objFunc.direction_needs_recompute())
 +            {
@@ -119,7 +119,7 @@ index b456562..493d1a3 100644
              if (std::isnan(step_size))
                  return NaN;
          }
-@@ -161,10 +170,24 @@ namespace polysolve::nonlinear::line_search
+@@ -163,12 +172,26 @@ namespace polysolve::nonlinear::line_search
  
          const double descent_step_size = step_size;
  
@@ -144,11 +144,13 @@ index b456562..493d1a3 100644
 +            if (problem_changed)
 +                objFunc.line_search_failed_after_rejection();
              objFunc.solution_changed(x);
+ 
+             // tolerance for rounding error due to multithreading; the energy at
 diff --git a/src/polysolve/nonlinear/line_search/LineSearch.hpp b/src/polysolve/nonlinear/line_search/LineSearch.hpp
-index f20e612..8e8fb4b 100644
+index 22bbb49..b68c248 100644
 --- a/src/polysolve/nonlinear/line_search/LineSearch.hpp
 +++ b/src/polysolve/nonlinear/line_search/LineSearch.hpp
-@@ -107,6 +107,13 @@ namespace polysolve::nonlinear::line_search
+@@ -114,6 +114,13 @@ namespace polysolve::nonlinear::line_search
          /// from the one the line search started from.
          bool problem_changed = false;
  
