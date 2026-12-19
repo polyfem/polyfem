@@ -36,11 +36,14 @@ namespace polyfem::experiments
 			}
 			s.energy_trace = e.value("energy_trace", s.energy_trace);
 			s.deep_leaf_depth = e.value("deep_leaf_depth", s.deep_leaf_depth);
+			s.al_soft_scale = e.value("al_soft_scale", s.al_soft_scale);
 		}
 		settings() = s;
 
 		if (s.subtract_rest_value)
 			logger().info("Experiments: AMIPS rest value subtracted");
+		if (s.al_soft_scale != 1)
+			logger().info("Experiments: soft constraint weights scaled by {} during the augmented Lagrangian phase", s.al_soft_scale);
 		if (s.adaptive_elastic_stiffness.enabled)
 			logger().info("Experiments: adaptive elastic stiffness, kappa in [1, {}], doubling below det F {}",
 						  s.adaptive_elastic_stiffness.max_scale, s.adaptive_elastic_stiffness.det_threshold);
