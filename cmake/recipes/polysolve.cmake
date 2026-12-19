@@ -16,7 +16,7 @@ find_package(Git REQUIRED)
 CPMAddPackage(
     NAME polysolve
     GITHUB_REPOSITORY polyfem/polysolve
-    GIT_TAG 621e8fb3889717a33c4fa33a608052e9d7459e63
+    GIT_TAG d4bdd1e3abdfd5bb615d4aca36a20ff3c3763806
     PATCH_COMMAND "${GIT_EXECUTABLE}" apply "${CMAKE_CURRENT_LIST_DIR}/../patches/polysolve_step_acceptance.patch"
           COMMAND "${GIT_EXECUTABLE}" apply "${CMAKE_CURRENT_LIST_DIR}/../patches/polysolve_direction_recompute.patch"
 )
