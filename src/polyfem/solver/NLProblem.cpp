@@ -1058,7 +1058,8 @@ namespace polyfem::solver
 			return full;
 		}
 
-		TVector reduced(reduced_size());
+		// Iterative solvers start from the given vector, so it must hold numbers.
+		TVector reduced = TVector::Zero(reduced_size());
 		if (reduced.size() == 0) return reduced;
 		const TVector k = full - Q1R1iTb_;
 		const TVector rhs = Q2t_ * k;
