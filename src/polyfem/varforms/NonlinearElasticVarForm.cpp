@@ -20,6 +20,7 @@
 #include <polyfem/io/SolverCSVWriter.hpp>
 
 #include <polyfem/solver/ALSolver.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
@@ -103,7 +104,7 @@ namespace polyfem::varform
 	{
 		auto elastic_fields = snapshot_elastic_output_fields(solution, opts, space.obstacle,
 															 solve_data_.time_integrator.get(), solve_data_.named_forms(),
-															 solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+															 solve_data_.elastic_energy_form(), solve_data_.contact_form.get());
 		std::vector<io::OutputField> contact_fields;
 		if (space.collision_mesh && (opts.contact_forces || opts.friction_forces || opts.normal_adhesion_forces || opts.tangential_adhesion_forces || (!opts.fields.empty() && opts.export_field("adaptive_dhat"))))
 		{
@@ -127,7 +128,7 @@ namespace polyfem::varform
 	{
 		std::vector<io::OutputField> fields = elastic_output_fields(
 			sample, solution, options, &obstacle, solve_data_.time_integrator.get(),
-			solve_data_.named_forms(), solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+			solve_data_.named_forms(), solve_data_.elastic_energy_form(), solve_data_.contact_form.get());
 		if (!mesh_ || !problem || solution.size() <= 0)
 			return fields;
 		if (sample.domain != io::OutputSample::Domain::Contact)
@@ -187,10 +188,10 @@ namespace polyfem::varform
 			}
 		}
 
-		if (options.export_field("gradient_of_elastic_potential") && solve_data_.elastic_form)
+		if (options.export_field("gradient_of_elastic_potential") && solve_data_.elastic_energy_form())
 		{
 			Eigen::VectorXd potential_grad;
-			solve_data_.elastic_form->first_derivative(solution, potential_grad);
+			solve_data_.elastic_energy_form()->first_derivative(solution, potential_grad);
 			append_collision_dof_field("gradient_of_elastic_potential", potential_grad);
 		}
 
@@ -905,6 +906,13 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		// Mixed with other types, the materials become MultiModels, which would evaluate
+		// JensenAMIPS (JensenIsometric) pointwise: the bound covers every element or none.
+		for (const std::string bernstein : {"JensenAMIPS", "JensenIsometric"})
+			if (primary_assembler_->name() != bernstein)
+				for (const json &m : utils::json_as_array(args["materials"]))
+					if (m.is_object() && m.value("type", std::string()) == bernstein)
+						log_and_throw_error("{} cannot be mixed with other material types (its bound replaces the elastic energy on every element)", bernstein);
 
 		forms = solve_data_.init_forms(
 			// General
@@ -913,7 +921,7 @@ namespace polyfem::varform
 			dim, t, space_.space_in_node_to_node,
 			// Elastic form
 			space_.n_bases, *space_.bases, space_.geometry_basis_list(), *primary_assembler_, ass_vals_cache_, mass_ass_vals_cache_, args["solver"]["advanced"]["jacobian_threshold"], check_inversion,
-			args["solver"]["advanced"]["conservative_max_iter"],
+			args["solver"]["advanced"]["conservative_max_iter"], args["solver"]["advanced"]["bernstein_validity"],
 			// Body form
 			0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary,

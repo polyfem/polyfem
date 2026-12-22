@@ -37,6 +37,7 @@ namespace polyfem::solver
 {
 	class NLProblem;
 	class Form;
+	class BernsteinValidityForm;
 	class ContactForm;
 	class PeriodicContactForm;
 	class MacroStrainALForm;
@@ -75,6 +76,10 @@ namespace polyfem::solver
 			const double jacobian_threshold,
 			const solver::ElementInversionCheck check_inversion,
 			const unsigned conservative_max_iter,
+			/// solver/advanced/bernstein_validity: settings of the form
+			/// (BernsteinValidityForm), which replaces the elastic form when the
+			/// assembler is the JensenAMIPS or JensenIsometric material
+			const json &bernstein_validity,
 
 			// Body form
 			const int n_pressure_bases,
@@ -180,6 +185,10 @@ namespace polyfem::solver
 
 		std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> named_forms() const;
 
+		/// The form of the elastic energy: elastic_form, or bernstein_form with the
+		/// JensenAMIPS or JensenIsometric material. Null if there is none.
+		const solver::Form *elastic_energy_form() const;
+
 	public:
 		std::shared_ptr<assembler::RhsAssembler> rhs_assembler;
 		std::shared_ptr<assembler::PressureAssembler> pressure_assembler;
@@ -191,6 +200,9 @@ namespace polyfem::solver
 		std::shared_ptr<solver::ContactForm> contact_form;
 		std::shared_ptr<solver::ElasticForm> damping_form;
 		std::shared_ptr<solver::ElasticForm> elastic_form;
+		/// Form of the JensenAMIPS material or of the JensenIsometric material
+		/// (a BernsteinIsometricForm), in place of elastic_form.
+		std::shared_ptr<solver::BernsteinValidityForm> bernstein_form;
 		std::shared_ptr<solver::FrictionForm> friction_form;
 		std::shared_ptr<solver::InertiaForm> inertia_form;
 		std::shared_ptr<solver::PressureForm> pressure_form;

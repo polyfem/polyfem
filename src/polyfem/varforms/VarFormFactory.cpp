@@ -49,6 +49,8 @@ namespace polyfem::varform
 				   || formulation == "HGODispersion"
 				   || formulation == "ActiveFiber"
 				   || formulation == "AMIPS"
+				   || formulation == "JensenAMIPS"
+				   || formulation == "JensenIsometric"
 				   || formulation == "FixedCorotational";
 		}
 
