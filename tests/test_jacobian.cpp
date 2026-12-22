@@ -988,6 +988,53 @@ TEST_CASE("jacobian-energy-sees-checked-control-points", "[jacobian]")
 
 #endif
 
+#include <polyfem/utils/Jacobian.hpp>
+#include <polyfem/autogen/auto_p_bases.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+
+namespace
+{
+	polyfem::basis::ElementBases make_linear_simplex_basis(
+		const int dim,
+		const int global_offset = 0,
+		const Eigen::RowVectorXd &translation = Eigen::RowVectorXd())
+	{
+		Eigen::MatrixXd nodes;
+		if (dim == 2)
+			polyfem::autogen::p_nodes_2d(1, nodes);
+		else
+			polyfem::autogen::p_nodes_3d(1, nodes);
+
+		if (translation.size() == dim)
+			nodes.rowwise() += translation;
+
+		polyfem::basis::ElementBases element;
+		element.bases.resize(nodes.rows());
+		for (int i = 0; i < nodes.rows(); ++i)
+		{
+			polyfem::RowVectorNd node = nodes.row(i);
+			element.bases[i].init(1, global_offset + i, i, node);
+			element.bases[i].set_basis([dim, i](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) {
+				if (dim == 2)
+					polyfem::autogen::p_basis_value_2d(false, 1, i, uv, val);
+				else
+					polyfem::autogen::p_basis_value_3d(false, 1, i, uv, val);
+			});
+			element.bases[i].set_grad([dim, i](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) {
+				if (dim == 2)
+					polyfem::autogen::p_grad_basis_value_2d(false, 1, i, uv, val);
+				else
+					polyfem::autogen::p_grad_basis_value_3d(false, 1, i, uv, val);
+			});
+		}
+
+		return element;
+	}
+
+} // namespace
+
 TEST_CASE("The former name of the continuous inversion check is still read", "[jacobian]")
 {
 	using polyfem::solver::ElementInversionCheck;
@@ -997,3 +1044,627 @@ TEST_CASE("The former name of the continuous inversion check is still read", "[j
 	CHECK(json("Discrete").get<ElementInversionCheck>() == ElementInversionCheck::Discrete);
 	CHECK(json(ElementInversionCheck::ConservativeContinuous) == "ConservativeContinuous");
 }
+
+#ifdef POLYFEM_WITH_MISO
+#include <fstream>
+#include <filesystem>
+#include <polyfem/assembler/AMIPSEnergy.hpp>
+#include <polyfem/io/ResourceIO.hpp>
+#include <polyfem/assembler/AssemblyValsCache.hpp>
+#include <polyfem/quadrature/TetQuadrature.hpp>
+
+namespace
+{
+	// One cubic Bernstein simplex with control points @p cp (polyfem node order).
+	polyfem::basis::ElementBases bernstein_p3_basis(const Eigen::MatrixXd &cp)
+	{
+		const int dim = cp.cols();
+		const int n = dim == 3 ? 20 : 10;
+		polyfem::basis::ElementBases result;
+		result.bases.resize(n);
+		for (int i = 0; i < n; ++i)
+		{
+			result.bases[i].init(3, i, i, cp.row(i));
+			result.bases[i].set_basis([i, dim](const Eigen::MatrixXd &uv, Eigen::MatrixXd &v) {
+				if (dim == 3)
+					polyfem::autogen::p_basis_value_3d(true, 3, i, uv, v);
+				else
+					polyfem::autogen::p_basis_value_2d(true, 3, i, uv, v);
+			});
+			result.bases[i].set_grad([i, dim](const Eigen::MatrixXd &uv, Eigen::MatrixXd &v) {
+				if (dim == 3)
+					polyfem::autogen::p_grad_basis_value_3d(true, 3, i, uv, v);
+				else
+					polyfem::autogen::p_grad_basis_value_2d(true, 3, i, uv, v);
+			});
+		}
+		return result;
+	}
+
+	Eigen::MatrixXd p3_nodes(const int dim)
+	{
+		Eigen::MatrixXd x;
+		if (dim == 3)
+			polyfem::autogen::p_nodes_3d(3, x);
+		else
+			polyfem::autogen::p_nodes_2d(3, x);
+		return x;
+	}
+
+	// Index of the P3 node at v + (w - v) / 3, with v, w vertex indices.
+	int near_node(const int dim, const int v, const int w)
+	{
+		const Eigen::MatrixXd x = p3_nodes(dim);
+		Eigen::MatrixXd ref = Eigen::MatrixXd::Zero(dim + 1, dim);
+		for (int k = 1; k <= dim; ++k)
+			ref(k, k - 1) = 1;
+		const Eigen::RowVectorXd q = ref.row(v) + (ref.row(w) - ref.row(v)) / 3.;
+		for (int i = 0; i < x.rows(); ++i)
+			if ((x.row(i) - q).cwiseAbs().maxCoeff() < 1e-12)
+				return i;
+		return -1;
+	}
+
+	const polyfem::io::ResourceIO &degenerate_test_resources()
+	{
+		static const polyfem::io::FileSystemIO resources(".");
+		return resources;
+	}
+
+	struct TempFile
+	{
+		std::filesystem::path path;
+		explicit TempFile(const std::string &name) : path(std::filesystem::temp_directory_path() / name) {}
+		~TempFile() { std::filesystem::remove(path); }
+		void write(const std::string &text) const { std::ofstream(path) << text; }
+	};
+} // namespace
+
+TEST_CASE("degenerate edges remap input ids and validate directed edges", "[jacobian][degenerate]")
+{
+	const Eigen::MatrixXd cp = p3_nodes(3);
+	const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
+	Eigen::VectorXi mapping(20);
+	for (int i = 0; i < 20; ++i)
+		mapping[i] = 19 - i;
+	const TempFile file("polyfem_degenerate_edges_test.txt");
+	file.write("19 15\n19 10\n19 15\n");
+	const auto corners = read_degenerate_edges(file.path.string(), mapping, bs);
+	REQUIRE(corners.size() == 1);
+	CHECK(corners[0].vertex == 0);
+	CHECK(corners[0].near_nodes == std::vector<int>{4, 9});
+	for (const std::string bad : {"-1 3\n", "0 40\n", "19 18\n", "19 15 extra\n", "15 19\n"})
+	{
+		file.write(bad);
+		CHECK_THROWS(read_degenerate_edges(file.path.string(), mapping, bs));
+	}
+}
+
+TEST_CASE("degenerate corners are allowed at every vertex and order", "[jacobian][degenerate]")
+{
+	for (const int dim : {2, 3})
+		for (int vertex = 0; vertex <= dim; ++vertex)
+			for (int order = 1; order <= (dim == 3 ? 2 : 1); ++order)
+			{
+				CAPTURE(dim, vertex, order);
+				Eigen::MatrixXd cp = p3_nodes(dim);
+				std::vector<DegenerateCorner> corners(1);
+				corners[0].vertex = vertex;
+				for (int w = 0; w <= dim && (int)corners[0].near_nodes.size() < order; ++w)
+				{
+					if (w == vertex)
+						continue;
+					const int node = near_node(dim, vertex, w);
+					cp.row(node) = cp.row(vertex);
+					corners[0].near_nodes.push_back(node);
+				}
+				const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
+				const Eigen::VectorXd zero = Eigen::VectorXd::Zero(cp.size());
+				const DegenerateMesh unmarked = make_degenerate_mesh(dim, bs, bs, {});
+				const DegenerateMesh marked = make_degenerate_mesh(dim, bs, bs, corners);
+				// Unmarked, the zero at the corner cannot be certified.
+				CHECK_FALSE(std::get<0>(is_valid(dim, bs, bs, zero, 0, 1000, nullptr, &unmarked)));
+				CHECK(std::get<0>(is_valid(dim, bs, bs, zero, 0, 1000, nullptr, &marked)));
+				CHECK(count_invalid(dim, bs, bs, zero, 1000, nullptr, &marked).empty());
+				const Eigen::VectorXd translation = Eigen::VectorXd::Constant(cp.size(), 0.125);
+				CHECK(std::get<0>(max_time_step(dim, bs, bs, zero, translation, 1e-3, 0, 100000, nullptr, &marked)) >= 1.0);
+			}
+}
+
+TEST_CASE("initial flipped element check supports declared collapsed corners", "[jacobian][degenerate]")
+{
+	for (const int dim : {2, 3})
+	{
+		Eigen::MatrixXd cp = p3_nodes(dim);
+		Eigen::MatrixXi cells(1, dim + 1);
+		for (int i = 0; i <= dim; ++i)
+			cells(0, i) = i;
+		auto mesh = mesh::Mesh::create(mesh::MeshData(cp.topRows(dim + 1), cells));
+		const int near_v = near_node(dim, 0, 1);
+		cp.row(near_v) = cp.row(0);
+		std::vector<DegenerateCorner> corners(1);
+		corners[0].vertex = 0;
+		corners[0].near_nodes = {near_v};
+
+		// valid collapse passes only with metadata
+		{
+			auto bs = std::vector<basis::ElementBases>{bernstein_p3_basis(cp)};
+			bs[0].has_parameterization = true;
+			bs[0].set_quadrature([dim](quadrature::Quadrature &q) {
+				q.points = p3_nodes(dim).topRows(dim + 1);
+				q.weights = Eigen::VectorXd::Ones(dim + 1);
+			});
+			const auto marked = make_degenerate_mesh(dim, bs, bs, corners);
+			io::OutStatsData stats;
+			CHECK_NOTHROW(stats.count_flipped_elements(*mesh, bs, &marked));
+			CHECK(stats.n_flipped == 0);
+			CHECK_THROWS(stats.count_flipped_elements(*mesh, bs));
+		}
+		// inverted cone fails
+		{
+			cp.col(0) *= -1;
+			const std::vector<basis::ElementBases> bs{bernstein_p3_basis(cp)};
+			const auto marked = make_degenerate_mesh(dim, bs, bs, corners);
+			io::OutStatsData stats;
+			CHECK_THROWS(stats.count_flipped_elements(*mesh, bs, &marked));
+			CHECK(stats.n_flipped == 1);
+		}
+		// Rest declarations are trusted and canonicalized, not re-verified.
+		{
+			cp = p3_nodes(dim);
+			const std::vector<basis::ElementBases> bs{bernstein_p3_basis(cp)};
+			const auto marked = make_degenerate_mesh(dim, bs, bs, corners);
+			io::OutStatsData stats;
+			CHECK_NOTHROW(stats.count_flipped_elements(*mesh, bs, &marked));
+		}
+	}
+}
+
+TEST_CASE("degenerate checks detect inversion and require the collapse", "[jacobian][degenerate]")
+{
+	Eigen::MatrixXd cp = p3_nodes(3);
+	cp.row(4) = cp.row(0);
+	cp.row(9) = cp.row(0);
+	const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
+	const Eigen::VectorXd zero = Eigen::VectorXd::Zero(60);
+	std::vector<DegenerateCorner> corners(1);
+	corners[0].vertex = 0;
+	corners[0].near_nodes = {4, 9};
+	const DegenerateMesh m = make_degenerate_mesh(3, bs, bs, corners);
+
+	// A reflection keeps the collapse but reverses the orientation.
+	Eigen::VectorXd inverted = zero;
+	for (int i = 0; i < 20; ++i)
+		inverted[3 * i] = -2 * cp(i, 0);
+	CHECK_FALSE(std::get<0>(is_valid(3, bs, bs, inverted, 0, 100000, nullptr, &m)));
+	const double t = std::get<0>(max_time_step(3, bs, bs, zero, inverted, 1e-3, 0, 100000, nullptr, &m));
+	CHECK(t <= 0.5);
+	CHECK(t > 0.4);
+
+	// The collapse has to hold: a marked control point moved off its corner is an error.
+	Eigen::VectorXd separated = zero;
+	separated[4 * 3] = -0.25;
+	CHECK_THROWS(is_valid(3, bs, bs, separated, 0, 1000, nullptr, &m));
+	CHECK_THROWS(max_time_step(3, bs, bs, zero, separated, 1e-3, 0, 1000, nullptr, &m));
+}
+
+TEST_CASE("degenerate checks convert Lagrange and lower-order geometry exactly", "[jacobian][degenerate]")
+{
+	// Curved cubic Lagrange geometry with a Bernstein displacement.
+	const Eigen::MatrixXd uv = p3_nodes(3);
+	Eigen::MatrixXd x = uv;
+	x.col(0).array() += 0.25 * uv.col(0).array() * uv.col(1).array();
+	auto geometry = bernstein_p3_basis(x);
+	for (int i = 0; i < 20; ++i)
+	{
+		geometry.bases[i].set_basis([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { polyfem::autogen::p_basis_value_3d(false, 3, i, p, v); });
+		geometry.bases[i].set_grad([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { polyfem::autogen::p_grad_basis_value_3d(false, 3, i, p, v); });
+	}
+	const std::vector<polyfem::basis::ElementBases> gbs{geometry};
+	const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(uv)};
+	const DegenerateMesh m = make_degenerate_mesh(3, bs, gbs, {});
+	CHECK(std::get<0>(is_valid(3, bs, gbs, Eigen::VectorXd::Zero(60), 0, 1000, nullptr, &m)));
+	Eigen::VectorXd flip = Eigen::VectorXd::Zero(60);
+	for (int i = 0; i < 20; ++i)
+		flip[3 * i] = -2 * x(i, 0);
+	CHECK_FALSE(std::get<0>(is_valid(3, bs, gbs, flip, 0, 1000, nullptr, &m)));
+
+	// Linear geometry: its Bernstein coefficients are degree-elevated.
+	const std::vector<polyfem::basis::ElementBases> linear{make_linear_simplex_basis(3)};
+	const DegenerateMesh ml = make_degenerate_mesh(3, bs, linear, {});
+	for (int i = 0; i < 20; ++i)
+		for (int d = 0; d < 3; ++d)
+		{
+			CHECK(ml.rest_lo(i, d) <= uv(i, d));
+			CHECK(ml.rest_hi(i, d) >= uv(i, d));
+			CHECK(ml.rest_hi(i, d) - ml.rest_lo(i, d) < 1e-14);
+		}
+}
+
+TEST_CASE("trusted Lagrange collapse uses one coefficient enclosure", "[jacobian][degenerate][trusted-collapse]")
+{
+	const auto uv = p3_nodes(3);
+	auto geometry = bernstein_p3_basis(uv);
+	for (int i = 0; i < 20; ++i)
+	{
+		geometry.bases[i].set_basis([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { p_basis_value_3d(false, 3, i, p, v); });
+		geometry.bases[i].set_grad([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { p_grad_basis_value_3d(false, 3, i, p, v); });
+	}
+	const std::vector<basis::ElementBases> bs{bernstein_p3_basis(uv)}, gbs{geometry};
+	std::vector<DegenerateCorner> corners(1);
+	corners[0].vertex = 0;
+	corners[0].near_nodes = {4, 9};
+	const auto m = make_degenerate_mesh(3, bs, gbs, corners);
+	CHECK((m.rest_lo.row(4).array() == m.rest_lo.row(0).array()).all());
+	CHECK((m.rest_hi.row(9).array() == m.rest_hi.row(0).array()).all());
+	const Eigen::VectorXd zero = Eigen::VectorXd::Zero(60);
+	CHECK(std::get<0>(is_valid(3, bs, gbs, zero, 0, 10000, nullptr, &m)));
+	Eigen::VectorXd separated = zero;
+	separated[12] = 1e-12;
+	CHECK_THROWS(is_valid(3, bs, gbs, separated, 0, 10000, nullptr, &m));
+}
+
+namespace
+{
+	class SharedDofQuadratic : public solver::Form
+	{
+	public:
+		std::string name() const override { return "shared-dof-test"; }
+		double value_unweighted(const Eigen::VectorXd &x) const override { return .5 * x.squaredNorm(); }
+		void first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &g) const override { g = x; }
+		void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &h) const override
+		{
+			h.resize(x.size(), x.size());
+			h.setIdentity();
+		}
+	};
+} // namespace
+
+TEST_CASE("structural displacements remain shared in AL and reduced coordinates", "[degenerate][trusted-collapse]")
+{
+	for (const bool constrained : {false, true})
+	{
+		CAPTURE(constrained);
+		std::vector<std::shared_ptr<solver::AugmentedLagrangianForm>> constraints;
+		if (constrained)
+		{
+			StiffnessMatrix A(1, 4);
+			A.insert(0, 0) = 1.;
+			auto f = std::make_shared<solver::MatrixLagrangianForm>(A, Eigen::MatrixXd::Constant(1, 1, .25));
+			f->set_initial_weight(3.);
+			constraints.push_back(f);
+		}
+		StiffnessMatrix mass(4, 4);
+		mass.setIdentity();
+		solver::NLProblem problem(4, 0, {std::make_shared<SharedDofQuadratic>()}, constraints,
+								  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+		problem.set_dof_identifications({{0, 1}, {1, 2}});
+		CHECK(problem.reduced_size() == (constrained ? 1 : 2));
+		for (const bool al : {true, false})
+		{
+			if (al)
+				problem.use_full_size();
+			else
+				problem.use_reduced_size();
+			Eigen::VectorXd full(4);
+			full << .2, .2, .2, -.3;
+			const Eigen::VectorXd x = problem.full_to_reduced(full);
+			CHECK(x.size() == (al ? 2 : problem.reduced_size()));
+			const auto expanded = problem.reduced_to_full(x);
+			CHECK(expanded[0] == expanded[1]);
+			CHECK(expanded[0] == expanded[2]);
+			if (constrained && !al)
+				CHECK(expanded[0] == Catch::Approx(.25));
+			Eigen::VectorXd grad;
+			StiffnessMatrix hessian;
+			problem.gradient(x, grad);
+			problem.hessian(x, hessian);
+			const double eps = 1e-6;
+			for (int i = 0; i < x.size(); ++i)
+			{
+				Eigen::VectorXd xp = x, xm = x, gp, gm;
+				xp[i] += eps;
+				xm[i] -= eps;
+				CHECK(grad[i] == Catch::Approx((problem.value(xp) - problem.value(xm)) / (2 * eps)).margin(1e-8));
+				problem.gradient(xp, gp);
+				problem.gradient(xm, gm);
+				CHECK((Eigen::VectorXd(hessian.col(i)) - (gp - gm) / (2 * eps)).norm() < 1e-8);
+			}
+		}
+	}
+}
+
+namespace
+{
+	/// x^T K x / 2 for a symmetric K the test can change between Hessian calls.
+	class CoupledQuadratic : public solver::Form
+	{
+	public:
+		StiffnessMatrix K;
+		std::string name() const override { return "coupled-quadratic-test"; }
+		double value_unweighted(const Eigen::VectorXd &x) const override { return .5 * x.dot(K * x); }
+		void first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &g) const override { g = K * x; }
+		void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &h) const override { h = K; }
+	};
+
+	StiffnessMatrix random_symmetric(const int n, const int pairs, std::mt19937 &gen)
+	{
+		std::uniform_int_distribution<int> index(0, n - 1);
+		std::uniform_real_distribution<double> value(-1, 1);
+		std::vector<Eigen::Triplet<double>> entries;
+		for (int i = 0; i < n; ++i)
+			entries.emplace_back(i, i, 4 + value(gen));
+		for (int k = 0; k < pairs; ++k)
+		{
+			const int i = index(gen), j = index(gen);
+			const double v = value(gen);
+			entries.emplace_back(i, j, v);
+			entries.emplace_back(j, i, v);
+		}
+		StiffnessMatrix K(n, n);
+		K.setFromTriplets(entries.begin(), entries.end());
+		return K;
+	}
+} // namespace
+
+TEST_CASE("AL Hessian with shared displacements is S^T H S", "[degenerate][trusted-collapse]")
+{
+	const int n = 12;
+	std::mt19937 gen(5);
+	auto coupled = std::make_shared<CoupledQuadratic>();
+	auto switched_off = std::make_shared<CoupledQuadratic>();
+	switched_off->K = random_symmetric(n, 30, gen);
+	switched_off->set_weight(0);
+	StiffnessMatrix mass(n, n);
+	mass.setIdentity();
+	solver::NLProblem problem(n, 0, {coupled, switched_off}, {},
+							  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+	problem.set_dof_identifications({{0, 5}, {5, 7}, {2, 9}, {3, 4}, {10, 11}});
+	problem.use_full_size();
+
+	// S from the problem itself: column j is the full displacement of the j-th shared dof
+	const int m = problem.full_to_reduced(Eigen::VectorXd::Zero(n)).size();
+	REQUIRE(m == 7);
+	Eigen::MatrixXd S(n, m);
+	for (int j = 0; j < m; ++j)
+		S.col(j) = problem.reduced_to_full(Eigen::VectorXd::Unit(m, j));
+
+	const Eigen::VectorXd x = Eigen::VectorXd::LinSpaced(m, -1, 1);
+	// each new pattern rebuilds the cached index plan; new values on the same pattern reuse it
+	for (const int pairs : {20, 35, 5})
+	{
+		coupled->K = random_symmetric(n, pairs, gen);
+		for (const bool same_pattern : {false, true})
+		{
+			CAPTURE(pairs, same_pattern);
+			if (same_pattern)
+				coupled->K *= -.5;
+			StiffnessMatrix hessian;
+			problem.hessian(x, hessian);
+			const Eigen::MatrixXd expected = S.transpose() * Eigen::MatrixXd(coupled->K) * S;
+			CHECK((Eigen::MatrixXd(hessian) - expected).norm() < 1e-12 * expected.norm());
+		}
+	}
+}
+
+TEST_CASE("supplied constraint projections preserve trusted shared displacements", "[degenerate][trusted-collapse]")
+{
+	StiffnessMatrix A(2, 4), Q(4, 2), mass(4, 4);
+	A.insert(0, 0) = -1.;
+	A.insert(0, 1) = 1.;
+	A.insert(1, 0) = -1.;
+	A.insert(1, 2) = 1.;
+	Q.insert(0, 0) = 2.;
+	Q.insert(1, 0) = 2. + 4e-16;
+	Q.insert(2, 0) = 2.;
+	Q.insert(3, 1) = 1.;
+	mass.setIdentity();
+	auto f = std::make_shared<solver::MatrixLagrangianForm>(A, Eigen::MatrixXd::Zero(2, 1), Q, Eigen::MatrixXd::Zero(4, 1));
+	f->set_initial_weight(1.);
+	solver::NLProblem problem(4, 0, {std::make_shared<SharedDofQuadratic>()}, {f},
+							  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+	problem.set_dof_identifications({{0, 1}, {0, 2}});
+	Eigen::VectorXd x(2);
+	x << .123, .456;
+	const auto full = problem.reduced_to_full(x);
+	CHECK(full[0] == full[1]);
+	CHECK(full[0] == full[2]);
+	CHECK(full[0] == 2. * x[0]);
+	CHECK((problem.full_to_reduced(full) - x).norm() < 1e-12);
+	Eigen::VectorXd grad;
+	StiffnessMatrix hessian;
+	problem.gradient(x, grad);
+	problem.hessian(x, hessian);
+	CHECK(grad[0] == Catch::Approx(12. * x[0]));
+	CHECK(hessian.coeff(0, 0) == Catch::Approx(12.));
+	problem.use_full_size();
+	const auto al = problem.full_to_reduced(full);
+	CHECK(al[0] == full[0]);
+	CHECK((problem.reduced_to_full(al).array() == full.array()).all());
+}
+
+TEST_CASE("structural ties intersect a supplied constraint nullspace", "[degenerate][trusted-collapse]")
+{
+	StiffnessMatrix A(1, 4), Q(4, 3), mass(4, 4);
+	A.insert(0, 0) = 1.;
+	for (int i = 1; i < 4; ++i)
+		Q.insert(i, i - 1) = 1.;
+	mass.setIdentity();
+	Eigen::VectorXd offset = Eigen::VectorXd::Zero(4);
+	offset[0] = .25;
+	auto f = std::make_shared<solver::MatrixLagrangianForm>(A, Eigen::MatrixXd::Constant(1, 1, .25), Q, offset);
+	f->set_initial_weight(1.);
+	solver::NLProblem problem(4, 0, {std::make_shared<SharedDofQuadratic>()}, {f},
+							  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+	problem.set_dof_identifications({{0, 1}, {0, 2}});
+	CHECK(problem.reduced_size() == 1);
+	const auto full = problem.reduced_to_full(Eigen::VectorXd::Zero(1));
+	CHECK(full[0] == Catch::Approx(.25));
+	CHECK(full[0] == full[1]);
+	CHECK(full[0] == full[2]);
+}
+
+TEST_CASE("cone split children", "[jacobian][degenerate]")
+{
+	for (int v = 0; v < 4; ++v)
+	{
+		double volume = 0;
+		for (int i = 0; i < 4; ++i)
+		{
+			const Eigen::MatrixXd c = cone_nodes(3, v, i);
+			// The cut vertex keeps its row in every child.
+			Eigen::RowVector3d expected = Eigen::RowVector3d::Zero();
+			if (v > 0)
+				expected(v - 1) = 1;
+			CHECK(c.row(v) == expected);
+			Eigen::Matrix3d e;
+			for (int k = 0; k < 3; ++k)
+				e.row(k) = c.row(k + 1) - c.row(0);
+			volume += std::abs(e.determinant()) / 6;
+		}
+		CHECK(volume == Catch::Approx(1. / 6));
+	}
+
+	// A node split one way does not take a branch split another way.
+	Tree a, b;
+	a.add_children(8, subdivision::Uniform);
+	b.add_children(4, subdivision::cone(2));
+	b.child(0).add_children(8);
+	CHECK_FALSE(a.merge(b, 10));
+	CHECK(a.child(0).n_children() == 0);
+}
+
+TEST_CASE("degenerate witness is a quadrature point of the refined element", "[jacobian][degenerate]")
+{
+	// An inversion the check only finds after subdividing; the energy's
+	// quadrature refined along its witness must then have a point where det J
+	// is certainly non-positive (robust_evaluate_jacobian_bernstein gives NaN).
+	std::mt19937 rng(7);
+	std::uniform_real_distribution<double> U(-1, 1);
+	const Eigen::MatrixXd x = p3_nodes(3);
+	int checked = 0;
+	for (int trial = 0; trial < 200 && checked < 5; ++trial)
+	{
+		Eigen::MatrixXd cp = x;
+		for (int i = 4; i < 20; ++i)
+			for (int d = 0; d < 3; ++d)
+				cp(i, d) += 0.12 * U(rng);
+		const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
+		const DegenerateMesh m = make_degenerate_mesh(3, bs, bs, {});
+		const auto [valid, id, witness] = is_valid(3, bs, bs, Eigen::VectorXd::Zero(60), 0, 100000, nullptr, &m);
+		if (valid || witness.depth() < 2)
+			continue;
+		++checked;
+
+		Eigen::MatrixXd pts = Eigen::MatrixXd::Zero(4, 3);
+		for (int k = 1; k <= 3; ++k)
+			pts(k, k - 1) = 1;
+		const auto [leaves, exponents] = extract_subelement_volumes(pts, witness);
+		const auto rule = degenerate_quadrature(3);
+		Eigen::MatrixXd q(rule.size() * exponents.size(), 3);
+		for (size_t l = 0; l < exponents.size(); ++l)
+			for (int k = 0; k < rule.size(); ++k)
+			{
+				const Eigen::RowVectorXd mu = rule.points.row(k);
+				Eigen::RowVectorXd p = (1. - mu.sum()) * leaves.row(l * 4);
+				for (int j = 0; j < 3; ++j)
+					p += mu(j) * leaves.row(l * 4 + j + 1);
+				q.row(l * rule.size() + k) = p;
+			}
+		const ElementControlPoints c = degenerate_control_points(m, 0);
+		const Eigen::VectorXd j = robust_evaluate_jacobian_bernstein(c.rest, c.rest_hi, Eigen::MatrixXd::Zero(20, 3), q);
+		CAPTURE(trial, witness.depth());
+		CHECK(j.array().isNaN().any());
+	}
+	CHECK(checked > 0);
+}
+
+TEST_CASE("ElasticForm integrates degenerate elements with interior quadrature", "[jacobian][degenerate]")
+{
+	const Eigen::MatrixXd cp = p3_nodes(3);
+	std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
+	const auto geometry = bs;
+	polyfem::assembler::AMIPSEnergy amips;
+	amips.set_size(3);
+	amips.add_multimaterial(0, json{{"use_rest_pose", true}}, polyfem::Units(), degenerate_test_resources());
+	polyfem::assembler::AssemblyValsCache cache;
+	cache.init_empty(false);
+	polyfem::solver::ElasticForm form(20, bs, geometry, amips, cache, 0, 1, true, 0,
+									  polyfem::solver::ElementInversionCheck::ConservativeContinuous, 100000);
+	cache.init(true, bs, geometry);
+	// Collapse two edge control points onto vertex 0 through the displacement.
+	Eigen::VectorXd u = Eigen::VectorXd::Zero(60);
+	u.segment<3>(12) = -cp.row(4).transpose();
+	u.segment<3>(27) = -cp.row(9).transpose();
+	// The corner rule samples det J at the corner, where it vanishes.
+	CHECK_FALSE(std::isfinite(form.value(u)));
+
+	const TempFile file("polyfem_degenerate_quadrature_test.txt");
+	file.write("0 4\n0 9\n");
+	const Eigen::VectorXi mapping = Eigen::VectorXi::LinSpaced(20, 0, 19);
+	form.load_degenerate_edges(file.path.string(), mapping);
+	REQUIRE(form.degenerate() != nullptr);
+	StiffnessMatrix mass(60, 60);
+	mass.setIdentity();
+	// NLProblem discovers the structural ties from the loaded elastic form.
+	std::shared_ptr<solver::Form> shared_form(&form, [](solver::Form *) {});
+	solver::NLProblem problem(60, 0, {shared_form}, {},
+							  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 3);
+	CHECK(problem.reduced_size() == 54);
+	const auto shared = problem.reduced_to_full(Eigen::VectorXd::LinSpaced(54, -.1, .1));
+	CHECK((shared.segment<3>(0).array() == shared.segment<3>(12).array()).all());
+	CHECK((shared.segment<3>(0).array() == shared.segment<3>(27).array()).all());
+
+	polyfem::quadrature::Quadrature before;
+	bs[0].compute_quadrature(before);
+	CHECK(before.points.minCoeff() > 0);
+	CHECK(before.points.rowwise().sum().maxCoeff() < 1);
+	CHECK(before.weights.minCoeff() > 0);
+	const Eigen::VectorXd zero = Eigen::VectorXd::Zero(60);
+	CHECK(std::isfinite(form.value(zero)));
+	Eigen::VectorXd gradient;
+	form.first_derivative(zero, gradient);
+	CHECK(gradient.allFinite());
+
+	// The trusted rest collapse is canonicalized; unequal displacements
+	// must still be rejected at motion endpoints.
+	CHECK_THROWS(form.max_step_size(Eigen::VectorXd::Zero(60), u));
+}
+
+TEST_CASE("ElasticForm refines degenerate elements along the continuous check", "[jacobian][degenerate]")
+{
+	Eigen::MatrixXd cp = p3_nodes(3);
+	cp.row(4) = cp.row(0);
+	cp.row(9) = cp.row(0);
+	std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
+	const auto geometry = bs;
+	polyfem::assembler::AMIPSEnergy amips;
+	amips.set_size(3);
+	amips.add_multimaterial(0, json{{"use_rest_pose", true}}, polyfem::Units(), degenerate_test_resources());
+	polyfem::assembler::AssemblyValsCache cache;
+	cache.init_empty(false);
+	polyfem::solver::ElasticForm form(20, bs, geometry, amips, cache, 0, 1, true, 0,
+									  polyfem::solver::ElementInversionCheck::ConservativeContinuous, 100000);
+	cache.init(true, bs, geometry);
+	const TempFile file("polyfem_degenerate_refinement_test.txt");
+	file.write("0 4\n0 9\n");
+	form.load_degenerate_edges(file.path.string(), Eigen::VectorXi::LinSpaced(20, 0, 19));
+
+	const Eigen::VectorXd zero = Eigen::VectorXd::Zero(60);
+	CHECK(std::isfinite(form.value(zero)));
+	CHECK(form.is_step_collision_free(zero, zero));
+
+	polyfem::quadrature::Quadrature before, after;
+	bs[0].compute_quadrature(before);
+	Eigen::VectorXd trial = zero;
+	trial[16 * 3 + 2] += 3;
+	CHECK(form.max_step_size(zero, trial) < 1);
+	const json info = json::object();
+	form.post_step(polysolve::nonlinear::PostStepData(0, info, zero, zero));
+	bs[0].compute_quadrature(after);
+	CHECK(after.size() > before.size());
+	CHECK(after.weights.minCoeff() > 0);
+	CHECK(after.weights.sum() == Catch::Approx(before.weights.sum()));
+	CHECK(std::isfinite(form.value(zero)));
+}
+#endif

@@ -92,6 +92,16 @@ namespace polyfem::assembler
 			OutputStress stress(deformation);
 			stress.needs_stress = need_stress;
 			stress.needs_energy = need_energy;
+			if (!deformation.allFinite())
+			{
+				// There is no gradient at some points, such as the apex of a pyramid.
+				// Output NaN there without evaluating the stress: a non-finite matrix
+				// can leave LAPACK's LU pivots uninitialized.
+				stress.has_stress = false;
+				stress.energy = std::nan("");
+				emit(p, stress);
+				continue;
+			}
 			if ((need_stress || need_energy) && !compute_output_stress(data, vals, p, gradient, stress))
 				return false;
 			emit(p, stress);

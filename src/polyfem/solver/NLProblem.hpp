@@ -40,6 +40,10 @@ namespace polyfem::solver
 				  const bool is_residual = false);
 		virtual ~NLProblem() = default;
 
+		// Structural equalities remain eliminated even in the AL phase.
+		void set_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
+		void init(const TVector &x) override;
+
 		virtual double value(const TVector &x) override;
 		virtual void gradient(const TVector &x, TVector &gradv) override;
 		virtual void hessian(const TVector &x, THessian &hessian) override;
@@ -50,7 +54,6 @@ namespace polyfem::solver
 		virtual double max_step_size(const TVector &x0, const TVector &x1) override;
 		void line_search_begin(const TVector &x0, const TVector &x1) override;
 		virtual void post_step(const polysolve::nonlinear::PostStepData &data) override;
-
 		void solution_changed(const TVector &new_x) override;
 
 		void init_lagging(const TVector &x) override;
@@ -93,7 +96,7 @@ namespace polyfem::solver
 		CurrentSize current_size_; ///< Current size of the problem (either full or reduced size)
 		int current_size() const
 		{
-			return current_size_ == CurrentSize::FULL_SIZE ? full_size() : reduced_size();
+			return current_size_ == CurrentSize::FULL_SIZE ? structural_size() : reduced_size();
 		}
 
 		Eigen::DiagonalMatrix<double, Eigen::Dynamic> current_lumped_mass() const
@@ -121,6 +124,31 @@ namespace polyfem::solver
 		std::shared_ptr<FullNLProblem> penalty_problem_;
 		int num_penalty_constraints_ = 0;
 
+		// S copies each independent displacement into all identified rows.
+		StiffnessMatrix structural_map_;
+		std::vector<int> structural_roots_, representative_;
+		std::vector<int> structural_index_; ///< column of S for each full dof: S(i, structural_index_[i]) = 1
+
+		/// S^T H S for the AL-phase Hessian. S has a single 1 per row, so the product only renames
+		/// the indices of H and sums the entries that land on the same position. The plan for that
+		/// is built once per pattern of H and reused while the pattern does not change.
+		void identify_hessian(StiffnessMatrix &hessian);
+		struct IdentifiedHessianPlan
+		{
+			std::vector<StiffnessMatrix::StorageIndex> outer, inner;               ///< pattern of H the plan was built for
+			std::vector<StiffnessMatrix::StorageIndex> result_outer, result_inner; ///< pattern of S^T H S
+			std::vector<StiffnessMatrix::StorageIndex> slot;                       ///< for each entry of H, its position in S^T H S
+			std::vector<int> group_start, group_columns;                           ///< columns of H that land in each column of S^T H S
+		};
+		IdentifiedHessianPlan identified_hessian_plan_;
+		bool use_constraint_projection_ = false;
+		bool has_identifications() const { return !representative_.empty(); }
+		int structural_size() const { return has_identifications() ? structural_map_.cols() : full_size_; }
+		bool al_phase() const { return current_size_ == CurrentSize::FULL_SIZE; }
+		bool can_project() const { return !has_identifications() && penalty_forms_.size() == 1 && penalty_forms_.front()->can_project(); }
+		TVector canonicalize(const TVector &full) const;
+		void build_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
+		void discover_dof_identifications();
 		void setup_constraints();
 		void update_constraint_values();
 	};

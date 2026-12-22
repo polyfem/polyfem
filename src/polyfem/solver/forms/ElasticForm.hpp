@@ -71,6 +71,19 @@ namespace polyfem::solver
 
 		std::string name() const override { return "elastic"; }
 
+		/// @brief Allow known zeros of det J at element corners (see
+		/// utils::read_degenerate_edges for the file format). Requires a
+		/// conservative check and cubic Bernstein elements. Once a file with at
+		/// least one edge is loaded, every element is checked with the
+		/// degenerate solvers and integrated with an interior quadrature rule
+		/// of positive weights (utils::degenerate_quadrature), refined along
+		/// the checks' subdivisions. Call before the first solve.
+		/// @param input_to_node input mesh point row to polyfem node
+		void load_degenerate_edges(const std::string &path, const Eigen::VectorXi &input_to_node);
+
+		/// @brief Data of the degenerate checks, or null when not in use.
+		const utils::DegenerateMesh *degenerate() const { return degenerate_.get(); }
+
 	protected:
 		/// @brief Compute the elastic potential value
 		/// @param x Current solution
@@ -162,13 +175,29 @@ namespace polyfem::solver
 		/// @param max_depth Most levels to add in one merge. The continuous check
 		/// adds two at a time; the static check merges its whole witness path,
 		/// since only the deepest level puts a quadrature point on the violation.
-		void commit_refinement(const int id, utils::Tree &subdivision_tree, const int max_depth = 2) const;
+		/// @return True if the quadrature of @p id changed.
+		bool commit_refinement(const int id, utils::Tree &subdivision_tree, const int max_depth = 2) const;
+
+		/// Energy of element @p e alone at @p x, with its live quadrature.
+		double element_energy(const int e, const Eigen::VectorXd &x) const;
+
+		/// Rebuild element @p e's live quadrature from its tree.
+		void rebuild_element_quadrature(const int e) const;
 
 		Eigen::VectorXd x_prev_;
 
 		/// @brief Rest positions of the control points (utils::rest_nodes),
 		/// computed once so every conservative check sees the same numbers.
 		Eigen::MatrixXd rest_nodes_;
+
+		/// @brief Degenerate checks (load_degenerate_edges), or null.
+		std::shared_ptr<const utils::DegenerateMesh> degenerate_;
+
+		/// @brief Throw if the rest state is not certified valid. Deferred to the
+		/// first check rather than done at construction, since degenerate
+		/// corners, loaded after construction, change what valid means.
+		void validate_rest() const;
+		mutable bool rest_validated_ = false;
 
 		mutable std::vector<utils::Tree> quadrature_hierarchy_;
 		int quadrature_order_;
