@@ -1734,7 +1734,8 @@
             "jacobian_threshold",
             "conservative_max_iter",
             "characteristic_length",
-            "characteristic_force_density"
+            "characteristic_force_density",
+            "bernstein_validity"
         ],
         "doc": "Advanced settings for the solver"
     },
@@ -1773,6 +1774,112 @@
         "default": 1,
         "type": "int",
         "doc": "Number of regularize singular static problems."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "bound",
+            "smooth_hessian",
+            "isometric_hessian",
+            "tau",
+            "max_depth",
+            "certify_depth",
+            "rel_tol",
+            "refine",
+            "project_hessian",
+            "quadrature_order",
+            "element_weight"
+        ],
+        "doc": "Settings of the \"JensenAMIPS\" and \"JensenIsometric\" materials. The defaults are a complete setup."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/bound",
+        "default": "jensen",
+        "type": "string",
+        "options": [
+            "jensen",
+            "smooth"
+        ],
+        "doc": "Variant of the energy used by \"JensenAMIPS\". With \"JensenIsometric\" it must be \"jensen\"."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/smooth_hessian",
+        "default": "projected",
+        "type": "string",
+        "options": [
+            "projected",
+            "semidefinite"
+        ],
+        "doc": "Hessian of the \"smooth\" bound when project_hessian is true: \"projected\" is the exact Hessian projected to PSD per element, \"semidefinite\" is a cheaper PSD approximation with which Newton can stall. Ignored by the \"jensen\" bound."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/isometric_hessian",
+        "default": "projected",
+        "type": "string",
+        "options": [
+            "projected",
+            "semidefinite"
+        ],
+        "doc": "Hessian of \"JensenIsometric\" when project_hessian is true: \"projected\" is the exact Hessian projected to PSD per element, \"semidefinite\" is a cheaper PSD approximation. Ignored by \"JensenAMIPS\"."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/tau",
+        "default": 0.1,
+        "type": "float",
+        "min": 0,
+        "max": 1,
+        "doc": "Safety margin of the step limit: smaller values allow steps closer to inversion."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/max_depth",
+        "default": 3,
+        "type": "int",
+        "min": 0,
+        "doc": "Maximum subdivision depth of an element after accepted steps."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/certify_depth",
+        "default": 16,
+        "type": "int",
+        "min": 0,
+        "doc": "Maximum subdivision depth of an element when certifying the initial configuration."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/rel_tol",
+        "default": 0.02,
+        "type": "float",
+        "min": 0,
+        "doc": "Relative error of an element's energy above which the element is subdivided after an accepted step."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/refine",
+        "default": true,
+        "type": "bool",
+        "doc": "Subdivide elements after accepted steps."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/project_hessian",
+        "default": true,
+        "type": "bool",
+        "doc": "Make each element's Hessian PSD. If false, the Hessian is exact."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/quadrature_order",
+        "default": -1,
+        "type": "int",
+        "doc": "Quadrature order; <= 0 chooses it from the element order. The weights must be positive: where polyfem has no such rule, a conical product rule of that order is used."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/element_weight",
+        "default": "mean",
+        "type": "string",
+        "options": [
+            "volume",
+            "mean"
+        ],
+        "doc": "Scaling of each element's energy: \"volume\" uses the element's rest volume, \"mean\" the mean rest volume of all elements, which stiffens small elements."
     },
     {
         "pointer": "/materials",

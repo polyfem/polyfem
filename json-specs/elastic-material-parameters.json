@@ -20,6 +20,8 @@
             "FixedCorotational",
             "VolumePenalty",
             "AMIPS",
+            "JensenAMIPS",
+            "JensenIsometric",
             "InversionBarrier"
         ],
         "doc": "Elastic material type"
@@ -438,6 +440,37 @@
         "doc": "Material Parameters including ID"
     },
     {
+        "pointer": "/",
+        "type": "object",
+        "type_name": "JensenAMIPS",
+        "required": [
+            "type"
+        ],
+        "optional": [
+            "weight",
+            "normalized",
+            "id",
+            "rho"
+        ],
+        "doc": "AMIPS with power 1 measured from the rest pose, with a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity. solver/advanced/check_inversion must be \"Discrete\". Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
+    },
+    {
+        "pointer": "/",
+        "type": "object",
+        "type_name": "JensenIsometric",
+        "required": [
+            "type"
+        ],
+        "optional": [
+            "weight",
+            "normalized",
+            "barrier",
+            "id",
+            "rho"
+        ],
+        "doc": "The isometric energy |F|^2 + h(det F) measured from the rest pose, with the inversion barrier h chosen by barrier and a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity; solver/advanced/check_inversion must be \"Discrete\". Unlike AMIPS it is not invariant under scaling, so it also penalizes changes of size with respect to the rest mesh. Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
+    },
+    {
         "pointer": "/id",
         "type": "int",
         "doc": "Volume selection ID",
@@ -723,13 +756,23 @@
         "type": "include",
         "spec_file": "value1.json",
         "default": 1,
-        "doc": "Scale factor for the AMIPS energy."
+        "doc": "Scale factor for the AMIPS energy (JensenIsometric: for the isometric energy)."
     },
     {
         "pointer": "/normalized",
         "type": "bool",
         "default": false,
-        "doc": "Divide AMIPS by the spatial dimension before raising it to power."
+        "doc": "Divide AMIPS by the spatial dimension before raising it to power. JensenIsometric: divide by its value at the rotations (dim for the log barrier, dim + 2 for the inverse one)."
+    },
+    {
+        "pointer": "/barrier",
+        "type": "string",
+        "default": "log",
+        "options": [
+            "log",
+            "inverse"
+        ],
+        "doc": "JensenIsometric: the inversion barrier h of |F|^2 + h(det F). \"log\": h(y) = -2 log y (minimum dim at the rotations). \"inverse\": h(y) = 2 / y (minimum dim + 2). The same for every material."
     },
     {
         "pointer": "/power",

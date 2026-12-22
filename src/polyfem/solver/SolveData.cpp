@@ -13,6 +13,8 @@
 #include <polyfem/solver/forms/PressureForm.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/solver/forms/BernsteinIsometricForm.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 #include <polyfem/solver/forms/TangentialAdhesionForm.hpp>
@@ -102,6 +104,7 @@ namespace polyfem::solver
 		const double jacobian_threshold,
 		const ElementInversionCheck check_inversion,
 		const unsigned conservative_max_iter,
+		const BernsteinValidityForm::Params &bernstein_params,
 
 		// Body form
 		const int n_pressure_bases,
@@ -209,9 +212,24 @@ namespace polyfem::solver
 		std::vector<std::shared_ptr<Form>> forms;
 		al_form.clear();
 
-		elastic_form = std::make_shared<ElasticForm>(
-			n_bases, bases, geom_bases, assembler, ass_vals_cache,
-			t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
+		if (assembler.name() == "JensenAMIPS" || assembler.name() == "JensenIsometric")
+		{
+			// These materials have their own elastic form, which also limits the line search step.
+			if (check_inversion != ElementInversionCheck::Discrete)
+				log_and_throw_error("{} supports only \"Discrete\" for solver/advanced/check_inversion", assembler.name());
+			if (assembler.name() == "JensenIsometric")
+				elastic_form = std::make_shared<BernsteinIsometricForm>(
+					n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, bernstein_params);
+			else
+				elastic_form = std::make_shared<BernsteinValidityForm>(
+					n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, bernstein_params);
+		}
+		else
+		{
+			elastic_form = std::make_shared<ElasticForm>(
+				n_bases, bases, geom_bases, assembler, ass_vals_cache,
+				t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
+		}
 		forms.push_back(elastic_form);
 
 		if (rhs_assembler != nullptr)

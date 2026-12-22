@@ -14,6 +14,7 @@
 #include <polyfem/assembler/MooneyRivlin3ParamSymbolic.hpp>
 #include <polyfem/assembler/SumModel.hpp>
 #include <polyfem/assembler/AMIPSEnergy.hpp>
+#include <polyfem/assembler/JensenIsometricEnergy.hpp>
 #include <polyfem/assembler/MultiModel.hpp>
 #include <polyfem/assembler/NavierStokes.hpp>
 #include <polyfem/assembler/NeoHookeanElasticity.hpp>
@@ -125,6 +126,10 @@ namespace polyfem
 
 			else if (formulation == "AMIPS")
 				return std::make_shared<AMIPSEnergy>();
+			else if (formulation == "JensenAMIPS")
+				return std::make_shared<JensenAMIPSEnergy>();
+			else if (formulation == "JensenIsometric")
+				return std::make_shared<JensenIsometricEnergy>();
 			else if (formulation == "FixedCorotational")
 				return std::make_shared<FixedCorotational>();
 
@@ -283,6 +288,8 @@ namespace polyfem
 				"FixedCorotational",
 				"VolumePenalty",
 				"AMIPS",
+				"JensenAMIPS",
+				"JensenIsometric",
 				"MaterialSum",
 				"MultiModels"};
 

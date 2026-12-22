@@ -25,90 +25,6 @@ namespace polyfem::solver
 {
 	namespace
 	{
-		Eigen::MatrixXd refined_nodes(const int dim, const int i)
-		{
-			Eigen::MatrixXd A(dim + 1, dim);
-			if (dim == 2)
-			{
-				A << 0., 0.,
-					1., 0.,
-					0., 1.;
-				switch (i)
-				{
-				case 0:
-					break;
-				case 1:
-					A.col(0).array() += 1;
-					break;
-				case 2:
-					A.col(1).array() += 1;
-					break;
-				case 3:
-					A.array() -= 1;
-					A *= -1;
-					break;
-				default:
-					throw std::runtime_error("Invalid node index");
-				}
-			}
-			else
-			{
-				A << 0, 0, 0,
-					1, 0, 0,
-					0, 1, 0,
-					0, 0, 1;
-				switch (i)
-				{
-				case 0:
-					break;
-				case 1:
-					A.col(0).array() += 1;
-					break;
-				case 2:
-					A.col(1).array() += 1;
-					break;
-				case 3:
-					A.col(2).array() += 1;
-					break;
-				case 4:
-				{
-					Eigen::VectorXd tmp = 1. - A.col(0).array() - A.col(1).array();
-					A.col(2) += A.col(1);
-					A.col(1) = A.col(0);
-					A.col(0) = tmp;
-					break;
-				}
-				case 5:
-				{
-					Eigen::VectorXd tmp = 1. - A.col(0).array();
-					A.col(1) += A.col(0);
-					A.col(0) = tmp;
-					break;
-				}
-				case 6:
-				{
-					Eigen::VectorXd tmp0 = A.col(0);
-					Eigen::VectorXd tmp1 = A.col(1);
-					A.col(0) = tmp1;
-					A.col(1) = 1. - tmp0.array() - tmp1.array();
-					A.col(2) += tmp0 + tmp1;
-					break;
-				}
-				case 7:
-				{
-					Eigen::VectorXd tmp = A.col(1);
-					A.col(0) += tmp;
-					A.col(1) = 1. - tmp.array();
-					A.col(2) += tmp;
-					break;
-				}
-				default:
-					throw std::runtime_error("Invalid node index");
-				}
-			}
-			return A / 2;
-		}
-
 		/// @brief given the position of the vertices of a triangle, extract the subtriangle vertices based on the tree
 		/// @param pts vertices of the triangle
 		/// @param tree refinement hiararchy
@@ -225,13 +141,13 @@ namespace polyfem::solver
 		  bases_(bases),
 		  geom_bases_(geom_bases),
 		  assembler_(assembler),
+		  is_volume_(is_volume),
 		  ass_vals_cache_(ass_vals_cache),
 		  t_(t),
 		  jacobian_threshold_(jacobian_threshold),
 		  check_inversion_(check_inversion),
 		  conservative_max_iter_(conservative_max_iter),
-		  dt_(dt),
-		  is_volume_(is_volume)
+		  dt_(dt)
 	{
 		if (assembler_.is_linear())
 			compute_cached_stiffness();

@@ -19,6 +19,7 @@
 #include <string>
 #include <unordered_map>
 
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
 
 namespace polyfem::time_integrator
@@ -75,6 +76,8 @@ namespace polyfem::solver
 			const double jacobian_threshold,
 			const solver::ElementInversionCheck check_inversion,
 			const unsigned conservative_max_iter,
+			/// used by the JensenAMIPS and JensenIsometric materials only
+			const BernsteinValidityForm::Params &bernstein_params,
 
 			// Body form
 			const int n_pressure_bases,
