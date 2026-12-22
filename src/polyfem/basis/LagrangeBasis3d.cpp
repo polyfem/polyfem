@@ -2917,6 +2917,7 @@ int LagrangeBasis3d::build_bases(
 							}
 							else
 							{
+								b.bases[j].init_constrained(discr_order, j);
 								// vertex node - hanging vertex
 								if (j < 4)
 								{
@@ -3327,6 +3328,7 @@ int LagrangeBasis3d::build_bases(
 							}
 							else
 							{
+								b.bases[j].init_constrained(discr_order, j);
 								const int lnn = max_p > 2 ? (discr_order - 2) : 0;
 								const int ln_edge_nodes = discr_order - 1;
 								const int ln_face_nodes = lnn * (lnn + 1) / 2;
@@ -3578,6 +3580,7 @@ int LagrangeBasis3d::build_bases(
 							}
 							else
 							{
+								b.bases[j].init_constrained(discr_order, j);
 								const int lnn = discr_order - 1;
 								const int ln_edge_nodes = discr_order - 1;
 								const int ln_face_nodes = lnn * lnn;

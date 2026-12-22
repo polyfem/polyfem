@@ -58,6 +58,15 @@ namespace polyfem
 			void init(const int order, const int global_index, const int local_index, const RowVectorNd &node);
 
 			///
+			/// @brief      Initialize a basis of a constrained (hanging) node: sets its order and local index;
+			///             global() is left as is, for the caller to fill with the constraint weights.
+			///
+			/// @param[in]  order          Order of the basis
+			/// @param[in]  local_index    Local index of the node within the element
+			///
+			void init_constrained(const int order, const int local_index);
+
+			///
 			/// @brief      Checks if global is empty or not
 			///
 			inline bool is_complete() const { return !global_.empty(); }
