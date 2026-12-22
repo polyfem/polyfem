@@ -2,6 +2,8 @@ set(SOURCES
 	autodiff.h
 	AutodiffTypes.hpp
 	Bessel.hpp
+	BernsteinDet.cpp
+	BernsteinDet.hpp
 	BoundarySampler.cpp
 	BoundarySampler.hpp
 	ClipperUtils.cpp
@@ -12,6 +14,8 @@ set(SOURCES
 	ElasticityUtils.cpp
 	ElasticityUtils.hpp
 	EnableWarnings.hpp
+	Experiments.cpp
+	Experiments.hpp
 	ExpressionValue.cpp
 	ExpressionValue.hpp
 	GeometryUtils.cpp

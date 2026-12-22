@@ -125,6 +125,8 @@ namespace polyfem
 
 			else if (formulation == "AMIPS")
 				return std::make_shared<AMIPSEnergy>();
+			else if (formulation == "JensenAMIPS")
+				return std::make_shared<JensenAMIPSEnergy>();
 			else if (formulation == "FixedCorotational")
 				return std::make_shared<FixedCorotational>();
 
@@ -283,6 +285,7 @@ namespace polyfem
 				"FixedCorotational",
 				"VolumePenalty",
 				"AMIPS",
+				"JensenAMIPS",
 				"MaterialSum",
 				"MultiModels"};
 
@@ -323,6 +326,12 @@ namespace polyfem
 			{
 				it.second->set_size(size);
 			}
+		}
+
+		void AllElasticMaterials::set_use_robust_jacobian()
+		{
+			for (auto &it : elastic_material_map_)
+				it.second->set_use_robust_jacobian();
 		}
 
 		void AllElasticMaterials::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)

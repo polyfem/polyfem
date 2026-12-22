@@ -7,8 +7,9 @@ namespace polyfem::solver
 
 	QuadraticPenaltyForm::QuadraticPenaltyForm(const StiffnessMatrix &A,
 											   const Eigen::MatrixXd &b,
-											   const double weight)
-		: penalty_weight_(weight), A_(A), b_(b)
+											   const double weight,
+											   const std::string &energy_name)
+		: A_(A), b_(b), penalty_weight_(weight), energy_name_(energy_name)
 	{
 		assert(A.rows() == b.rows());
 

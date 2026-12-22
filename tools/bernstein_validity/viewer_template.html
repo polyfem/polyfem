@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/*TITLE*/</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --surface-0: #ffffff;
+    --surface-1: #ffffff;
+    --surface-2: #f6f6f6;
+    --border: #e2e2e2;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent: #1b64be;
+    --row-hover: #eef3fa;
+    --row-selected: #dce8f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface-0: #121212;
+      --surface-1: #191919;
+      --surface-2: #222222;
+      --border: #333333;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --accent: #6aabf1;
+      --row-hover: #1f2733;
+      --row-selected: #24344a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--surface-0); color: var(--text-primary);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  body { display: flex; overflow: hidden; }
+  aside { width: 360px; flex: none; height: 100%; overflow-y: auto; padding: 16px 16px 24px;
+    background: var(--surface-1); border-right: 1px solid var(--border); }
+  main { flex: 1; position: relative; min-width: 0; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  h1 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary);
+    margin: 18px 0 6px; font-weight: 600; }
+  p { margin: 0 0 8px; }
+  .muted { color: var(--text-secondary); }
+  .finding { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; margin: 10px 0 4px; }
+  .finding p:last-child { margin: 0; }
+  label { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+  label .count { margin-left: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  select, input[type=range] { font: inherit; color: inherit; }
+  select { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+  .ramp { height: 10px; border-radius: 3px; margin: 4px 0 2px; }
+  .ramp-labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-secondary); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
+  th { text-align: right; font-weight: 500; color: var(--text-secondary); padding: 3px 4px; border-bottom: 1px solid var(--border); }
+  th:first-child, td:first-child { text-align: left; }
+  td { text-align: right; padding: 3px 4px; border-bottom: 1px solid var(--border); }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--row-hover); }
+  tbody tr.sel { background: var(--row-selected); }
+  .xtab td, .xtab th { cursor: default; }
+  .xtab tbody tr { cursor: default; }
+  .xtab tbody tr:hover { background: none; }
+  #tip { position: absolute; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none;
+    box-shadow: 0 4px 16px rgba(0,0,0,.18); white-space: nowrap; font-variant-numeric: tabular-nums; z-index: 2; }
+  #tip b { font-weight: 600; }
+  #hud { position: absolute; left: 12px; bottom: 10px; font-size: 11px; color: var(--text-secondary); pointer-events: none; }
+  #info { min-height: 20px; }
+  #info table td { text-align: right; }
+  button { font: inherit; color: var(--text-primary); background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<aside>
+  <h1>/*TITLE*/</h1>
+  <p class="muted" id="subtitle"></p>
+  <div class="finding" id="finding"></div>
+
+  <h2>Show elements</h2>
+  <label><input type="radio" name="set" value="blocked" checked> Certified step <select id="thr">
+    <option value="0.1">t &lt; 0.1</option><option value="0.01">t &lt; 0.01</option><option value="0.001">t &lt; 0.001</option></select>
+    <span class="count" id="c-blocked"></span></label>
+  <label><input type="radio" name="set" value="micro"> Micro-elements (volume &lt; 1e-6 mean) <span class="count" id="c-micro"></span></label>
+  <label><input type="radio" name="set" value="frozen3"> 3+ frozen (Dirichlet) corners <span class="count" id="c-frozen3"></span></label>
+  <label><input type="radio" name="set" value="nofree"> No free corner (frozen or Laplacian) <span class="count" id="c-nofree"></span></label>
+  <label><input type="checkbox" id="tets" checked> Draw the tets (markers: the 10 most blocking, tets too small to see, or every tet of a set of 60 or fewer)</label>
+  <label>Marker size <input type="range" id="msize" min="4" max="20" value="9"></label>
+
+  <h2>Color</h2>
+  <div id="legend"></div>
+
+  <h2>Surfaces (facets)</h2>
+  <label><input type="checkbox" id="s0" checked><span class="swatch" id="sw0"></span> Frozen boundary (Dirichlet, id 1) <span class="count" id="c-s0"></span></label>
+  <label><input type="checkbox" id="s1" checked><span class="swatch" id="sw1"></span> Laplacian-constrained surface <span class="count" id="c-s1"></span></label>
+  <label><input type="checkbox" id="s2" checked><span class="swatch" id="sw2"></span> Other boundary <span class="count" id="c-s2"></span></label>
+  <p class="muted">A facet counts when all 10 of its P3 nodes are in the set.</p>
+  <label>Opacity <input type="range" id="sop" min="0" max="100" value="22"></label>
+
+  <h2>Geometry</h2>
+  <label><input type="radio" name="geo" value="cur" checked> Initial state (where the solve starts)</label>
+  <label><input type="radio" name="geo" value="rest"> Rest mesh</label>
+  <p class="muted">Elements are drawn straight-sided through their 4 corners; the P3 elements are curved.</p>
+  <button id="reset">Reset view</button>
+
+  <h2>Selected element</h2>
+  <div id="info" class="muted">Hover a marker for details; click to select, double-click to zoom to it.</div>
+
+  <h2>Most blocking elements</h2>
+  <table id="worst"><thead><tr><th>Element</th><th>t</th><th>vol / mean</th><th>frozen</th><th id="softhead">Lapl.</th></tr></thead><tbody></tbody></table>
+
+  <h2>Corner constraints of the blocked elements</h2>
+  <table class="xtab" id="xtab"></table>
+  <p class="muted" style="margin-top:6px">Columns: number of corners in the set (0–4). "Either" counts corners that are frozen or on the Laplacian surface; the two sets share no node.</p>
+</aside>
+<main>
+  <canvas id="gl"></canvas>
+  <div id="tip"></div>
+  <div id="hud">Drag: rotate · Shift/right-drag: pan · Wheel: zoom · Double-click a marker: zoom to it</div>
+</main>
+<script>
+const D = /*DATA*/;
+const A = D.attr, NE = A.vol.length;
+
+// ---------- colors (match the report's tokens) ----------
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const hex = h => { h = h.replace('#', ''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); };
+const BG = hex(css('--surface-0'));
+// sequential ramp (one hue) for log10 t: light = barely blocking, dark/saturated = most blocking
+const RAMP = dark ? ['#5a2a12', '#a8461a', '#e76624', '#f59a63', '#fcd2b4'].reverse() : ['#fde0cc', '#f8a878', '#f47230', '#c4531b', '#7f3311'];
+const CAT = { micro: dark ? '#e24d8b' : '#ee7fac', frozen3: dark ? '#338ced' : '#257de0', nofree: dark ? '#00a888' : '#00b894' };
+const SURF = dark ? ['#8a8a8a', '#4f86c6', '#b08a3e'] : ['#7d7d7d', '#5b8fd1', '#c29a3c'];
+const TMIN = -5, TMAX = -1;
+function rampColor(t) {
+  const u = Math.min(1, Math.max(0, (Math.log10(t) - TMAX) / (TMIN - TMAX)));
+  const x = u * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(x)), f = x - i;
+  const a = hex(RAMP[i]), b = hex(RAMP[i + 1]);
+  return a.map((v, k) => v + (b[k] - v) * f);
+}
+
+// ---------- sets ----------
+const nfixed = e => A.nd[e] + A.ns[e];
+const SETS = {
+  blocked: thr => [...Array(NE).keys()].filter(e => A.t[e] !== null && A.t[e] < thr),
+  micro: () => [...Array(NE).keys()].filter(e => A.vol[e] < 1e-6),
+  frozen3: () => [...Array(NE).keys()].filter(e => A.nd[e] >= 3),
+  nofree: () => [...Array(NE).keys()].filter(e => nfixed(e) === 4),
+};
+const state = { set: D.default_set || 'blocked', thr: 0.1, geo: 'cur', tets: true, msize: 9, surf: [true, true, true], sop: 0.22, hover: -1, sel: -1 };
+function colorOf(e) {
+  if (state.set === 'blocked') return rampColor(A.t[e]);
+  return hex(CAT[state.set]);
+}
+
+// ---------- geometry ----------
+const P = () => D[state.geo];
+function corner(e, c) { const i = D.elems[4 * e + c], p = P(); return [p[3 * i], p[3 * i + 1], p[3 * i + 2]]; }
+function centroid(e) { const s = [0, 0, 0]; for (let c = 0; c < 4; c++) { const q = corner(e, c); for (let k = 0; k < 3; k++) s[k] += q[k] / 4; } return s; }
+function diameter(e) { let d = 0; for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) { const p = corner(e, a), q = corner(e, b); d = Math.max(d, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])); } return d; }
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+// ---------- GL ----------
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(sh);
+    gl.attachShader(p, sh);
+  }
+  gl.linkProgram(p); return p;
+}
+const meshP = prog(`attribute vec3 aPos; attribute vec3 aNor; attribute vec4 aCol;
+  uniform mat4 uMVP; uniform mat3 uNM; varying vec3 vN; varying vec4 vC;
+  void main(){ gl_Position = uMVP * vec4(aPos, 1.0); vN = uNM * aNor; vC = aCol; }`,
+  `precision mediump float; varying vec3 vN; varying vec4 vC;
+  void main(){ float d = abs(normalize(vN).z); gl_FragColor = vec4(vC.rgb * (0.38 + 0.62 * d), vC.a); }`);
+const ptP = prog(`attribute vec3 aPos; attribute vec4 aCol; uniform mat4 uMVP; uniform float uSize; varying vec4 vC;
+  void main(){ gl_Position = uMVP * vec4(aPos, 1.0); gl_PointSize = uSize; vC = aCol; }`,
+  `precision mediump float; varying vec4 vC; uniform vec3 uRing;
+  void main(){ vec2 p = gl_PointCoord * 2.0 - 1.0; float r = length(p); if (r > 1.0) discard;
+    gl_FragColor = r > 0.68 ? vec4(uRing, 1.0) : vC; }`);
+const lineP = prog(`attribute vec3 aPos; uniform mat4 uMVP; void main(){ gl_Position = uMVP * vec4(aPos, 1.0); }`,
+  `precision mediump float; uniform vec3 uCol; void main(){ gl_FragColor = vec4(uCol, 1.0); }`);
+
+function buf(arr) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return b; }
+function attr(p, name, b, n) { const l = gl.getAttribLocation(p, name); if (l < 0) return; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 0, 0); }
+function disableAttrs() { for (let i = 0; i < 4; i++) gl.disableVertexAttribArray(i); }
+
+// triangles (pos, nor, col) from a list of [p0, p1, p2, rgba]
+function triBuffers(tris) {
+  const pos = [], nor = [], col = [];
+  for (const [a, b, c, rgba] of tris) {
+    const n = norm(cross(sub3(b, a), sub3(c, a)));
+    for (const v of [a, b, c]) { pos.push(...v); nor.push(...n); col.push(...rgba); }
+  }
+  return { pos: buf(pos), nor: buf(nor), col: buf(col), n: pos.length / 3 };
+}
+
+let G = {};
+let current = [];
+function rebuild() {
+  current = state.set === 'blocked' ? SETS.blocked(state.thr) : SETS[state.set]();
+  // selected tets
+  const tris = [];
+  if (state.tets) for (const e of current) {
+    const c = [0, 1, 2, 3].map(k => corner(e, k)), rgba = [...colorOf(e), 1];
+    for (const f of [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]) tris.push([c[f[0]], c[f[1]], c[f[2]], rgba]);
+  }
+  G.tets = triBuffers(tris);
+  // markers: draw the most blocking last so they stay on top
+  // with the tets drawn, markers only for elements too small to see (diameter < 1.5% of the mesh radius)
+  const order = state.set === 'blocked' ? [...current].sort((a, b) => A.t[b] - A.t[a]) : current;
+  const mp = [], mc = [];
+  G.centroids = new Map();
+  const worst10 = new Set(state.set === 'blocked' ? [...current].sort((a, b) => A.t[a] - A.t[b]).slice(0, 10) : []);
+  const markAll = current.length <= 60; // small sets: mark every element
+  for (const e of order) {
+    const c = centroid(e); G.centroids.set(e, c);
+    if (state.tets && !markAll && diameter(e) > 0.015 * bb.r && !worst10.has(e)) continue;
+    mp.push(...c); mc.push(...colorOf(e), 1);
+  }
+  G.mk = { pos: buf(mp), col: buf(mc), n: mp.length / 3 };
+  // surfaces
+  G.surf = D.bfaces.map((f, k) => {
+    const t = []; const p = P();
+    for (let i = 0; i < f.length; i += 3) t.push([0, 1, 2].map(j => [p[3 * f[i + j]], p[3 * f[i + j] + 1], p[3 * f[i + j] + 2]]).concat([[...hex(SURF[k]), 1]]));
+    return triBuffers(t.map(x => [x[0], x[1], x[2], x[3]]));
+  });
+  updateCounts(); drawLegend(); fillWorst(); requestDraw();
+}
+
+// ---------- camera ----------
+const bb = (() => { const p = D.cur, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[i + k]); hi[k] = Math.max(hi[k], p[i + k]); }
+  return { c: lo.map((v, k) => (v + hi[k]) / 2), r: Math.hypot(...hi.map((v, k) => v - lo[k])) / 2 }; })();
+const cam = { target: [...bb.c], dist: bb.r * 2.6, yaw: 0.6, pitch: 0.35 };
+function resetView() { cam.target = [...bb.c]; cam.dist = bb.r * 2.6; cam.yaw = 0.6; cam.pitch = 0.35; requestDraw(); }
+function eye() { const cp = Math.cos(cam.pitch); return [cam.target[0] + cam.dist * cp * Math.sin(cam.yaw), cam.target[1] + cam.dist * Math.sin(cam.pitch), cam.target[2] + cam.dist * cp * Math.cos(cam.yaw)]; }
+function lookAt(e, t, up) {
+  const z = norm(sub3(e, t)), x = norm(cross(up, z)), y = cross(z, x);
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1];
+}
+function persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2); return [t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; }
+function mul(a, b) { const o = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return o; }
+let MVP, V;
+function matrices() {
+  V = lookAt(eye(), cam.target, [0, 1, 0]);
+  const near = Math.max(cam.dist * 1e-3, 1e-9), far = cam.dist + bb.r * 4;
+  MVP = mul(persp(0.75, canvas.width / canvas.height, near, far), V);
+}
+function project(p) {
+  const m = MVP, x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+    w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+  if (w <= 0) return null;
+  const r = canvas.getBoundingClientRect();
+  return [(x / w * 0.5 + 0.5) * r.width, (0.5 - y / w * 0.5) * r.height];
+}
+
+// ---------- draw ----------
+let pending = false;
+function requestDraw() { if (!pending) { pending = true; requestAnimationFrame(draw); } }
+function draw() {
+  pending = false;
+  const dpr = devicePixelRatio || 1, r = canvas.getBoundingClientRect();
+  if (canvas.width !== Math.round(r.width * dpr) || canvas.height !== Math.round(r.height * dpr)) { canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); }
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(...BG, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  matrices();
+  const NM = [V[0], V[1], V[2], V[4], V[5], V[6], V[8], V[9], V[10]];
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
+  // opaque tets
+  gl.useProgram(meshP);
+  gl.uniformMatrix4fv(gl.getUniformLocation(meshP, 'uMVP'), false, MVP);
+  gl.uniformMatrix3fv(gl.getUniformLocation(meshP, 'uNM'), false, NM);
+  const drawTris = g => { if (!g.n) return; disableAttrs(); attr(meshP, 'aPos', g.pos, 3); attr(meshP, 'aNor', g.nor, 3); attr(meshP, 'aCol', g.col, 4); gl.drawArrays(gl.TRIANGLES, 0, g.n); };
+  drawTris(G.tets);
+  // transparent context surfaces, no depth write
+  gl.useProgram(meshP); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  for (let k = 0; k < 3; k++) if (state.surf[k] && G.surf[k].n) {
+    disableAttrs(); attr(meshP, 'aPos', G.surf[k].pos, 3); attr(meshP, 'aNor', G.surf[k].nor, 3);
+    const l = gl.getAttribLocation(meshP, 'aCol'); gl.disableVertexAttribArray(l); gl.vertexAttrib4f(l, ...hex(SURF[k]), state.sop);
+    gl.drawArrays(gl.TRIANGLES, 0, G.surf[k].n);
+  }
+  gl.depthMask(true); gl.disable(gl.BLEND);
+  // edges of the hovered / selected element, always visible
+  gl.useProgram(lineP); gl.uniformMatrix4fv(gl.getUniformLocation(lineP, 'uMVP'), false, MVP);
+  gl.disable(gl.DEPTH_TEST);
+  for (const [e, col] of [[state.sel, dark ? [1, 1, 1] : [0, 0, 0]], [state.hover, hex(css('--accent'))]]) {
+    if (e < 0) continue;
+    const c = [0, 1, 2, 3].map(k => corner(e, k)), l = [];
+    for (const [a, b] of [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]) l.push(...c[a], ...c[b]);
+    const b = buf(l); disableAttrs(); attr(lineP, 'aPos', b, 3);
+    gl.uniform3fv(gl.getUniformLocation(lineP, 'uCol'), col); gl.drawArrays(gl.LINES, 0, 12); gl.deleteBuffer(b);
+  }
+  gl.enable(gl.DEPTH_TEST);
+  // markers, on top of everything
+  gl.disable(gl.DEPTH_TEST);
+  if (G.mk.n) {
+    gl.useProgram(ptP);
+    gl.uniformMatrix4fv(gl.getUniformLocation(ptP, 'uMVP'), false, MVP);
+    gl.uniform1f(gl.getUniformLocation(ptP, 'uSize'), state.msize * dpr);
+    gl.uniform3fv(gl.getUniformLocation(ptP, 'uRing'), BG);
+    disableAttrs(); attr(ptP, 'aPos', G.mk.pos, 3); attr(ptP, 'aCol', G.mk.col, 4);
+    gl.drawArrays(gl.POINTS, 0, G.mk.n);
+  }
+  gl.enable(gl.DEPTH_TEST);
+}
+
+// ---------- interaction ----------
+let drag = null;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 2, moved: false }; canvas.classList.add('dragging'); });
+addEventListener('mouseup', e => { if (drag && !drag.moved && e.target === canvas) { state.sel = pick(e); showInfo(state.sel); markRow(); requestDraw(); } drag = null; canvas.classList.remove('dragging'); });
+addEventListener('mousemove', e => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+    if (Math.abs(dx) + Math.abs(dy) > 0) drag.moved = true;
+    if (drag.pan) {
+      const h = canvas.getBoundingClientRect().height, s = 2 * cam.dist * Math.tan(0.375) / h;
+      const right = [V[0], V[4], V[8]], up = [V[1], V[5], V[9]];
+      for (let k = 0; k < 3; k++) cam.target[k] += (-dx * right[k] + dy * up[k]) * s;
+    } else { cam.yaw -= dx * 0.008; cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + dy * 0.008)); }
+    hideTip(); requestDraw(); return;
+  }
+  if (e.target !== canvas) return;
+  const h = pick(e);
+  if (h !== state.hover) { state.hover = h; requestDraw(); }
+  if (h >= 0) showTip(e, h); else hideTip();
+});
+canvas.addEventListener('mouseleave', () => { state.hover = -1; hideTip(); requestDraw(); });
+canvas.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(bb.r * 1e-7, Math.min(bb.r * 20, cam.dist * Math.exp(e.deltaY * 0.0012))); hideTip(); requestDraw(); }, { passive: false });
+canvas.addEventListener('dblclick', e => { const h = pick(e); if (h >= 0) focus(h); });
+function pick(ev) {
+  const r = canvas.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  let best = -1, bd = Math.max(8, state.msize * 0.8) ** 2;
+  for (const [e, c] of G.centroids) { const p = project(c); if (!p) continue; const d = (p[0] - mx) ** 2 + (p[1] - my) ** 2; if (d <= bd) { bd = d; best = e; } }
+  return best;
+}
+function focus(e) {
+  const c = centroid(e), d = diameter(e), start = { t: [...cam.target], d: cam.dist }, end = { t: c, d: Math.max(d * 4, bb.r * 1e-6) };
+  state.sel = e; showInfo(e); markRow();
+  const t0 = performance.now();
+  (function step(now) {
+    const u = Math.min(1, (now - t0) / 600), s = u * u * (3 - 2 * u);
+    for (let k = 0; k < 3; k++) cam.target[k] = start.t[k] + (end.t[k] - start.t[k]) * s;
+    cam.dist = Math.exp(Math.log(start.d) + (Math.log(end.d) - Math.log(start.d)) * s);
+    draw(); if (u < 1) requestAnimationFrame(step);
+  })(t0);
+}
+const fmt = (x, d = 2) => x === null || x === undefined ? '—' : (x === 0 ? '0' : (Math.abs(x) >= 1e-3 && Math.abs(x) < 1e4 ? (+x.toPrecision(d)).toString() : x.toExponential(d - 1)));
+function describe(e) {
+  return `<b>Element ${e}</b><table>
+    <tr><td style="text-align:left">certified step t</td><td>${A.t[e] === null ? '≥ 1' : fmt(A.t[e])}</td></tr>
+    <tr><td style="text-align:left">rest volume / mean</td><td>${fmt(A.vol[e])}</td></tr>
+    <tr><td style="text-align:left">min b / J0</td><td>${fmt(A.minb[e])}</td></tr>
+    <tr><td style="text-align:left">frozen corners</td><td>${A.nd[e]}</td></tr>
+    <tr><td style="text-align:left">${D.summary.soft} corners</td><td>${A.ns[e]}</td></tr>
+    <tr><td style="text-align:left">free corners</td><td>${4 - nfixed(e)}</td></tr>
+    <tr><td style="text-align:left">certificate leaves</td><td>${A.leaves[e]}</td></tr></table>`;
+}
+const tip = document.getElementById('tip');
+function showTip(ev, e) {
+  tip.innerHTML = describe(e); tip.style.display = 'block';
+  const r = canvas.getBoundingClientRect(); let x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
+  if (x + tip.offsetWidth > r.width - 8) x -= tip.offsetWidth + 28;
+  if (y + tip.offsetHeight > r.height - 8) y -= tip.offsetHeight + 28;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+function hideTip() { tip.style.display = 'none'; }
+function showInfo(e) {
+  const el = document.getElementById('info');
+  if (e < 0) { el.className = 'muted'; el.innerHTML = 'Hover a marker for details; click to select, double-click to zoom to it.'; return; }
+  el.className = ''; el.innerHTML = describe(e) + '<p style="margin-top:6px"><button id="zoomsel">Zoom to it</button></p>';
+  document.getElementById('zoomsel').onclick = () => focus(e);
+}
+
+// ---------- panel ----------
+function updateCounts() {
+  const thrs = { blocked: SETS.blocked(state.thr).length, micro: SETS.micro().length, frozen3: SETS.frozen3().length, nofree: SETS.nofree().length };
+  for (const k in thrs) document.getElementById('c-' + k).textContent = thrs[k].toLocaleString();
+  D.bfaces.forEach((f, k) => document.getElementById('c-s' + k).textContent = (f.length / 3).toLocaleString());
+  SURF.forEach((c, k) => document.getElementById('sw' + k).style.background = c);
+}
+function drawLegend() {
+  const el = document.getElementById('legend');
+  if (state.set === 'blocked') {
+    el.innerHTML = `<p>Certified step t along the first Newton direction: the largest fraction of the step for which the element stays valid.</p>
+      <div class="ramp" style="background:linear-gradient(90deg, ${RAMP.join(',')})"></div>
+      <div class="ramp-labels"><span>0.1</span><span>1e-2</span><span>1e-3</span><span>1e-4</span><span>≤ 1e-5</span></div>`;
+  } else {
+    const label = { micro: 'Micro-element', frozen3: '3+ frozen corners', nofree: 'No free corner' }[state.set];
+    el.innerHTML = `<label style="cursor:default"><span class="swatch" style="background:${CAT[state.set]}"></span>${label}</label>`;
+  }
+}
+function fillWorst() {
+  const tb = document.querySelector('#worst tbody'); tb.innerHTML = '';
+  if (!D.has_blocked) { tb.innerHTML = '<tr><td colspan="5" class="muted" style="text-align:left">No blocked line search recorded.</td></tr>'; return; }
+  const list = [...Array(NE).keys()].filter(e => A.t[e] !== null).sort((a, b) => A.t[a] - A.t[b]).slice(0, 25);
+  for (const e of list) {
+    const tr = document.createElement('tr'); tr.dataset.e = e;
+    tr.innerHTML = `<td>${e}</td><td>${fmt(A.t[e])}</td><td>${fmt(A.vol[e])}</td><td>${A.nd[e]}</td><td>${A.ns[e]}</td>`;
+    tr.onclick = () => { if (!G.centroids.has(e)) { document.querySelector('input[name=set][value=blocked]').checked = true; state.set = 'blocked'; document.getElementById('thr').value = '0.1'; state.thr = 0.1; rebuild(); } focus(e); };
+    tb.appendChild(tr);
+  }
+  markRow();
+}
+function markRow() { document.querySelectorAll('#worst tbody tr').forEach(tr => tr.classList.toggle('sel', +tr.dataset.e === state.sel)); }
+
+function fillSummary() {
+  const S = D.summary;
+  document.getElementById('subtitle').textContent = `${S.n_elements.toLocaleString()} P3 tets, ${S.n_nodes.toLocaleString()} corner nodes.` + (D.has_blocked ? ' Certified steps along the first blocked Newton direction.' : '');
+  document.getElementById('softhead').textContent = S.soft === 'Laplacian' ? 'Lapl.' : S.soft;
+  const t2 = S.tabs.find(t => t.thr === 0.01), t1 = S.tabs.find(t => t.thr === 0.1);
+  if (D.finding) document.getElementById('finding').innerHTML = D.finding;
+  else if (!D.has_blocked) document.getElementById('finding').innerHTML = '<p>No blocked line search recorded for this run.</p>';
+  else document.getElementById('finding').innerHTML =
+    `<p><b>No blocker has 3 frozen corners.</b> All ${t2.n} elements with t &lt; 0.01 have every corner constrained: one or two frozen, the rest on the ${S.soft} surface. Of the ${t1.n} with t &lt; 0.1, ${t1.nu[4]} have no free corner and ${t1.nd[3]} have 3 frozen corners.</p>
+     <p class="muted">The mesh is one layer thick between the two surfaces: ${S.all.nu[4].toLocaleString()} of ${S.n_elements.toLocaleString()} elements have no free corner, while ${S.all.nd[3].toLocaleString()} have 3 frozen corners and are mostly well shaped.</p>`;
+  const rows = [];
+  for (const t of S.tabs) {
+    rows.push(`<tr><td>t &lt; ${t.thr} (${t.n})</td><td></td><td></td><td></td><td></td><td></td></tr>`);
+    for (const [name, k] of [['frozen', 'nd'], [S.soft, 'ns'], ['either', 'nu']])
+      rows.push(`<tr><td style="padding-left:14px" class="muted">${name}</td>${t[k].map(v => `<td>${v}</td>`).join('')}</tr>`);
+  }
+  document.getElementById('xtab').innerHTML = `<thead><tr><th>Corners in set</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody>${rows.join('')}</tbody>`;
+}
+
+document.querySelectorAll('input[name=set]').forEach(r => r.onchange = () => { state.set = r.value; state.hover = -1; rebuild(); });
+document.getElementById('thr').onchange = e => { state.thr = +e.target.value; document.querySelector('input[name=set][value=blocked]').checked = true; state.set = 'blocked'; rebuild(); };
+document.querySelectorAll('input[name=geo]').forEach(r => r.onchange = () => { state.geo = r.value; rebuild(); });
+document.getElementById('tets').onchange = e => { state.tets = e.target.checked; rebuild(); };
+document.getElementById('msize').oninput = e => { state.msize = +e.target.value; requestDraw(); };
+for (let k = 0; k < 3; k++) document.getElementById('s' + k).onchange = e => { state.surf[k] = e.target.checked; requestDraw(); };
+document.getElementById('sop').oninput = e => { state.sop = e.target.value / 100; requestDraw(); };
+document.getElementById('reset').onclick = resetView;
+addEventListener('resize', requestDraw);
+document.querySelector(`input[name=set][value=${state.set}]`).checked = true;
+fillSummary();
+rebuild();
+</script>
+</body>
+</html>

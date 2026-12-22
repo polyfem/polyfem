@@ -50,7 +50,6 @@ namespace polyfem::solver
 					  int dimension);
 		virtual ~NLHomoProblem() = default;
 
-		double value(const TVector &x) override;
 		void gradient(const TVector &x, TVector &gradv) override;
 		void hessian(const TVector &x, THessian &hessian) override;
 
@@ -75,6 +74,7 @@ namespace polyfem::solver
 
 		void init(const TVector &x0) override;
 		bool is_step_valid(const TVector &x0, const TVector &x1) override;
+		bool is_step_acceptable(const TVector &x0, const TVector &x1) override;
 		bool is_step_collision_free(const TVector &x0, const TVector &x1) override;
 		double max_step_size(const TVector &x0, const TVector &x1) override;
 
@@ -92,6 +92,7 @@ namespace polyfem::solver
 		bool has_symmetry_constraint() const { return only_symmetric; }
 
 	private:
+		double energy(const TVector &x, EnergyComponents *components) override;
 		void init_projection();
 		Eigen::MatrixXd constraint_grad() const;
 

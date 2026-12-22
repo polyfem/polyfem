@@ -6,6 +6,8 @@
 #include <polyfem/assembler/MacroStrain.hpp>
 #include <polyfem/assembler/ViscousDamping.hpp>
 #include <polyfem/solver/SolveData.hpp>
+#include <polyfem/solver/ALSolver.hpp>
+#include <polyfem/solver/NLProblem.hpp>
 
 #include <ipc/collision_mesh.hpp>
 
@@ -18,6 +20,8 @@ namespace polyfem::varform
 	public:
 		using ElasticVarForm::ElasticVarForm;
 		void init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path) override;
+		void enable_solve_diagnostics() { solve_diagnostics_enabled_ = true; }
+		void save_last_accepted_result() const;
 
 		bool is_contact_enabled() const override
 		{
@@ -115,6 +119,11 @@ namespace polyfem::varform
 		bool contact_dhat_was_explicit_ = false;
 
 		int n_obstacle_vertices() const override { return obstacle.n_vertices(); }
+
+	private:
+		void save_static_rejection(const solver::ElasticForm::StaticRejection &rejection, const solver::ElasticForm::QuadratureSnapshot &after_refinement, double time);
+		bool solve_diagnostics_enabled_ = false;
+		int static_rejection_exports_ = 0;
 	};
 
 	class NonlinearElasticTransientVarForm : public NonlinearElasticVarForm

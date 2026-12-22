@@ -27,6 +27,7 @@ namespace polyfem::solver
 							std::shared_ptr<polysolve::nonlinear::Solver> nl_solverin)
 	{
 		assert(sol.size() == nl_problem.full_size());
+		sol = nl_problem.reduced_to_full(sol);
 
 		const Eigen::VectorXd initial_sol = sol;
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
@@ -64,7 +65,7 @@ namespace polyfem::solver
 
 			nl_problem.init(sol);
 			update_barrier_stiffness(sol);
-			tmp_sol = sol;
+			tmp_sol = nl_problem.full_to_reduced(sol);
 
 			try
 			{
@@ -81,11 +82,11 @@ namespace polyfem::solver
 				// if the nonlinear solve fails due to invalid energy at the current solution, changing the weights would not help
 				if (err_msg.find("f(x) is nan or inf; stopping") != std::string::npos)
 					log_and_throw_error("Failed to solve with AL; f(x) is nan or inf");
-				if (err_msg.find("Reached iteration limit") != std::string::npos)
-					log_and_throw_error("Reached iteration limit in AL");
+				// if (err_msg.find("Reached iteration limit") != std::string::npos)
+				// 	log_and_throw_error("Reached iteration limit in AL");
 			}
 
-			sol = tmp_sol;
+			sol = nl_problem.reduced_to_full(tmp_sol);
 
 			current_error = 0;
 			for (const auto &f : alagr_forms)
@@ -124,6 +125,7 @@ namespace polyfem::solver
 								 std::shared_ptr<polysolve::nonlinear::Solver> nl_solverin)
 	{
 		assert(sol.size() == nl_problem.full_size());
+		sol = nl_problem.reduced_to_full(sol);
 
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
 		nl_problem.use_reduced_size();

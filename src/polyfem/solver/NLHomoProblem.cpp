@@ -100,18 +100,15 @@ namespace polyfem::solver
 		return grad;
 	}
 
-	double NLHomoProblem::value(const TVector &x)
+	double NLHomoProblem::energy(const TVector &x, EnergyComponents *components)
 	{
-		double val = FullNLProblem::value(reduced_to_full(x));
+		double val = FullNLProblem::energy(reduced_to_full(x), components);
 
 		if (penalty_problem_ && full_size() == current_size())
-		{
-			val += penalty_problem_->value(x);
-		}
+			val += sum_energies(penalty_problem_->forms(), x, components);
 
-		for (auto &form : homo_forms)
-			if (form->enabled())
-				val += form->value(reduced_to_extended(x));
+		if (!homo_forms.empty())
+			val = sum_energies(homo_forms, reduced_to_extended(x), components, val);
 
 		return val;
 	}
@@ -412,6 +409,16 @@ namespace polyfem::solver
 		for (auto &form : homo_forms)
 			if (form->enabled())
 				flag &= form->is_step_valid(reduced_to_extended(x0), reduced_to_extended(x1));
+
+		return flag;
+	}
+
+	bool NLHomoProblem::is_step_acceptable(const TVector &x0, const TVector &x1)
+	{
+		bool flag = NLProblem::is_step_acceptable(x0.head(reduced_size()), x1.head(reduced_size()));
+		for (auto &form : homo_forms)
+			if (form->enabled())
+				flag &= form->is_step_acceptable(reduced_to_extended(x0), reduced_to_extended(x1));
 
 		return flag;
 	}

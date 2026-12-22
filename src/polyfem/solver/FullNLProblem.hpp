@@ -16,12 +16,17 @@ namespace polyfem::solver
 		virtual void init(const TVector &x0) override;
 
 		virtual double value(const TVector &x) override;
+		bool callback(const polysolve::nonlinear::Criteria &state, const TVector &x) override;
 		virtual void gradient(const TVector &x, TVector &gradv) override;
 		virtual void hessian(const TVector &x, THessian &hessian) override;
 
 		virtual bool is_step_valid(const TVector &x0, const TVector &x1) override;
+		virtual bool is_step_acceptable(const TVector &x0, const TVector &x1) override;
 		virtual bool is_step_collision_free(const TVector &x0, const TVector &x1);
 		virtual double max_step_size(const TVector &x0, const TVector &x1) override;
+		bool direction_needs_recompute() override;
+		bool rejection_kept_problem() override;
+		void line_search_failed_after_rejection() override;
 
 		virtual void line_search_begin(const TVector &x0, const TVector &x1) override;
 		virtual void line_search_end() override;
@@ -50,6 +55,10 @@ namespace polyfem::solver
 		virtual double normalize_forms();
 
 	protected:
+		using EnergyComponents = std::vector<std::pair<std::string, double>>;
+		virtual double energy(const TVector &x, EnergyComponents *components);
+		static double sum_energies(const std::vector<std::shared_ptr<Form>> &forms, const TVector &x, EnergyComponents *components, double total = 0);
+
 		std::vector<std::shared_ptr<Form>> forms_;
 		const bool is_residual_;
 	};

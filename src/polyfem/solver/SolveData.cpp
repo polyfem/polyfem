@@ -13,6 +13,9 @@
 #include <polyfem/solver/forms/PressureForm.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
+#include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 #include <polyfem/solver/forms/TangentialAdhesionForm.hpp>
@@ -102,6 +105,7 @@ namespace polyfem::solver
 		const double jacobian_threshold,
 		const ElementInversionCheck check_inversion,
 		const unsigned conservative_max_iter,
+		const json &bernstein_validity,
 
 		// Body form
 		const int n_pressure_bases,
@@ -209,10 +213,50 @@ namespace polyfem::solver
 		std::vector<std::shared_ptr<Form>> forms;
 		al_form.clear();
 
-		elastic_form = std::make_shared<ElasticForm>(
-			n_bases, bases, geom_bases, assembler, ass_vals_cache,
-			t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
-		forms.push_back(elastic_form);
+		elastic_form = nullptr;
+		bernstein_form = nullptr;
+		inversion_check_form = nullptr;
+		degenerate_mesh = nullptr;
+		if (assembler.name() != "JensenAMIPS")
+		{
+			elastic_form = std::make_shared<ElasticForm>(
+				n_bases, bases, geom_bases, assembler, ass_vals_cache,
+				t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
+			forms.push_back(elastic_form);
+		}
+		else
+		{
+			// The JensenAMIPS material: AMIPS's Jensen upper bound on the Bernstein
+			// coefficients of det J (BernsteinValidityForm) is the elastic energy,
+			// and its certificate caps the line search step.
+			const json bv = bernstein_validity.is_object() ? bernstein_validity : json::object();
+			BernsteinValidityForm::Params p;
+			p.tau = bv.value("tau", p.tau);
+			p.max_depth = bv.value("max_depth", p.max_depth);
+			p.certify_depth = bv.value("certify_depth", p.certify_depth);
+			p.rel_tol = bv.value("rel_tol", p.rel_tol);
+			p.refine = bv.value("refine", p.refine);
+			p.project_hessian = bv.value("project_hessian", p.project_hessian);
+			p.quadrature_order = bv.value("quadrature_order", p.quadrature_order);
+			p.final_check = bv.value("final_check", p.final_check);
+			const std::string element_weight = bv.value("element_weight", std::string(p.mean_element_weight ? "mean" : "volume"));
+			if (element_weight != "volume" && element_weight != "mean")
+				log_and_throw_error("solver/advanced/bernstein_validity/element_weight must be \"volume\" or \"mean\", not {}", element_weight);
+			p.mean_element_weight = element_weight == "mean";
+			p.diagnostics = bv.value("diagnostics", p.diagnostics);
+			bernstein_form = std::make_shared<BernsteinValidityForm>(n_bases, bases, geom_bases, assembler, is_volume, p);
+			forms.push_back(bernstein_form);
+
+			// check_inversion on top of the certificate, from a form of its own: the
+			// elastic form's check is tied to its quadrature, which is not used here.
+			if (is_conservative(check_inversion))
+			{
+				inversion_check_form = std::make_shared<InversionCheckForm>(
+					n_bases, bases, geom_bases, is_volume, check_inversion, jacobian_threshold, conservative_max_iter);
+				forms.push_back(inversion_check_form);
+			}
+			logger().info("JensenAMIPS: line-search inversion check {}", json(check_inversion).get<std::string>());
+		}
 
 		if (rhs_assembler != nullptr)
 		{
@@ -452,8 +496,54 @@ namespace polyfem::solver
 						file.read_int_vector(child("A_triplets/rows")), file.read_int_vector(child("A_triplets/cols")),
 						file.read_double_vector(child("A_triplets/values")), bin, local2global, A, b);
 
-				forms.push_back(std::make_shared<QuadraticPenaltyForm>(A, b, weight));
+				const std::string name = j.value("name", "");
+				forms.push_back(std::make_shared<QuadraticPenaltyForm>(
+					A, b, weight, name.empty() ? fmt::format("quadratic-penalty({})", path) : name));
 			});
+		}
+
+		if (bernstein_form && bernstein_form->params().diagnostics)
+		{
+			std::vector<std::pair<std::string, std::vector<int>>> penalty_dofs;
+			for (const auto &f : forms)
+				if (auto q = std::dynamic_pointer_cast<QuadraticPenaltyForm>(f))
+				{
+					// A x = b, A column-major: the involved dofs are A's nonzero columns
+					std::vector<int> dofs;
+					const StiffnessMatrix &A = q->matrix();
+					static_assert(!StiffnessMatrix::IsRowMajor);
+					for (int c = 0; c < A.outerSize(); ++c)
+						for (StiffnessMatrix::InnerIterator it(A, c); it; ++it)
+							if (it.value() != 0)
+							{
+								dofs.push_back(c);
+								break;
+							}
+					std::sort(dofs.begin(), dofs.end());
+					dofs.erase(std::unique(dofs.begin(), dofs.end()), dofs.end());
+					logger().info("Soft constraint '{}': weight {:g}, {} rows, {} dofs involved", q->energy_name(), q->penalty_weight(), A.rows(), dofs.size());
+					penalty_dofs.emplace_back(q->energy_name(), dofs);
+				}
+			// overlap with the Dirichlet dofs, and the union of everything constrained (weight > 0)
+			std::vector<int> dirichlet(boundary_nodes.begin(), boundary_nodes.end());
+			std::sort(dirichlet.begin(), dirichlet.end());
+			std::vector<int> all = dirichlet;
+			for (const auto &f : forms)
+				if (auto q = std::dynamic_pointer_cast<QuadraticPenaltyForm>(f))
+				{
+					const auto &dofs = std::find_if(penalty_dofs.begin(), penalty_dofs.end(), [&](const auto &p) { return p.first == q->energy_name(); })->second;
+					std::vector<int> inter;
+					std::set_intersection(dofs.begin(), dofs.end(), dirichlet.begin(), dirichlet.end(), std::back_inserter(inter));
+					logger().info("Soft constraint '{}': {} of its dofs are also Dirichlet dofs", q->energy_name(), inter.size());
+					if (q->penalty_weight() > 0)
+					{
+						std::vector<int> u;
+						std::set_union(all.begin(), all.end(), dofs.begin(), dofs.end(), std::back_inserter(u));
+						all.swap(u);
+					}
+				}
+			penalty_dofs.emplace_back("dirichlet_or_soft", all);
+			bernstein_form->set_constraint_info(boundary_nodes, penalty_dofs);
 		}
 
 		if (macro_strain_constraint.is_active())
@@ -618,10 +708,19 @@ namespace polyfem::solver
 		}
 	}
 
+	const solver::Form *SolveData::elastic_energy_form() const
+	{
+		if (elastic_form)
+			return elastic_form.get();
+		return bernstein_form.get();
+	}
+
 	std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> SolveData::named_forms() const
 	{
 		std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> res{
 			{"elastic", elastic_form},
+			{"bernstein_validity", bernstein_form},
+			{"inversion_check", inversion_check_form},
 			{"inertia", inertia_form},
 			{"body", body_form},
 			{"contact", contact_form},

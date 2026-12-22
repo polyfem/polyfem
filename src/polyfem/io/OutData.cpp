@@ -1,5 +1,6 @@
 #include "OutData.hpp"
 
+#include <algorithm>
 #include <tuple>
 #include <utility>
 
@@ -25,6 +26,7 @@
 #include <polyfem/utils/getRSS.h>
 #include <polyfem/utils/EdgeSampler.hpp>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/par_for.hpp>
 #include <polyfem/utils/BoundarySampler.hpp>
 #include <polyfem/utils/Timer.hpp>
@@ -621,6 +623,8 @@ namespace polyfem::io
 		if (!mesh.is_volume() || mesh.has_poly()
 			|| !dynamic_cast<const Mesh3D &>(mesh).is_conforming())
 		{
+			if (geom_bases)
+				log_and_throw_error("Geometry-aware collision sampling requires a conforming volume mesh without polytopes.");
 			logger().warn("max_order collision-proxy sampling requires a conforming volume mesh without polytopes; falling back to the standard boundary extraction");
 			extract_boundary_mesh(mesh, n_bases, bases, total_local_boundary,
 								  node_positions, boundary_edges, boundary_triangles, displacement_map_entries);
@@ -3018,11 +3022,28 @@ namespace polyfem::io
 		*this = OutStatsData();
 	}
 
-	void OutStatsData::count_flipped_elements(const polyfem::mesh::Mesh &mesh, const std::vector<polyfem::basis::ElementBases> &gbases)
+	void OutStatsData::count_flipped_elements(const polyfem::mesh::Mesh &mesh, const std::vector<polyfem::basis::ElementBases> &gbases,
+		const utils::DegenerateMesh *degenerate)
 	{
 		using namespace mesh;
 
 		logger().info("Counting flipped elements...");
+		// Declared collapsed corners need the same conservative certificate as
+		// the solver: zero at the marked corner is allowed, inversion is not.
+		if (degenerate && !degenerate->empty())
+		{
+			const int n_nodes = *std::max_element(degenerate->dofs.begin(), degenerate->dofs.end()) + 1;
+			const Eigen::VectorXd zero = Eigen::VectorXd::Zero(n_nodes * degenerate->dim);
+			const auto [valid, id, tree] = utils::is_valid(
+				degenerate->dim, {}, gbases, zero, 0, 100000, nullptr, degenerate);
+			if (!valid)
+			{
+				++n_flipped;
+				log_and_throw_error("element {} is flipped or could not be certified with collapsed corners", id);
+			}
+			logger().info(" done");
+			return;
+		}
 		const auto &els_tag = mesh.elements_tag();
 
 		// flipped_elements.clear();
