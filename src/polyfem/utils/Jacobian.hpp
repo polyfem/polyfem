@@ -93,6 +93,11 @@ namespace polyfem::utils
 		std::vector<std::unique_ptr<Tree>> children;
 	};
 
+	/// @brief Vertices of child @p i of the reference simplex under the
+	/// regular 1:2^dim split used for quadrature refinement, in the
+	/// parent's reference coordinates. Rows are vertices.
+	Eigen::MatrixXd refined_nodes(const int dim, const int i);
+
 	Eigen::VectorXd robust_evaluate_jacobian(
 		const int order,
 		const Eigen::MatrixXd &cp,

@@ -64,6 +64,90 @@ namespace polyfem::utils
 		return cp;
 	}
 
+	Eigen::MatrixXd refined_nodes(const int dim, const int i)
+	{
+		Eigen::MatrixXd A(dim + 1, dim);
+		if (dim == 2)
+		{
+			A << 0., 0.,
+				1., 0.,
+				0., 1.;
+			switch (i)
+			{
+			case 0:
+				break;
+			case 1:
+				A.col(0).array() += 1;
+				break;
+			case 2:
+				A.col(1).array() += 1;
+				break;
+			case 3:
+				A.array() -= 1;
+				A *= -1;
+				break;
+			default:
+				throw std::runtime_error("Invalid node index");
+			}
+		}
+		else
+		{
+			A << 0, 0, 0,
+				1, 0, 0,
+				0, 1, 0,
+				0, 0, 1;
+			switch (i)
+			{
+			case 0:
+				break;
+			case 1:
+				A.col(0).array() += 1;
+				break;
+			case 2:
+				A.col(1).array() += 1;
+				break;
+			case 3:
+				A.col(2).array() += 1;
+				break;
+			case 4:
+			{
+				Eigen::VectorXd tmp = 1. - A.col(0).array() - A.col(1).array();
+				A.col(2) += A.col(1);
+				A.col(1) = A.col(0);
+				A.col(0) = tmp;
+				break;
+			}
+			case 5:
+			{
+				Eigen::VectorXd tmp = 1. - A.col(0).array();
+				A.col(1) += A.col(0);
+				A.col(0) = tmp;
+				break;
+			}
+			case 6:
+			{
+				Eigen::VectorXd tmp0 = A.col(0);
+				Eigen::VectorXd tmp1 = A.col(1);
+				A.col(0) = tmp1;
+				A.col(1) = 1. - tmp0.array() - tmp1.array();
+				A.col(2) += tmp0 + tmp1;
+				break;
+			}
+			case 7:
+			{
+				Eigen::VectorXd tmp = A.col(1);
+				A.col(0) += tmp;
+				A.col(1) = 1. - tmp.array();
+				A.col(2) += tmp;
+				break;
+			}
+			default:
+				throw std::runtime_error("Invalid node index");
+			}
+		}
+		return A / 2;
+	}
+
 	Eigen::VectorXd robust_evaluate_jacobian(
 		const int order,
 		const Eigen::MatrixXd &cp,
