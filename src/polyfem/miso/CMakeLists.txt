@@ -23,6 +23,31 @@ target_include_directories(miso SYSTEM PUBLIC
 # The generated/ CMakeLists.txt adds all generated sources via target_sources(miso PRIVATE ...).
 add_subdirectory(generated)
 
+# Four generated files need 3 to 9 GB of memory each to compile with GCC, too
+# much to compile them side by side on a CI runner. Give each its own target and
+# compile them one at a time: Ninja through a job pool, Makefiles through the
+# dependencies between the targets.
+set_property(GLOBAL APPEND PROPERTY JOB_POOLS miso_large_files=1)
+get_target_property(miso_sources miso SOURCES)
+set(miso_large_files ${miso_sources})
+list(FILTER miso_large_files INCLUDE REGEX "/P3Tet(Deg)?CGV/(CL_m0|LB_3p6_1p3)\\.cpp$")
+list(REMOVE_ITEM miso_sources ${miso_large_files})
+set_property(TARGET miso PROPERTY SOURCES ${miso_sources})
+set(previous "")
+foreach(file IN LISTS miso_large_files)
+	string(REGEX REPLACE ".*/([^/]+)/([^/]+)\\.cpp$" "miso_\\1_\\2" target "${file}")
+	add_library(${target} OBJECT "${file}")
+	target_compile_features(${target} PRIVATE cxx_std_23)
+	target_link_libraries(${target} PRIVATE misolib::misolib)
+	target_include_directories(${target} SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+	set_target_properties(${target} PROPERTIES JOB_POOL_COMPILE miso_large_files)
+	if(previous)
+		add_dependencies(${target} ${previous})
+	endif()
+	set(previous ${target})
+	target_sources(miso PRIVATE $<TARGET_OBJECTS:${target}>)
+endforeach()
+
 target_link_libraries(polyfem PRIVATE miso)
 target_compile_definitions(polyfem PUBLIC POLYFEM_WITH_MISO)
 
