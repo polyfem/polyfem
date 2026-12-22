@@ -23,14 +23,14 @@ target_include_directories(miso SYSTEM PUBLIC
 # The generated/ CMakeLists.txt adds all generated sources via target_sources(miso PRIVATE ...).
 add_subdirectory(generated)
 
-# Four generated files need 3 to 9 GB of memory each to compile with GCC, too
+# Six generated files need 3 to 9 GB of memory each to compile with GCC, too
 # much to compile them side by side on a CI runner. Give each its own target and
 # compile them one at a time: Ninja through a job pool, Makefiles through the
 # dependencies between the targets.
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS miso_large_files=1)
 get_target_property(miso_sources miso SOURCES)
 set(miso_large_files ${miso_sources})
-list(FILTER miso_large_files INCLUDE REGEX "/P3Tet(Deg)?CGV/(CL_m0|LB_3p6_1p3)\\.cpp$")
+list(FILTER miso_large_files INCLUDE REGEX "/P3Tet(Deg)?CGV/(CL_m0|LB_3p6_1p3|subdiv_0_3p6_1p3)\\.cpp$")
 list(REMOVE_ITEM miso_sources ${miso_large_files})
 set_property(TARGET miso PROPERTY SOURCES ${miso_sources})
 set(previous "")
