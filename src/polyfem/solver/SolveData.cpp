@@ -13,8 +13,8 @@
 #include <polyfem/solver/forms/PressureForm.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
-#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/BernsteinIsometricForm.hpp>
+#include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 #include <polyfem/solver/forms/TangentialAdhesionForm.hpp>
@@ -104,7 +104,7 @@ namespace polyfem::solver
 		const double jacobian_threshold,
 		const ElementInversionCheck check_inversion,
 		const unsigned conservative_max_iter,
-		const json &bernstein_validity,
+		const BernsteinValidityForm::Params &bernstein_params,
 
 		// Body form
 		const int n_pressure_bases,
@@ -212,53 +212,25 @@ namespace polyfem::solver
 		std::vector<std::shared_ptr<Form>> forms;
 		al_form.clear();
 
-		elastic_form = nullptr;
-		bernstein_form = nullptr;
-		if (assembler.name() != "JensenAMIPS" && assembler.name() != "JensenIsometric")
+		if (assembler.name() == "JensenAMIPS" || assembler.name() == "JensenIsometric")
+		{
+			// These materials have their own elastic form, which also limits the line search step.
+			if (check_inversion != ElementInversionCheck::Discrete)
+				log_and_throw_error("{} supports only \"Discrete\" for solver/advanced/check_inversion", assembler.name());
+			if (assembler.name() == "JensenIsometric")
+				elastic_form = std::make_shared<BernsteinIsometricForm>(
+					n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, bernstein_params);
+			else
+				elastic_form = std::make_shared<BernsteinValidityForm>(
+					n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, bernstein_params);
+		}
+		else
 		{
 			elastic_form = std::make_shared<ElasticForm>(
 				n_bases, bases, geom_bases, assembler, ass_vals_cache,
 				t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
-			forms.push_back(elastic_form);
 		}
-		else
-		{
-			// The JensenAMIPS and JensenIsometric materials have their own form in
-			// place of the elastic form, which also limits the line search step.
-			if (check_inversion != ElementInversionCheck::Discrete)
-				log_and_throw_error("{} supports only \"Discrete\" for solver/advanced/check_inversion", assembler.name());
-			const json bv = bernstein_validity.is_object() ? bernstein_validity : json::object();
-			BernsteinValidityForm::Params p;
-			p.tau = bv.value("tau", p.tau);
-			p.max_depth = bv.value("max_depth", p.max_depth);
-			p.certify_depth = bv.value("certify_depth", p.certify_depth);
-			p.rel_tol = bv.value("rel_tol", p.rel_tol);
-			p.refine = bv.value("refine", p.refine);
-			p.project_hessian = bv.value("project_hessian", p.project_hessian);
-			p.quadrature_order = bv.value("quadrature_order", p.quadrature_order);
-			const std::string element_weight = bv.value("element_weight", std::string(p.mean_element_weight ? "mean" : "volume"));
-			if (element_weight != "volume" && element_weight != "mean")
-				log_and_throw_error("solver/advanced/bernstein_validity/element_weight must be \"volume\" or \"mean\", not {}", element_weight);
-			p.mean_element_weight = element_weight == "mean";
-			const std::string bound = bv.value("bound", std::string("jensen"));
-			if (bound != "jensen" && bound != "smooth")
-				log_and_throw_error("solver/advanced/bernstein_validity/bound must be \"jensen\" or \"smooth\", not {}", bound);
-			p.bound = bound == "smooth" ? BernsteinValidityForm::Bound::Smooth : BernsteinValidityForm::Bound::Jensen;
-			const std::string smooth_hessian = bv.value("smooth_hessian", std::string("projected"));
-			if (smooth_hessian != "semidefinite" && smooth_hessian != "projected")
-				log_and_throw_error("solver/advanced/bernstein_validity/smooth_hessian must be \"semidefinite\" or \"projected\", not {}", smooth_hessian);
-			p.smooth_hessian = smooth_hessian == "semidefinite" ? BernsteinValidityForm::SmoothHessian::Semidefinite : BernsteinValidityForm::SmoothHessian::Projected;
-			const std::string isometric_hessian = bv.value("isometric_hessian", std::string("projected"));
-			if (isometric_hessian != "semidefinite" && isometric_hessian != "projected")
-				log_and_throw_error("solver/advanced/bernstein_validity/isometric_hessian must be \"semidefinite\" or \"projected\", not {}", isometric_hessian);
-			if (assembler.name() == "JensenIsometric")
-				bernstein_form = std::make_shared<BernsteinIsometricForm>(
-					n_bases, bases, geom_bases, assembler, is_volume, p,
-					isometric_hessian == "semidefinite" ? BernsteinIsometricForm::Hessian::Semidefinite : BernsteinIsometricForm::Hessian::Projected);
-			else
-				bernstein_form = std::make_shared<BernsteinValidityForm>(n_bases, bases, geom_bases, assembler, is_volume, p);
-			forms.push_back(bernstein_form);
-		}
+		forms.push_back(elastic_form);
 
 		if (rhs_assembler != nullptr)
 		{
@@ -664,18 +636,10 @@ namespace polyfem::solver
 		}
 	}
 
-	const solver::Form *SolveData::elastic_energy_form() const
-	{
-		if (elastic_form)
-			return elastic_form.get();
-		return bernstein_form.get();
-	}
-
 	std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> SolveData::named_forms() const
 	{
 		std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> res{
 			{"elastic", elastic_form},
-			{"bernstein_validity", bernstein_form},
 			{"inertia", inertia_form},
 			{"body", body_form},
 			{"contact", contact_form},

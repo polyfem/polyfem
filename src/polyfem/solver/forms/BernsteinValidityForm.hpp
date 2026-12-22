@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Form.hpp"
+#include "ElasticForm.hpp"
 
 #include <polyfem/basis/ElementBases.hpp>
 #include <polyfem/assembler/Assembler.hpp>
@@ -13,15 +13,15 @@
 namespace polyfem::solver
 {
 	/// @brief Elastic energy of the JensenAMIPS material, for simplices of any
-	/// order in 2D and 3D. It takes the place of the elastic form: it is finite
-	/// only where no element is inverted, and it also limits the line search's step.
+	/// order in 2D and 3D. It is finite only where no element is inverted, and it
+	/// also limits the line search's step.
 	///
 	/// Every element carries a tree of sub-simplices (leaves), refined after
 	/// accepted steps (post_step()) and never during a line search.
 	///
 	/// Subclasses replace the energy through element_energy() and leaf_gap() (the
 	/// refinement measure). BernsteinIsometricForm is one.
-	class BernsteinValidityForm : public Form
+	class BernsteinValidityForm : public ElasticForm
 	{
 	public:
 		/// Variant of the energy.
@@ -31,31 +31,34 @@ namespace polyfem::solver
 			Smooth
 		};
 
-		/// How the smooth bound makes its Hessian positive semidefinite (with project_hessian).
-		enum class SmoothHessian
+		/// How a Hessian is made positive semidefinite (with project_hessian).
+		enum class HessianMode
 		{
 			Semidefinite, ///< PSD approximation, without a projection
 			Projected     ///< exact Hessian, projected to PSD per element (default)
 		};
 
+		/// The settings in solver/advanced/bernstein_validity, with the same defaults.
 		struct Params
 		{
 			/// The bound used as the energy.
 			Bound bound = Bound::Jensen;
 			/// Hessian of the smooth bound when project_hessian is set.
-			SmoothHessian smooth_hessian = SmoothHessian::Projected;
+			HessianMode smooth_hessian = HessianMode::Projected;
+			/// Hessian of BernsteinIsometricForm when project_hessian is set.
+			HessianMode isometric_hessian = HessianMode::Projected;
 			/// Step margin: every coefficient stays >= tau times its value at the start of the step.
 			double tau = 0.1;
 			/// Deepest leaf the refinement after a step may create.
 			int max_depth = 3;
 			/// Deepest leaf the initial certification may create.
-			int certify_depth = 5;
+			int certify_depth = 16;
 			/// Split a leaf whose bound minus quadrature estimate exceeds rel_tol times the element's energy.
 			double rel_tol = 0.02;
 			/// Refine after accepted steps.
 			bool refine = true;
 			/// Make each element's Hessian PSD: projection for the Jensen bound, smooth_hessian for the
-			/// smooth bound. If false, the Hessian is exact.
+			/// smooth bound, isometric_hessian for BernsteinIsometricForm. If false, the Hessian is exact.
 			bool project_hessian = true;
 			/// Quadrature order (<= 0: exact for straight elements). The
 			/// weights must be positive: where polyfem's rule of that order has non-positive
@@ -70,6 +73,8 @@ namespace polyfem::solver
 							  std::vector<basis::ElementBases> &bases,
 							  const std::vector<basis::ElementBases> &geom_bases,
 							  const assembler::Assembler &assembler,
+							  assembler::AssemblyValsCache &ass_vals_cache,
+							  const double t, const double dt,
 							  const bool is_volume,
 							  const Params &params);
 
@@ -120,6 +125,8 @@ namespace polyfem::solver
 							  std::vector<basis::ElementBases> &bases,
 							  const std::vector<basis::ElementBases> &geom_bases,
 							  const assembler::Assembler &assembler,
+							  assembler::AssemblyValsCache &ass_vals_cache,
+							  const double t, const double dt,
 							  const bool is_volume,
 							  const Params &params,
 							  const std::string &material);
@@ -156,11 +163,6 @@ namespace polyfem::solver
 			double normalization = 1;
 		};
 
-		const int n_bases_;
-		std::vector<basis::ElementBases> &bases_;
-		const std::vector<basis::ElementBases> &geom_bases_;
-		const assembler::Assembler &assembler_;
-		const bool is_volume_;
 		const int dim_;
 		Params params_;
 

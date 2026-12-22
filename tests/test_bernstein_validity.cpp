@@ -32,7 +32,7 @@ using solver::BernsteinIsometricForm;
 using solver::BernsteinValidityForm;
 using Params = BernsteinValidityForm::Params;
 using Bound = BernsteinValidityForm::Bound;
-using SmoothHessian = BernsteinValidityForm::SmoothHessian;
+using HessianMode = BernsteinValidityForm::HessianMode;
 
 namespace
 {
@@ -124,7 +124,7 @@ namespace
 	struct Isometric
 	{
 		std::string barrier;
-		BernsteinIsometricForm::Hessian hessian = BernsteinIsometricForm::Hessian::Projected;
+		HessianMode hessian = HessianMode::Projected;
 	};
 
 	/// One P3 Bernstein simplex, its material (JensenAMIPS, or JensenIsometric) and the form on it.
@@ -135,6 +135,7 @@ namespace
 		assembler::JensenAMIPSEnergy amips_material;
 		assembler::JensenIsometricEnergy isometric_material;
 		Isometric isometric;
+		mutable assembler::AssemblyValsCache cache;
 		std::unique_ptr<BernsteinValidityForm> form;
 
 		OneElement(const int dim_, const Rest kind, const Params &params, const Isometric &iso = {})
@@ -159,12 +160,11 @@ namespace
 		std::unique_ptr<BernsteinValidityForm> make_form(const Params &params) const
 		{
 			auto &b = const_cast<std::vector<basis::ElementBases> &>(bases);
-			std::unique_ptr<BernsteinValidityForm> f;
 			if (isometric.barrier.empty())
-				f = std::make_unique<BernsteinValidityForm>(n, b, geom, amips_material, dim == 3, params);
-			else
-				f = std::make_unique<BernsteinIsometricForm>(n, b, geom, isometric_material, dim == 3, params, isometric.hessian);
-			return f;
+				return std::make_unique<BernsteinValidityForm>(n, b, geom, amips_material, cache, 0, 0, dim == 3, params);
+			Params p = params;
+			p.isometric_hessian = isometric.hessian;
+			return std::make_unique<BernsteinIsometricForm>(n, b, geom, isometric_material, cache, 0, 0, dim == 3, p);
 		}
 
 		double energy(const Eigen::MatrixXd &U, Eigen::VectorXd *g = nullptr, Eigen::MatrixXd *H = nullptr) const
@@ -382,6 +382,19 @@ TEST_CASE("Bernstein validity form derivatives", "[form][form_derivatives][berns
 	}
 }
 
+TEST_CASE("Inverted elements are rejected at any depth", "[bernstein_validity]")
+{
+	const int dim = GENERATE(2, 3);
+	const Params p; // the default depth: visiting every leaf of an inverted element would not end
+	const OneElement el(dim, Rest::Curved, p);
+	Eigen::MatrixXd U = Eigen::MatrixXd::Zero(el.n, dim);
+	for (int i = 0; i < el.n; ++i)
+		U(i, 0) = -2 * el.geom[0].bases[i].global()[0].node(0); // x -> -x
+	const auto form = el.make_form(p);
+	CHECK_THROWS(form->init(node_major(U)));
+	CHECK_NOTHROW(el.make_form(p)->init(Eigen::VectorXd::Zero(el.n * dim)));
+}
+
 TEST_CASE("Smooth AMIPS bound Hessians", "[bernstein_validity]")
 {
 	const int dim = GENERATE(2, 3);
@@ -390,8 +403,8 @@ TEST_CASE("Smooth AMIPS bound Hessians", "[bernstein_validity]")
 	{
 		Params pe = test_params(Bound::Smooth), ps = pe, pp = pe;
 		pe.project_hessian = false;
-		ps.smooth_hessian = SmoothHessian::Semidefinite;
-		pp.smooth_hessian = SmoothHessian::Projected;
+		ps.smooth_hessian = HessianMode::Semidefinite;
+		pp.smooth_hessian = HessianMode::Projected;
 		const OneElement exact(dim, rest, pe), semidefinite(dim, rest, ps), projected(dim, rest, pp);
 		for (const double margin : {0.5, 1e-2, 1e-4})
 			for (int r = 0; r < 3; ++r)
@@ -568,7 +581,7 @@ TEST_CASE("Smooth AMIPS bound properties", "[bernstein_validity]")
 
 namespace
 {
-	Isometric isometric(const std::string &barrier, const BernsteinIsometricForm::Hessian hessian = BernsteinIsometricForm::Hessian::Projected)
+	Isometric isometric(const std::string &barrier, const HessianMode hessian = HessianMode::Projected)
 	{
 		return Isometric{barrier, hessian};
 	}
@@ -680,7 +693,6 @@ TEST_CASE("Isometric bound form derivatives", "[form][form_derivatives][bernstei
 
 TEST_CASE("Isometric bound Hessians", "[bernstein_validity]")
 {
-	using Hessian = BernsteinIsometricForm::Hessian;
 	const int dim = GENERATE(2, 3);
 	const std::string barrier = GENERATE("log", "inverse");
 	std::mt19937 rng(4);
@@ -689,8 +701,8 @@ TEST_CASE("Isometric bound Hessians", "[bernstein_validity]")
 		Params pe = test_params(Bound::Jensen), pp = pe;
 		pe.project_hessian = false;
 		const OneElement exact(dim, rest, pe, isometric(barrier));
-		const OneElement semidefinite(dim, rest, pp, isometric(barrier, Hessian::Semidefinite));
-		const OneElement projected(dim, rest, pp, isometric(barrier, Hessian::Projected));
+		const OneElement semidefinite(dim, rest, pp, isometric(barrier, HessianMode::Semidefinite));
+		const OneElement projected(dim, rest, pp, isometric(barrier, HessianMode::Projected));
 		for (const double margin : {0.5, 1e-2, 1e-4})
 			for (int r = 0; r < 3; ++r)
 			{

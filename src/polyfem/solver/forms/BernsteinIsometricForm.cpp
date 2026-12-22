@@ -84,11 +84,11 @@ namespace polyfem::solver
 												   std::vector<basis::ElementBases> &bases,
 												   const std::vector<basis::ElementBases> &geom_bases,
 												   const assembler::Assembler &assembler,
+												   assembler::AssemblyValsCache &ass_vals_cache,
+												   const double t, const double dt,
 												   const bool is_volume,
-												   const Params &params,
-												   const Hessian hessian)
-		: BernsteinValidityForm(n_bases, bases, geom_bases, assembler, is_volume, params, "JensenIsometric"),
-		  hessian_(hessian)
+												   const Params &params)
+		: BernsteinValidityForm(n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, params, "JensenIsometric")
 	{
 		if (params_.bound != Bound::Jensen)
 			log_and_throw_error("Bernstein isometric form: the bound option applies to the JensenAMIPS material only");
@@ -110,7 +110,7 @@ namespace polyfem::solver
 		logger().info("Bernstein isometric form (|F|^2 + h(det F), h(y) = {}, {}D): order {}, det J degree {} ({} coefficients per leaf), {} quadrature points, tau={} max_depth={} certify_depth={} rel_tol={} element_weight={} hessian={}",
 					  barrier_ == Barrier::Inverse ? "2 / y" : "-2 log y", dim_, order_, det_basis_.degree(), det_basis_.size(), quad_w_.size(),
 					  params_.tau, params_.max_depth, params_.certify_depth, params_.rel_tol, params_.mean_element_weight ? "mean" : "volume",
-					  !params_.project_hessian ? "exact" : (hessian_ == Hessian::Semidefinite ? "semidefinite" : "projected"));
+					  !params_.project_hessian ? "exact" : (params_.isometric_hessian == HessianMode::Semidefinite ? "semidefinite" : "projected"));
 	}
 
 	double BernsteinIsometricForm::barrier_value(const double b, double *d1, double *d2) const
@@ -186,7 +186,7 @@ namespace polyfem::solver
 		const int n = U.rows();
 		const int N = n * dim_;
 		const bool derivs = grad || hess;
-		const bool coefficient_hessian = hess && !(params_.project_hessian && hessian_ == Hessian::Semidefinite);
+		const bool coefficient_hessian = hess && !(params_.project_hessian && params_.isometric_hessian == HessianMode::Semidefinite);
 		if (grad)
 			grad->setZero(N);
 		if (hess)
@@ -304,7 +304,7 @@ namespace polyfem::solver
 			*grad *= s;
 		if (hess)
 			*hess *= s;
-		if (hess && params_.project_hessian && hessian_ == Hessian::Projected && hess->size() > 0 && !hess->isZero(0))
+		if (hess && params_.project_hessian && params_.isometric_hessian == HessianMode::Projected && hess->size() > 0 && !hess->isZero(0))
 			project_psd(*hess);
 		return E;
 	}

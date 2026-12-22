@@ -235,7 +235,7 @@ namespace polyfem::varform
 			resources_,
 			dim, time, space_.space_in_node_to_node,
 			space_.n_bases, *space_.bases, space_.geometry_basis_list(), *primary_assembler_, ass_vals_cache_, mass_ass_vals_cache_, args["solver"]["advanced"]["jacobian_threshold"], check_inversion,
-			args["solver"]["advanced"]["conservative_max_iter"], json(),
+			args["solver"]["advanced"]["conservative_max_iter"], solver::BernsteinValidityForm::Params(),
 			0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary,
 			elastic_boundary_samples(), rhs_, solution, mass_assembler_->density(),

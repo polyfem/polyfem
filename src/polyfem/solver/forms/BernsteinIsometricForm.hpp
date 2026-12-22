@@ -20,21 +20,15 @@ namespace polyfem::solver
 			Inverse ///< h(y) = 2 / y
 		};
 
-		/// How the Hessian is made PSD when Params::project_hessian is set.
-		enum class Hessian
-		{
-			Semidefinite, ///< PSD approximation, without a projection
-			Projected     ///< exact Hessian, projected to PSD per element (default)
-		};
-
 		/// @p assembler must be the JensenIsometric material, which gives the barrier.
 		BernsteinIsometricForm(const int n_bases,
 							   std::vector<basis::ElementBases> &bases,
 							   const std::vector<basis::ElementBases> &geom_bases,
 							   const assembler::Assembler &assembler,
+							   assembler::AssemblyValsCache &ass_vals_cache,
+							   const double t, const double dt,
 							   const bool is_volume,
-							   const Params &params,
-							   const Hessian hessian = Hessian::Projected);
+							   const Params &params);
 
 		std::string name() const override { return "jensen_isometric"; }
 
@@ -44,14 +38,12 @@ namespace polyfem::solver
 		double element_energy(const int e, const Eigen::MatrixXd &U, Eigen::VectorXd *grad, Eigen::MatrixXd *hess) const override;
 
 		Barrier barrier() const { return barrier_; }
-		Hessian hessian_mode() const { return hessian_; }
 
 	protected:
 		double leaf_gap(const ElementData &ed, const Leaf &leaf, const Eigen::MatrixXd &Jc, double &estimate) const override;
 
 	private:
 		Barrier barrier_ = Barrier::Log;
-		Hessian hessian_ = Hessian::Projected;
 
 		struct LeafWeights
 		{

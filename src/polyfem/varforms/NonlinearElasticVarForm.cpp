@@ -49,6 +49,31 @@ namespace polyfem::varform
 	using namespace solver;
 	using namespace time_integrator;
 
+	namespace
+	{
+		/// Settings of the JensenAMIPS and JensenIsometric materials from solver/advanced/bernstein_validity.
+		BernsteinValidityForm::Params read_bernstein_params(const json &args)
+		{
+			using HessianMode = BernsteinValidityForm::HessianMode;
+			const auto hessian_mode = [&args](const std::string &key) {
+				return args.at(key) == "semidefinite" ? HessianMode::Semidefinite : HessianMode::Projected;
+			};
+			BernsteinValidityForm::Params params;
+			params.bound = args.at("bound") == "smooth" ? BernsteinValidityForm::Bound::Smooth : BernsteinValidityForm::Bound::Jensen;
+			params.smooth_hessian = hessian_mode("smooth_hessian");
+			params.isometric_hessian = hessian_mode("isometric_hessian");
+			params.tau = args.at("tau");
+			params.max_depth = args.at("max_depth");
+			params.certify_depth = args.at("certify_depth");
+			params.rel_tol = args.at("rel_tol");
+			params.refine = args.at("refine");
+			params.project_hessian = args.at("project_hessian");
+			params.quadrature_order = args.at("quadrature_order");
+			params.mean_element_weight = args.at("element_weight") == "mean";
+			return params;
+		}
+	} // namespace
+
 	void NonlinearElasticVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
 	{
 		json clean_args = args;
@@ -104,7 +129,7 @@ namespace polyfem::varform
 	{
 		auto elastic_fields = snapshot_elastic_output_fields(solution, opts, space.obstacle,
 															 solve_data_.time_integrator.get(), solve_data_.named_forms(),
-															 solve_data_.elastic_energy_form(), solve_data_.contact_form.get());
+															 solve_data_.elastic_form.get(), solve_data_.contact_form.get());
 		std::vector<io::OutputField> contact_fields;
 		if (space.collision_mesh && (opts.contact_forces || opts.friction_forces || opts.normal_adhesion_forces || opts.tangential_adhesion_forces || (!opts.fields.empty() && opts.export_field("adaptive_dhat"))))
 		{
@@ -128,7 +153,7 @@ namespace polyfem::varform
 	{
 		std::vector<io::OutputField> fields = elastic_output_fields(
 			sample, solution, options, &obstacle, solve_data_.time_integrator.get(),
-			solve_data_.named_forms(), solve_data_.elastic_energy_form(), solve_data_.contact_form.get());
+			solve_data_.named_forms(), solve_data_.elastic_form.get(), solve_data_.contact_form.get());
 		if (!mesh_ || !problem || solution.size() <= 0)
 			return fields;
 		if (sample.domain != io::OutputSample::Domain::Contact)
@@ -188,10 +213,10 @@ namespace polyfem::varform
 			}
 		}
 
-		if (options.export_field("gradient_of_elastic_potential") && solve_data_.elastic_energy_form())
+		if (options.export_field("gradient_of_elastic_potential") && solve_data_.elastic_form)
 		{
 			Eigen::VectorXd potential_grad;
-			solve_data_.elastic_energy_form()->first_derivative(solution, potential_grad);
+			solve_data_.elastic_form->first_derivative(solution, potential_grad);
 			append_collision_dof_field("gradient_of_elastic_potential", potential_grad);
 		}
 
@@ -913,6 +938,9 @@ namespace polyfem::varform
 				for (const json &m : utils::json_as_array(args["materials"]))
 					if (m.is_object() && m.value("type", std::string()) == bernstein)
 						log_and_throw_error("{} cannot be mixed with other material types (its bound replaces the elastic energy on every element)", bernstein);
+		BernsteinValidityForm::Params bernstein_params;
+		if (primary_assembler_->name() == "JensenAMIPS" || primary_assembler_->name() == "JensenIsometric")
+			bernstein_params = read_bernstein_params(args["solver"]["advanced"]["bernstein_validity"]);
 
 		forms = solve_data_.init_forms(
 			// General
@@ -921,7 +949,7 @@ namespace polyfem::varform
 			dim, t, space_.space_in_node_to_node,
 			// Elastic form
 			space_.n_bases, *space_.bases, space_.geometry_basis_list(), *primary_assembler_, ass_vals_cache_, mass_ass_vals_cache_, args["solver"]["advanced"]["jacobian_threshold"], check_inversion,
-			args["solver"]["advanced"]["conservative_max_iter"], args["solver"]["advanced"]["bernstein_validity"],
+			args["solver"]["advanced"]["conservative_max_iter"], bernstein_params,
 			// Body form
 			0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary,

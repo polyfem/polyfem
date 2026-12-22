@@ -102,19 +102,21 @@ namespace polyfem::solver
 		/// most recent max_step_size() call, once the step is accepted.
 		void post_step(const polysolve::nonlinear::PostStepData &data) override;
 
-	private:
+	protected:
 		const int n_bases_;
 		std::vector<basis::ElementBases> &bases_;
 		const std::vector<basis::ElementBases> &geom_bases_;
 
 		const assembler::Assembler &assembler_; ///< Reference to the assembler
+		const bool is_volume_;
+
+	private:
 		assembler::AssemblyValsCache &ass_vals_cache_;
 		double t_;
 		const double jacobian_threshold_;
 		const ElementInversionCheck check_inversion_;
 		const unsigned conservative_max_iter_;
 		const double dt_;
-		const bool is_volume_;
 
 		StiffnessMatrix cached_stiffness_;                      ///< Cached stiffness matrix for linear elasticity
 		mutable std::unique_ptr<utils::MatrixCache> mat_cache_; ///< Matrix cache (mutable because it is modified in second_derivative_unweighted)

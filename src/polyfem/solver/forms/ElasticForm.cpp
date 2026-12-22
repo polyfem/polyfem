@@ -141,13 +141,13 @@ namespace polyfem::solver
 		  bases_(bases),
 		  geom_bases_(geom_bases),
 		  assembler_(assembler),
+		  is_volume_(is_volume),
 		  ass_vals_cache_(ass_vals_cache),
 		  t_(t),
 		  jacobian_threshold_(jacobian_threshold),
 		  check_inversion_(check_inversion),
 		  conservative_max_iter_(conservative_max_iter),
-		  dt_(dt),
-		  is_volume_(is_volume)
+		  dt_(dt)
 	{
 		if (assembler_.is_linear())
 			compute_cached_stiffness();

@@ -197,7 +197,7 @@ TEST_CASE("JensenAMIPS form at any order", "[jensen][form]")
 
 	// The default rule (P4 tetrahedra need order 15, whose polyfem rule has negative weights).
 	{
-		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, {});
+		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, {});
 		jensen.init(x);
 		check_self_test(jensen.self_test(x));
 	}
@@ -206,7 +206,7 @@ TEST_CASE("JensenAMIPS form at any order", "[jensen][form]")
 	{
 		solver::BernsteinValidityForm::Params params;
 		params.quadrature_order = 15;
-		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, params);
+		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, params);
 		jensen.init(x);
 		check_self_test(jensen.self_test(x));
 	}
@@ -251,9 +251,50 @@ TEST_CASE("JensenAMIPS solve at any order", "[jensen][solve]")
 	CHECK(n_moved > 0);
 
 	// The result is certified valid.
-	solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, {});
+	solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, {});
 	REQUIRE_NOTHROW(jensen.init(u));
 	CHECK(jensen.min_relative_coefficient(u) > 0);
+}
+
+TEST_CASE("JensenAMIPS time-dependent solve", "[jensen][solve]")
+{
+	// On linear elements the energy is AMIPS exactly, so both materials must move the same way.
+	const int dim = GENERATE(2, 3);
+	CAPTURE(dim);
+
+	const auto solve = [dim](const std::string &material, const bool damped) {
+		json args = jensen_args(dim, 1, "Lagrange");
+		args["materials"] = {{"type", material}, {"weight", 1e5}, {"rho", 1000}};
+		if (material == "AMIPS")
+			args["materials"].update({{"power", 1}, {"use_rest_pose", true}});
+		json zero = json::array(), force = json::array();
+		for (int d = 0; d < dim; ++d)
+		{
+			zero.push_back(0.);
+			force.push_back(d == 1 ? 1. : 0.);
+		}
+		args["boundary_conditions"] = {{"rhs", force}, {"dirichlet_boundary", json::array({{{"id", 1}, {"value", zero}}})}};
+		args["time"] = {{"tend", 0.5}, {"dt", 0.1}};
+		args["solver"]["advanced"]["bernstein_validity"]["element_weight"] = "volume";
+		if (damped)
+			args["solver"]["rayleigh_damping"] = json::array({{{"form", "elasticity"}, {"stiffness_ratio", 0.5}}});
+		args["output"]["advanced"]["save_time_sequence"] = false;
+
+		State state;
+		state.init(args, true);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		state.solve(sol);
+		return Eigen::VectorXd(sol.col(0));
+	};
+
+	const bool damping = GENERATE(false, true);
+	CAPTURE(damping);
+	const Eigen::VectorXd expected = solve("AMIPS", damping), u = solve("JensenAMIPS", damping);
+	REQUIRE(u.size() == expected.size());
+	REQUIRE(expected.lpNorm<Eigen::Infinity>() > 1e-3);
+	const double error = (u - expected).lpNorm<Eigen::Infinity>() / expected.lpNorm<Eigen::Infinity>();
+	CHECK(error < 1e-3);
 }
 
 // ---- The smooth AMIPS bound and the isometric bound (JensenIsometric) at every order
@@ -282,9 +323,9 @@ namespace
 		if (v.material == "JensenAMIPS")
 		{
 			params.bound = solver::BernsteinValidityForm::Bound::Smooth;
-			return std::make_unique<solver::BernsteinValidityForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, params);
+			return std::make_unique<solver::BernsteinValidityForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, params);
 		}
-		return std::make_unique<solver::BernsteinIsometricForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, params);
+		return std::make_unique<solver::BernsteinIsometricForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, params);
 	}
 
 	/// int density(F) dV over element e (unscaled), conical product rule of order 40.

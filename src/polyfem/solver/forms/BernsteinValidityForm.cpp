@@ -143,9 +143,11 @@ namespace polyfem::solver
 												 std::vector<basis::ElementBases> &bases,
 												 const std::vector<basis::ElementBases> &geom_bases,
 												 const assembler::Assembler &assembler,
+												 assembler::AssemblyValsCache &ass_vals_cache,
+												 const double t, const double dt,
 												 const bool is_volume,
 												 const Params &params)
-		: BernsteinValidityForm(n_bases, bases, geom_bases, assembler, is_volume, params, "JensenAMIPS")
+		: BernsteinValidityForm(n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, params, "JensenAMIPS")
 	{
 	}
 
@@ -153,20 +155,15 @@ namespace polyfem::solver
 												 std::vector<basis::ElementBases> &bases,
 												 const std::vector<basis::ElementBases> &geom_bases,
 												 const assembler::Assembler &assembler,
+												 assembler::AssemblyValsCache &ass_vals_cache,
+												 const double t, const double dt,
 												 const bool is_volume,
 												 const Params &params,
 												 const std::string &material)
-		: n_bases_(n_bases),
-		  bases_(bases),
-		  geom_bases_(geom_bases),
-		  assembler_(assembler),
-		  is_volume_(is_volume),
+		: ElasticForm(n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume),
 		  dim_(is_volume ? 3 : 2),
 		  params_(params)
 	{
-		if (bases_.empty())
-			log_and_throw_error("Bernstein validity form: no elements");
-
 		n_local_ = bases_[0].bases.size();
 		for (size_t e = 0; e < bases_.size(); ++e)
 		{
@@ -342,7 +339,7 @@ namespace polyfem::solver
 			logger().info("Bernstein validity form (smooth bound of AMIPS, {}D): order {}, det J degree {} ({} coefficients per leaf), {} quadrature points, tau={} max_depth={} certify_depth={} rel_tol={} element_weight={} hessian={}",
 						  dim_, order_, det_basis_.degree(), det_basis_.size(), quad_w_.size(),
 						  params_.tau, params_.max_depth, params_.certify_depth, params_.rel_tol, params_.mean_element_weight ? "mean" : "volume",
-						  !params_.project_hessian ? "exact" : (params_.smooth_hessian == SmoothHessian::Semidefinite ? "semidefinite" : "projected"));
+						  !params_.project_hessian ? "exact" : (params_.smooth_hessian == HessianMode::Semidefinite ? "semidefinite" : "projected"));
 	}
 
 	BernsteinValidityForm::Leaf BernsteinValidityForm::child(const Leaf &parent, const int c) const
@@ -610,7 +607,7 @@ namespace polyfem::solver
 				*grad *= s;
 			if (hess)
 				*hess *= s;
-			if (hess && params_.project_hessian && params_.smooth_hessian == SmoothHessian::Projected && hess->size() > 0 && !hess->isZero(0))
+			if (hess && params_.project_hessian && params_.smooth_hessian == HessianMode::Projected && hess->size() > 0 && !hess->isZero(0))
 				project_psd(*hess);
 			return E;
 		}
@@ -769,7 +766,7 @@ namespace polyfem::solver
 		const int n = U.rows();
 		const int N = n * dim_;
 		const bool derivs = grad || hess;
-		const bool coefficient_hessian = hess && !(params_.project_hessian && params_.smooth_hessian == SmoothHessian::Semidefinite);
+		const bool coefficient_hessian = hess && !(params_.project_hessian && params_.smooth_hessian == HessianMode::Semidefinite);
 		if (grad)
 			grad->setZero(N);
 		if (hess)
@@ -1197,9 +1194,10 @@ namespace polyfem::solver
 						}
 						if ((int)leaf.path.size() >= params_.certify_depth)
 						{
+							// one leaf is enough to reject the element: on an inverted one the
+							// number of leaves to visit grows exponentially with the depth
 							failed_flag[e] = 1;
-							done.push_back(std::move(leaf));
-							continue;
+							break;
 						}
 						++splits[e];
 						for (int c = 0; c < (1 << dim_); ++c)
