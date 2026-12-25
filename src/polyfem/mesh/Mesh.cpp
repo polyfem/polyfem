@@ -109,8 +109,17 @@ namespace polyfem::mesh
 			return copy();
 		auto data = to_mesh_data();
 		data.validate();
-		if (data.has_polyhedral_topology() || !data.higher_order_connectivity.empty() || data.elements.cols() != dimension() + 1)
+		const int corners = dimension() + 1;
+		const bool has_higher_order_geometry = std::any_of(
+			data.higher_order_connectivity.begin(), data.higher_order_connectivity.end(),
+			[corners](const auto &nodes) { return nodes.size() != size_t(corners); });
+		if (data.has_polyhedral_topology() || has_higher_order_geometry || is_rational() || data.elements.cols() != corners)
 			log_and_throw_error("NC conversion requires linear triangle or tetrahedron geometry.");
+		// MSH inputs store even linear corner connectivity in the higher-order fields.
+		// NC storage represents that same geometry using vertices and elements alone.
+		data.higher_order_nodes.resize(0, 0);
+		data.higher_order_connectivity.clear();
+		data.higher_order_weights.clear();
 		std::unique_ptr<Mesh> result;
 		if (dimension() == 2)
 			result = std::make_unique<NCMesh2D>();

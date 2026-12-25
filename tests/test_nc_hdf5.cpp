@@ -415,3 +415,40 @@ TEST_CASE("NC conversion rejects non-simplex geometry", "[ncmesh][mesh_data]")
 	auto mesh = mesh::Mesh::create(mesh::MeshData(vertices, cells));
 	CHECK_THROWS(mesh->to_nonconforming());
 }
+
+TEST_CASE("NC conversion distinguishes linear connectivity from curved geometry", "[ncmesh][mesh_data]")
+{
+	const int d = GENERATE(2, 3);
+	const bool quadratic = GENERATE(false, true);
+	auto base = tests::nc_base_mesh(d);
+	auto data = base->Mesh::to_mesh_data();
+	data.higher_order_nodes = data.vertices;
+	for (int e = 0; e < data.elements.rows(); ++e)
+	{
+		std::vector<int> nodes;
+		for (int j = 0; j < d + 1; ++j)
+			nodes.push_back(data.elements(e, j));
+		if (quadratic)
+			for (int i = 0; i < d + 1; ++i)
+				for (int j = i + 1; j < d + 1; ++j)
+				{
+					const int node = data.higher_order_nodes.rows();
+					data.higher_order_nodes.conservativeResize(node + 1, Eigen::NoChange);
+					data.higher_order_nodes.row(node) = (data.vertices.row(nodes[i]) + data.vertices.row(nodes[j])) / 2;
+					nodes.push_back(node);
+				}
+		data.higher_order_connectivity.push_back(std::move(nodes));
+	}
+	auto conforming = mesh::Mesh::create(data);
+	if (quadratic)
+	{
+		CHECK_THROWS(conforming->to_nonconforming());
+		return;
+	}
+	auto nc = conforming->to_nonconforming();
+	CHECK_FALSE(nc->is_conforming());
+	CHECK(nc->to_mesh_data().higher_order_connectivity.empty());
+	compare(*nc, *base);
+	nc->refine(1, .5);
+	CHECK_NOTHROW(nc->to_mesh_data().validate());
+}

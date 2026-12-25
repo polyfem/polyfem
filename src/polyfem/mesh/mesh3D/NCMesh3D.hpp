@@ -194,7 +194,6 @@ namespace polyfem
 			};
 
 			MeshData to_mesh_data() const override;
-			void update_nodes(const Eigen::VectorXi &in_node_to_node) override;
 			void apply_affine_transformation(const MatrixNd &A, const VectorNd &b) override;
 			NCMesh3D() = default;
 			virtual ~NCMesh3D() = default;

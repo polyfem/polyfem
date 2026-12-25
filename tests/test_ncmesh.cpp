@@ -21,6 +21,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "VarFormTestAccess.hpp"
+#include "NCMeshTestSupport.hpp"
+#include "TestTempPath.hpp"
 
 #include <polyfem/mesh/MeshData.hpp>
 #include <polyfem/mesh/MeshLoader.hpp>
@@ -263,8 +265,8 @@ TEST_CASE("non-conforming refinement leaves the mesh ready for queries", "[ncmes
 		CAPTURE(dim);
 
 		// refine(): queried right away vs. after an explicit prepare_mesh().
-		auto refined = Mesh::create(nc_test_mesh(dim), true);
-		auto expected = Mesh::create(nc_test_mesh(dim), true);
+		auto refined = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
+		auto expected = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
 		REQUIRE(refined);
 		REQUIRE(expected);
 		refined->refine(2, 0.5);
@@ -274,8 +276,8 @@ TEST_CASE("non-conforming refinement leaves the mesh ready for queries", "[ncmes
 		CHECK(query(*refined) == query(*expected));
 
 		// refine_elements(): same.
-		auto partially = Mesh::create(nc_test_mesh(dim), true);
-		auto partially_expected = Mesh::create(nc_test_mesh(dim), true);
+		auto partially = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
+		auto partially_expected = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
 		if (dim == 2)
 		{
 			dynamic_cast<NCMesh2D &>(*partially).refine_elements({0});
@@ -291,7 +293,7 @@ TEST_CASE("non-conforming refinement leaves the mesh ready for queries", "[ncmes
 
 		// The low-level refine_element() leaves the id maps stale: queries throw
 		// instead of reading out of bounds.
-		auto stale = Mesh::create(nc_test_mesh(dim), true);
+		auto stale = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
 		if (dim == 2)
 			dynamic_cast<NCMesh2D &>(*stale).refine_element(0);
 		else
@@ -319,12 +321,17 @@ TEST_CASE("non-conforming meshes accept n_refs with selections", "[ncmesh]")
 				"dirichlet_boundary": [{"id": "all", "value": 0}]
 			}
 		})"_json;
-	in_args["geometry"][0]["mesh"] = std::string(POLYFEM_DATA_DIR) + "/contact/meshes/2D/simple/circle/circle36.obj";
+	const io::FileSystemIO resources(POLYFEM_DATA_DIR);
+	auto base = MeshLoader(resources).load_fem("contact/meshes/2D/simple/circle/circle36.obj")->to_nonconforming();
+	in_args["geometry"][0]["mesh"] = "/meshes/nc";
+	const auto path = test::unique_temp_path("polyfem-nc-selections", ".h5");
+	tests::write_nc_bundle(path, *base, in_args);
+	auto input = io::load_hdf5_input(path);
 
 	State state;
 	state.init_logger("", spdlog::level::err, spdlog::level::off, false);
-	state.init(in_args, true);
-	state.load_mesh(true);
+	state.init(input.config, *input.resources, true);
+	state.load_mesh();
 	test::VarFormTestAccess::prepare(*state.variational_formulation);
 
 	const auto debug = test::VarFormTestAccess::debug_data(*state.variational_formulation);
@@ -345,13 +352,14 @@ TEST_CASE("non-conforming meshes accept n_refs with selections", "[ncmesh]")
 		++n_checked;
 	}
 	CHECK(n_checked > 0);
+	std::filesystem::remove(path);
 }
 
 TEST_CASE("non-conforming tet meshes answer element queries like conforming ones", "[ncmesh][mesh_test]")
 {
 	const io::FileSystemIO resources(POLYFEM_DATA_DIR);
-	const auto conforming = MeshLoader(resources).load_fem("contact/meshes/3D/simple/sphere/sphere1K.msh", false);
-	const auto nonconforming = MeshLoader(resources).load_fem("contact/meshes/3D/simple/sphere/sphere1K.msh", true);
+	const auto conforming = MeshLoader(resources).load_fem("contact/meshes/3D/simple/sphere/sphere1K.msh");
+	const auto nonconforming = MeshLoader(resources).load_fem("contact/meshes/3D/simple/sphere/sphere1K.msh")->to_nonconforming();
 	REQUIRE(conforming->n_elements() == nonconforming->n_elements());
 	REQUIRE(conforming->n_vertices() == nonconforming->n_vertices());
 
@@ -370,7 +378,7 @@ TEST_CASE("non-conforming tet meshes answer element queries like conforming ones
 
 TEST_CASE("non-conforming 2D navigation after refinement", "[ncmesh][mesh_test]")
 {
-	auto mesh = Mesh::create(nc_test_mesh(2), true);
+	auto mesh = Mesh::create(nc_test_mesh(2))->to_nonconforming();
 	auto &nc = dynamic_cast<NCMesh2D &>(*mesh);
 	nc.refine_elements({0}); // hanging nodes between the two original triangles
 	nc.refine(1, 0.5);
@@ -403,8 +411,8 @@ TEST_CASE("non-conforming refinement after coarsening", "[ncmesh][mesh_test]")
 	for (const int dim : {2, 3})
 	{
 		CAPTURE(dim);
-		auto twice = Mesh::create(nc_test_mesh(dim), true);
-		auto once = Mesh::create(nc_test_mesh(dim), true);
+		auto twice = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
+		auto once = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
 		if (dim == 2)
 		{
 			auto &nc = dynamic_cast<NCMesh2D &>(*twice);
@@ -434,10 +442,10 @@ TEST_CASE("non-conforming append merges structure and labels", "[ncmesh][mesh_te
 	for (const int dim : {2, 3})
 	{
 		CAPTURE(dim);
-		auto first = Mesh::create(nc_test_mesh(dim), true);
+		auto first = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
 		MeshData shifted = nc_test_mesh(dim);
 		shifted.vertices.col(0).array() += 5;
-		auto second = Mesh::create(shifted, true);
+		auto second = Mesh::create(shifted)->to_nonconforming();
 
 		// First mesh: refined with hanging nodes, labeled.
 		if (dim == 2)
@@ -508,7 +516,9 @@ TEST_CASE("stored labels follow unreferenced input vertices", "[ncmesh][mesh_tes
 	for (const bool non_conforming : {false, true})
 	{
 		CAPTURE(non_conforming);
-		const auto mesh = Mesh::create(data, non_conforming);
+		auto mesh = Mesh::create(data);
+		if (non_conforming)
+			mesh = mesh->to_nonconforming();
 		for (int v = 0; v < mesh->n_vertices(); ++v)
 		{
 			const RowVectorNd p = mesh->point(v);
@@ -533,7 +543,7 @@ TEST_CASE("stale non-conforming meshes refuse every query", "[ncmesh][mesh_test]
 	for (const int dim : {2, 3})
 	{
 		CAPTURE(dim);
-		auto mesh = Mesh::create(nc_test_mesh(dim), true);
+		auto mesh = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
 		if (dim == 2)
 			dynamic_cast<NCMesh2D &>(*mesh).refine_element(0);
 		else
@@ -551,7 +561,7 @@ TEST_CASE("stale non-conforming meshes refuse every query", "[ncmesh][mesh_test]
 
 TEST_CASE("non-conforming 3D refinement keeps the label arrays consistent", "[ncmesh][mesh_test]")
 {
-	auto mesh = Mesh::create(nc_test_mesh(3), true);
+	auto mesh = Mesh::create(nc_test_mesh(3))->to_nonconforming();
 	mesh->set_body_ids({7, 8});
 	mesh->compute_boundary_ids([](const size_t, const std::vector<int> &, const RowVectorNd &, bool boundary) { return boundary ? 3 : -1; });
 	mesh->refine(1, 0.5);
@@ -573,12 +583,12 @@ TEST_CASE("non-conforming append keeps the refinement hierarchy of the appended 
 	for (const int dim : {2, 3})
 	{
 		CAPTURE(dim);
-		auto first = Mesh::create(nc_test_mesh(dim), true);
+		auto first = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
 		first->set_body_ids(std::vector<int>(first->n_elements(), 7));
 		// The appended mesh is refined (hanging nodes) and has no body ids.
 		MeshData shifted = nc_test_mesh(dim);
 		shifted.vertices.col(0).array() += 5;
-		auto second = Mesh::create(shifted, true);
+		auto second = Mesh::create(shifted)->to_nonconforming();
 		if (dim == 2)
 			dynamic_cast<NCMesh2D &>(*second).refine_elements({0});
 		else
@@ -621,8 +631,8 @@ TEST_CASE("non-conforming append keeps the refinement hierarchy of the appended 
 		// Refining the other root of the appended mesh splits the edge (face)
 		// it shares with the refined root: those midpoints must be found
 		// through the appended midpoint maps, not created again.
-		auto base = Mesh::create(nc_test_mesh(dim), true);
-		auto refined = Mesh::create(shifted, true);
+		auto base = Mesh::create(nc_test_mesh(dim))->to_nonconforming();
+		auto refined = Mesh::create(shifted)->to_nonconforming();
 		if (dim == 2)
 			dynamic_cast<NCMesh2D &>(*refined).refine_elements({0});
 		else

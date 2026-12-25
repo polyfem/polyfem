@@ -689,13 +689,16 @@ TEST_CASE("refinement keeps the label arrays consistent", "[geometry][mesh_test]
 	for (const bool non_conforming : {false, true})
 	{
 		CAPTURE(non_conforming);
-		auto mesh = Mesh::create(MeshData(vertices, cells), non_conforming);
+		auto mesh = Mesh::create(MeshData(vertices, cells));
+		if (non_conforming)
+			mesh = mesh->to_nonconforming();
 		mesh->set_body_ids({7, 8});
 		mesh->compute_boundary_ids([](const size_t, const std::vector<int> &, const RowVectorNd &, bool boundary) { return boundary ? 3 : -1; });
 		mesh->compute_node_ids([](const size_t, const RowVectorNd &, bool) { return 2; });
 		mesh->set_geometry_ids({1, 1});
 
 		mesh->refine(1, 0.5);
+		mesh->prepare_mesh();
 		CHECK(mesh->n_elements() == 8);
 		CHECK_FALSE(mesh->has_node_ids());
 		CHECK_FALSE(mesh->has_geometry_ids());
@@ -719,6 +722,7 @@ TEST_CASE("refinement keeps the label arrays consistent", "[geometry][mesh_test]
 		}
 		// The exported arrays match the per-entity labels.
 		const MeshData data = mesh->to_mesh_data();
+		CHECK_NOTHROW(data.validate());
 		REQUIRE(data.boundary_ids.size() == mesh->n_edges());
 		for (int e = 0; e < mesh->n_edges(); ++e)
 		{

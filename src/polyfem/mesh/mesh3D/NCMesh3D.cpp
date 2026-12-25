@@ -100,6 +100,9 @@ namespace polyfem
 		{
 			node_ids_.clear();
 			geometry_ids_.clear();
+			full_node_ids_.clear();
+			full_geometry_ids_.clear();
+			label_flags_ &= ~(2 | 4);
 			if (has_body_ids())
 			{
 				body_ids_.resize(n_cells());
@@ -706,6 +709,7 @@ namespace polyfem
 
 		void NCMesh3D::refine_element(int id_full)
 		{
+			capture_labels();
 			if (elements[id_full].is_not_valid())
 				throw std::runtime_error("Cannot refine an invalid element!");
 
@@ -969,103 +973,141 @@ namespace polyfem
 
 		void NCMesh3D::append(const Mesh &mesh)
 		{
-			assert(typeid(mesh) == typeid(NCMesh3D));
-			const NCMesh3D &other = dynamic_cast<const NCMesh3D &>(mesh);
-			const bool had_boundary_ids = has_boundary_ids(), other_has_boundary_ids = other.has_boundary_ids();
-			const bool had_body_ids = has_body_ids(), other_has_body_ids = other.has_body_ids();
+			if (mesh.dimension() != dimension() || !mesh.is_simplicial())
+				log_and_throw_error("NC append requires compatible simplex meshes.");
+			auto source = mesh.to_nonconforming()->to_mesh_data();
+			auto data = to_mesh_data();
+			data.nc->append(*source.nc);
+			restore_nc_data(data);
+			// Reconstruct the public input ordering and metadata after merging full storage.
+			auto combined = Mesh::create(to_mesh_data());
+			*this = std::move(static_cast<NCMesh3D &>(*combined));
+		}
 
-			Mesh::append(mesh);
-
-			// Merge the whole structure of the other mesh (refinement hierarchy,
-			// hanging nodes and per-entity labels included), offsetting its ids.
-			const int v_off = vertices.size(), e_off = edges.size(), f_off = faces.size(), el_off = elements.size();
-			const auto offset = [](Eigen::VectorXi ids, const int off) {
-				for (int i = 0; i < ids.size(); ++i)
-					if (ids[i] >= 0)
-						ids[i] += off;
-				return ids;
-			};
-			const auto offset_set = [](const SortedIds &ids, const int off) {
-				SortedIds result;
-				for (const int id : ids)
-					result.insert(id + off);
-				return result;
-			};
-			const auto copy_boundaries = [&](const std::vector<ncBoundary> &from, std::vector<ncBoundary> &to) {
-				to.reserve(to.size() + from.size());
-				for (const ncBoundary &b : from)
-				{
-					ncBoundary copy = b;
-					copy.vertices = offset(b.vertices, v_off);
-					copy.elem_list = offset_set(b.elem_list, el_off);
-					copy.global_ids.clear();
-					to.push_back(std::move(copy)); // leaders/followers are rebuilt by prepare_mesh()
-				}
-			};
-
-			vertices.reserve(v_off + other.vertices.size());
-			for (const ncVert &v : other.vertices)
+		MeshData NCMesh3D::to_mesh_data() const
+		{
+			MeshData data = Mesh::to_mesh_data();
+			data.nc.emplace();
+			auto &n = *data.nc;
+			const int d = dimension(), count = elements.size();
+			n.label_flags = (has_body_ids() ? 1 : 0) | (has_geometry_ids() ? 2 : 0)
+							| (has_node_ids() ? 4 : 0) | (has_boundary_ids() ? 8 : 0);
+			n.vertices.resize(vertices.size(), d);
+			for (int i = 0; i < n.vertices.rows(); ++i)
+				n.vertices.row(i) = vertices[i].pos.transpose();
+			n.cells.resize(count, d + 1);
+			n.ordered_cells.resize(count, d + 1);
+			n.cell_edges.resize(count, 3 * (d - 1));
+			n.cell_faces.resize(count, 4 * (d - 2));
+			n.children.resize(count, 1 << d);
+			n.element_state.resize(count, 6);
+			for (int i = 0; i < count; ++i)
 			{
-				vertices.push_back(v); // edge/face/weight are rebuilt by prepare_mesh()
-				vertices.back().elem_list = offset_set(v.elem_list, el_off);
+				const auto &e = elements[i];
+				n.cells.row(i) = e.geom_vertices.transpose();
+				n.ordered_cells.row(i) = e.vertices.transpose();
+				n.cell_edges.row(i) = e.edges.transpose();
+				n.cell_faces.row(i) = e.faces.transpose();
+				n.children.row(i) = e.children.transpose();
+				const int active_id = e.is_valid() ? all_to_valid_elem(i) : -1;
+				const int body = active_id >= 0 && has_body_ids() ? get_body_id(active_id) : e.body_id;
+				const int geometry = active_id >= 0 && has_geometry_ids() ? get_geometry_id(active_id)
+																		  : (i < int(full_geometry_ids_.size()) ? full_geometry_ids_[i] : -1);
+				n.element_state.row(i) << e.level, e.parent, int(e.is_refined), int(e.is_ghost), body, geometry;
 			}
-			copy_boundaries(other.edges, edges);
-			copy_boundaries(other.faces, faces);
-
-			elements.reserve(el_off + other.elements.size());
-			for (const ncElem &el : other.elements)
+			n.edges.resize(edges.size(), 3);
+			for (int i = 0; i < n.edges.rows(); ++i)
+				n.edges.row(i) << edges[i].vertices.transpose(), edges[i].boundary_id;
+			n.faces.resize(faces.size(), 4);
+			for (int i = 0; i < n.faces.rows(); ++i)
 			{
-				ncElem copy = el;
-				copy.geom_vertices = offset(el.geom_vertices, v_off);
-				copy.vertices = offset(el.vertices, v_off);
-				copy.edges = offset(el.edges, e_off);
-				copy.faces = offset(el.faces, f_off);
-				copy.children = offset(el.children, el_off);
-				if (copy.parent >= 0)
-					copy.parent += el_off;
-				elements.push_back(std::move(copy));
+				// Materialize implicit defaults for append to a mesh with boundary labels.
+				const int boundary = faces[i].n_elem() ? get_boundary_id(all_to_valid_face(i)) : faces[i].boundary_id;
+				n.faces.row(i) << faces[i].vertices.transpose(), boundary;
 			}
 
-			for (const auto &[key, value] : other.midpointMap)
-				midpointMap[Eigen::Vector2i(key.array() + v_off)] = value + v_off;
-			for (const auto &[key, value] : other.edgeMap)
-				edgeMap[Eigen::Vector2i(key.array() + v_off)] = value + e_off;
-			for (const auto &[key, value] : other.faceMap)
-				faceMap[Eigen::Vector3i(key.array() + v_off)] = value + f_off;
-			for (const int id : other.refineHistory)
-				refineHistory.push_back(id + el_off);
-			n_elements += other.n_elements;
-
-			index_prepared = false;
-			adj_prepared = false;
-			prepare_mesh();
-
-			// The per-entity labels are authoritative; entities of a mesh that had
-			// no labels get the defaults, and the base-class arrays mirror them.
-			if (had_boundary_ids || other_has_boundary_ids)
+			n.midpoints.resize(midpointMap.size(), 3);
+			std::vector<std::array<int, 3>> midpoints;
+			for (const auto &entry : midpointMap)
+				midpoints.push_back({entry.first[0], entry.first[1], entry.second});
+			std::sort(midpoints.begin(), midpoints.end());
+			for (int i = 0; i < n.midpoints.rows(); ++i)
+				n.midpoints.row(i) << midpoints[i][0], midpoints[i][1], midpoints[i][2];
+			n.node_ids = full_node_ids_;
+			n.node_ids.resize(vertices.size(), -1);
+			if (n.label_flags & 4)
 			{
-				boundary_ids_.resize(n_faces());
-				for (int f = 0; f < n_faces(); ++f)
+				data.node_ids.resize(n_vertices());
+				for (int i = 0; i < n_vertices(); ++i)
 				{
-					ncBoundary &face = faces[valid_to_all_face(f)];
-					const bool labeled = valid_to_all_face(f) < f_off ? had_boundary_ids : other_has_boundary_ids;
-					if (!labeled)
-						face.boundary_id = Mesh::get_default_boundary_id(f);
-					boundary_ids_[f] = face.boundary_id;
+					const int full = valid_to_all_vertex(i);
+					if (has_node_ids())
+						n.node_ids[full] = get_node_id(i);
+					data.node_ids[i] = n.node_ids[full];
 				}
 			}
-			if (had_body_ids || other_has_body_ids)
+			n.refinement_history = refineHistory;
+			return data;
+		}
+		void NCMesh3D::capture_labels()
+		{
+			if (!index_prepared)
+				return;
+			label_flags_ = (has_body_ids() ? 1 : 0) | (has_geometry_ids() ? 2 : 0)
+						   | (has_node_ids() ? 4 : 0) | (has_boundary_ids() ? 8 : 0);
+			full_node_ids_.resize(vertices.size(), -1);
+			full_geometry_ids_.resize(elements.size(), -1);
+			for (int i = 0; i < n_elements; ++i)
 			{
-				body_ids_.resize(n_cells());
-				for (int c = 0; c < n_cells(); ++c)
+				const int id = valid_to_all_elem(i);
+				if (has_body_ids())
+					elements[id].body_id = get_body_id(i);
+				if (has_geometry_ids())
+					full_geometry_ids_[id] = get_geometry_id(i);
+			}
+			if (has_node_ids())
+				for (int i = 0; i < n_vertices(); ++i)
+					full_node_ids_[valid_to_all_vertex(i)] = get_node_id(i);
+		}
+		void NCMesh3D::restore_labels()
+		{
+			const int old = full_geometry_ids_.size();
+			full_geometry_ids_.resize(elements.size(), -1);
+			for (int i = old; i < int(elements.size()); ++i)
+				if (elements[i].parent >= 0)
+					full_geometry_ids_[i] = full_geometry_ids_[elements[i].parent];
+			full_node_ids_.resize(vertices.size(), -1);
+			if (label_flags_ & 1)
+			{
+				body_ids_.resize(n_elements);
+				for (int i = 0; i < n_elements; ++i)
+					body_ids_[i] = elements[valid_to_all_elem(i)].body_id;
+			}
+			if (label_flags_ & 2)
+			{
+				geometry_ids_.resize(n_elements);
+				for (int i = 0; i < n_elements; ++i)
+					geometry_ids_[i] = full_geometry_ids_[valid_to_all_elem(i)];
+			}
+			if (label_flags_ & 4)
+			{
+				node_ids_.resize(n_vertices());
+				for (int i = 0; i < n_vertices(); ++i)
+					node_ids_[i] = full_node_ids_[valid_to_all_vertex(i)];
+			}
+			if (label_flags_ & 8)
+			{
+				boundary_ids_.resize(n_boundary_elements());
+				for (int i = 0; i < n_boundary_elements(); ++i)
 				{
-					ncElem &element = elements[valid_to_all_elem(c)];
-					const bool labeled = valid_to_all_elem(c) < el_off ? had_body_ids : other_has_body_ids;
-					if (!labeled)
-						element.body_id = 0;
-					body_ids_[c] = element.body_id;
+					boundary_ids_[i] = faces[valid_to_all_face(i)].boundary_id;
 				}
 			}
+		}
+		void NCMesh3D::apply_affine_transformation(const MatrixNd &A, const VectorNd &b)
+		{
+			for (auto &v : vertices)
+				v.pos = A * v.pos + b;
 		}
 
 		std::unique_ptr<Mesh> NCMesh3D::copy() const
