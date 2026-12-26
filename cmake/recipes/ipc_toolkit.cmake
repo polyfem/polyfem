@@ -11,6 +11,6 @@ include(CPM)
 CPMAddPackage(
 	NAME "ipc-toolkit"
 	GIT_REPOSITORY https://github.com/ipc-sim/ipc-toolkit.git
-	GIT_TAG "dff05854"
+	GIT_TAG "f6df02035036629f4b7a526e577fdc25c1d29a94"
 	OPTIONS "IPC_TOOLKIT_WITH_CUDA OFF"
 )
