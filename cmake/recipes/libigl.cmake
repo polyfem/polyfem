@@ -25,12 +25,12 @@ include(CMakeDependentOption)
 cmake_dependent_option(LIBIGL_RESTRICTED_TRIANGLE "Build target igl_restricted::triangle" ON "POLYFEM_WITH_TRIANGLE" ON)
 
 include(CPM)
-# libigl main (b2f437c6) plus two fixes:
+# libigl main, with two fixes this build needs:
 #   - libigl#2615: Shewchuk's predicates are included as <libigl_predicates.h>, since hypre also has a
 #     predicates.h on the include path, and the SVD preamble includes xmmintrin.h.
 #   - libigl#2614: igl::parallel_for no longer hangs in a process forked after its first use.
 CPMAddPackage(
     NAME libigl
     GITHUB_REPOSITORY "libigl/libigl"
-    GIT_TAG "14a0b6a87c4ae82c2ea0f3a9919e67d20a231f09"
+    GIT_TAG "6ef11ac680bb75910698443206ef8de21899f03d"
 )
