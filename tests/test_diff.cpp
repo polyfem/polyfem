@@ -158,6 +158,7 @@ namespace
 			double eps = compute_relative_eps(derivative, finite_difference);
 			logger().info("{} relative error (vs fd): {:.12f}", prefix, eps);
 		}
+		CAPTURE(test_tag, trial, seed, dt, tol);
 		REQUIRE(derivative == Catch::Approx(finite_difference).epsilon(tol));
 	}
 
@@ -328,7 +329,8 @@ TEST_CASE("shape-neumann-nodes", "[opt_gradient]")
 	constexpr uint64_t SEED = BASE_SEED + 5;
 	constexpr int REPEAT = 3;
 	constexpr double TOL = 2.0e-5;
-	run_test1("shape-neumann-nodes-opt.json", 1e-7, TOL, 0.0, 1.0, SEED, REPEAT);
+	// Resolve objective changes above the forward solver's numerical error.
+	run_test1("shape-neumann-nodes-opt.json", 1e-5, TOL, 0.0, 1.0, SEED, REPEAT);
 }
 
 TEST_CASE("shape-pressure-nodes-2d", "[opt_gradient]")
@@ -360,7 +362,8 @@ TEST_CASE("shape-walker-2d", EXPENSIVE_TEST_LABEL)
 	constexpr uint64_t SEED = BASE_SEED + 9;
 	constexpr int REPEAT = 3;
 	constexpr double TOL = 2.2e-4;
-	run_test1("walker-shape-opt.json", 1e-7, TOL, 0.0, 1.0, SEED, REPEAT);
+	// A 1e-7 step amplifies the nonlinear forward solve's numerical noise.
+	run_test1("walker-shape-opt.json", 1e-6, TOL, 0.0, 1.0, SEED, REPEAT);
 }
 
 TEST_CASE("shape-contact-force-norm", "[opt_gradient]")

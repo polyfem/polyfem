@@ -27,78 +27,38 @@ namespace polyfem::assembler
 	}
 
 	template <typename Derived>
-	void GenericElastic<Derived>::assign_stress_tensor(
-		const OutputData &data,
-		const int all_size,
-		const ElasticityTensorType &type,
-		Eigen::MatrixXd &all,
-		const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const
+	bool GenericElastic<Derived>::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
+														const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 	{
-		Eigen::MatrixXd deformation_grad(size(), size());
-		Eigen::MatrixXd stress_tensor(size(), size());
-
+		const auto &deformation = output.deformation();
 		typedef DScalar1<double, Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 9, 1>> Diff;
-
-		const auto &displacement = data.fun;
-		const auto &local_pts = data.local_pts;
-		const auto &bs = data.bs;
-		const auto &gbs = data.gbs;
-		const auto el_id = data.el_id;
-
-		assert(displacement.cols() == 1);
-
-		all.resize(local_pts.rows(), all_size);
-		DiffScalarBase::setVariableCount(deformation_grad.size());
-
-		Eigen::Matrix<Diff, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3> def_grad(size(), size());
-
-		ElementAssemblyValues vals;
-		vals.compute(el_id, size() == 3, local_pts, bs, gbs);
-
-		for (long p = 0; p < local_pts.rows(); ++p)
+		DiffScalarBase::setVariableCount(size() * size());
+		const bool rest_pose = derived().real_def_grad(vals.val.row(p), data.t, data.el_id);
+		output.has_stress = rest_pose;
+		if (!rest_pose || !output.needs_stress)
 		{
-			compute_diplacement_grad(size(), bs, vals, local_pts, p, displacement, deformation_grad);
-
-			// Id + grad d
-			for (int d = 0; d < size(); ++d)
-				deformation_grad(d, d) += 1;
-
-			if (type == ElasticityTensorType::F)
+			if (output.needs_energy)
 			{
-				all.row(p) = fun(deformation_grad);
-				continue;
+				DefGradMatrix<double> energy_deformation = deformation;
+				if (!rest_pose)
+					energy_deformation = energy_deformation * vals.jac_it[p].inverse();
+				output.energy = derived().template elastic_energy<double>(data.local_pts.row(p), data.t, vals.element_id, energy_deformation);
 			}
-
-			// Absolute mode measures distortion from the regular element, not a stress.
-			if (!derived().real_def_grad(vals.val.row(p), data.t, el_id))
-			{
-				all.row(p).setConstant(std::nan(""));
-				continue;
-			}
-
-			for (int d1 = 0; d1 < size(); ++d1)
-			{
-				for (int d2 = 0; d2 < size(); ++d2)
-					def_grad(d1, d2) = Diff(d1 * size() + d2, deformation_grad(d1, d2));
-			}
-
-			const auto val = derived().elastic_energy(local_pts.row(p), data.t, vals.element_id, def_grad);
-
-			for (int d1 = 0; d1 < size(); ++d1)
-			{
-				for (int d2 = 0; d2 < size(); ++d2)
-					stress_tensor(d1, d2) = val.getGradient()(d1 * size() + d2);
-			}
-
-			stress_tensor = 1.0 / deformation_grad.determinant() * stress_tensor * deformation_grad.transpose();
-
-			if (type == ElasticityTensorType::PK1)
-				stress_tensor = pk1_from_cauchy(stress_tensor, deformation_grad);
-			else if (type == ElasticityTensorType::PK2)
-				stress_tensor = pk2_from_cauchy(stress_tensor, deformation_grad);
-
-			all.row(p) = fun(stress_tensor);
+			return true;
 		}
+		Eigen::Matrix<Diff, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3> def_grad(size(), size());
+		for (int d1 = 0; d1 < size(); ++d1)
+			for (int d2 = 0; d2 < size(); ++d2)
+				def_grad(d1, d2) = Diff(d1 * size() + d2, deformation(d1, d2));
+		const auto val = derived().elastic_energy(data.local_pts.row(p), data.t, vals.element_id, def_grad);
+		if (output.needs_energy)
+			output.energy = val.getValue();
+		MatrixNd stress_tensor(size(), size());
+		for (int d1 = 0; d1 < size(); ++d1)
+			for (int d2 = 0; d2 < size(); ++d2)
+				stress_tensor(d1, d2) = val.getGradient()(d1 * size() + d2);
+		output.native = 1.0 / deformation.determinant() * stress_tensor * deformation.transpose();
+		return true;
 	}
 
 	template <typename Derived>
@@ -292,36 +252,37 @@ namespace polyfem::assembler
 	}
 
 	template <typename Derived>
-	Eigen::MatrixXd GenericElastic<Derived>::assemble_hessian(const NonLinearAssemblerData &data) const
+	void GenericElastic<Derived>::assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &hessian) const
 	{
 		if (autodiff_type_ == AutodiffType::FULL)
-			return assemble_hessian_full_ad(data);
-		else if (autodiff_type_ == AutodiffType::STRESS)
-		{
-#ifndef NDEBUG
-			auto hessian = assemble_hessian_stress_ad(data);
-			auto hessian_full = assemble_hessian_full_ad(data);
-			assert((std::isnan(hessian.norm()) && std::isnan(hessian_full.norm())) || (hessian - hessian_full).norm() < 1e-5);
-#endif
-			return assemble_hessian_stress_ad(data);
-		}
+			assemble_hessian_full_ad(data, hessian);
 		else
 		{
+			if (autodiff_type_ == AutodiffType::STRESS)
+				assemble_hessian_stress_ad(data, hessian);
+			else
+				assemble_hessian_stress_noad(data, hessian);
 #ifndef NDEBUG
-			auto hessian = assemble_hessian_stress_noad(data);
-			auto hessian_full = assemble_hessian_stress_ad(data);
-			assert((std::isnan(hessian.norm()) && std::isnan(hessian_full.norm())) || (hessian - hessian_full).norm() < 1e-5);
+			LocalHessian reference;
+			if (autodiff_type_ == AutodiffType::STRESS)
+				assemble_hessian_full_ad(data, reference);
+			else
+				assemble_hessian_stress_ad(data, reference);
+			hessian.visit([&](const auto &H) {
+				reference.visit([&](const auto &R) {
+					assert((std::isnan(H.norm()) && std::isnan(R.norm())) || (H - R).norm() < 1e-5);
+				});
+			});
 #endif
-			return assemble_hessian_stress_noad(data);
 		}
 	}
 
 	template <typename Derived>
-	Eigen::MatrixXd GenericElastic<Derived>::assemble_hessian_full_ad(const NonLinearAssemblerData &data) const
+	void GenericElastic<Derived>::assemble_hessian_full_ad(const NonLinearAssemblerData &data, LocalHessian &hessian) const
 	{
 		const int n_bases = data.vals.basis_values.size();
-		return polyfem::hessian_from_energy(
-			size(), n_bases, data,
+		polyfem::hessian_from_energy(
+			size(), n_bases, data, hessian,
 			[&](const NonLinearAssemblerData &data) { return compute_energy_aux<DScalar2<double, Eigen::Matrix<double, 6, 1>, Eigen::Matrix<double, 6, 6>>>(data); },
 			[&](const NonLinearAssemblerData &data) { return compute_energy_aux<DScalar2<double, Eigen::Matrix<double, 8, 1>, Eigen::Matrix<double, 8, 8>>>(data); },
 			[&](const NonLinearAssemblerData &data) { return compute_energy_aux<DScalar2<double, Eigen::Matrix<double, 12, 1>, Eigen::Matrix<double, 12, 12>>>(data); },
@@ -335,159 +296,127 @@ namespace polyfem::assembler
 	}
 
 	template <typename Derived>
-	Eigen::MatrixXd GenericElastic<Derived>::assemble_hessian_stress_ad(const NonLinearAssemblerData &data) const
+	void GenericElastic<Derived>::assemble_hessian_stress_ad(const NonLinearAssemblerData &data, LocalHessian &result) const
 	{
-		Eigen::MatrixXd hessian;
-
-		if (size() == 2)
-		{
-			switch (data.vals.basis_values.size())
+		result.resize(data.vals.basis_values.size() * size(), data.vals.basis_values.size() * size());
+		result.visit([&](auto &hessian) {
+			hessian.setZero();
+			if (size() == 2)
 			{
-			case 3:
+				switch (data.vals.basis_values.size())
+				{
+				case 3:
+				{
+					compute_hessian_from_stress<3, 2>(data, hessian);
+					break;
+				}
+				case 6:
+				{
+					compute_hessian_from_stress<6, 2>(data, hessian);
+					break;
+				}
+				case 10:
+				{
+					compute_hessian_from_stress<10, 2>(data, hessian);
+					break;
+				}
+				default:
+				{
+					compute_hessian_from_stress<Eigen::Dynamic, 2>(data, hessian);
+					break;
+				}
+				}
+			}
+			else // if (size() == 3)
 			{
-				hessian.resize(6, 6);
-				hessian.setZero();
-				compute_hessian_from_stress<3, 2>(data, hessian);
-				break;
+				assert(size() == 3);
+				switch (data.vals.basis_values.size())
+				{
+				case 4:
+				{
+					compute_hessian_from_stress<4, 3>(data, hessian);
+					break;
+				}
+				case 10:
+				{
+					compute_hessian_from_stress<10, 3>(data, hessian);
+					break;
+				}
+				case 20:
+				{
+					compute_hessian_from_stress<20, 3>(data, hessian);
+					break;
+				}
+				default:
+				{
+					compute_hessian_from_stress<Eigen::Dynamic, 3>(data, hessian);
+					break;
+				}
+				}
 			}
-			case 6:
-			{
-				hessian.resize(12, 12);
-				hessian.setZero();
-				compute_hessian_from_stress<6, 2>(data, hessian);
-				break;
-			}
-			case 10:
-			{
-				hessian.resize(20, 20);
-				hessian.setZero();
-				compute_hessian_from_stress<10, 2>(data, hessian);
-				break;
-			}
-			default:
-			{
-				hessian.resize(data.vals.basis_values.size() * 2, data.vals.basis_values.size() * 2);
-				hessian.setZero();
-				compute_hessian_from_stress<Eigen::Dynamic, 2>(data, hessian);
-				break;
-			}
-			}
-		}
-		else // if (size() == 3)
-		{
-			assert(size() == 3);
-			switch (data.vals.basis_values.size())
-			{
-			case 4:
-			{
-				hessian.resize(12, 12);
-				hessian.setZero();
-				compute_hessian_from_stress<4, 3>(data, hessian);
-				break;
-			}
-			case 10:
-			{
-				hessian.resize(30, 30);
-				hessian.setZero();
-				compute_hessian_from_stress<10, 3>(data, hessian);
-				break;
-			}
-			case 20:
-			{
-				hessian.resize(60, 60);
-				hessian.setZero();
-				compute_hessian_from_stress<20, 3>(data, hessian);
-				break;
-			}
-			default:
-			{
-				hessian.resize(data.vals.basis_values.size() * 3, data.vals.basis_values.size() * 3);
-				hessian.setZero();
-				compute_hessian_from_stress<Eigen::Dynamic, 3>(data, hessian);
-				break;
-			}
-			}
-		}
-
-		return hessian;
+		});
 	}
 
 	template <typename Derived>
-	Eigen::MatrixXd GenericElastic<Derived>::assemble_hessian_stress_noad(const NonLinearAssemblerData &data) const
+	void GenericElastic<Derived>::assemble_hessian_stress_noad(const NonLinearAssemblerData &data, LocalHessian &result) const
 	{
-		Eigen::MatrixXd hessian;
-
-		if (size() == 2)
-		{
-			switch (data.vals.basis_values.size())
+		result.resize(data.vals.basis_values.size() * size(), data.vals.basis_values.size() * size());
+		result.visit([&](auto &hessian) {
+			hessian.setZero();
+			if (size() == 2)
 			{
-			case 3:
+				switch (data.vals.basis_values.size())
+				{
+				case 3:
+				{
+					compute_hessian_from_stress_noad<3, 2>(data, hessian);
+					break;
+				}
+				case 6:
+				{
+					compute_hessian_from_stress_noad<6, 2>(data, hessian);
+					break;
+				}
+				case 10:
+				{
+					compute_hessian_from_stress_noad<10, 2>(data, hessian);
+					break;
+				}
+				default:
+				{
+					compute_hessian_from_stress_noad<Eigen::Dynamic, 2>(data, hessian);
+					break;
+				}
+				}
+			}
+			else // if (size() == 3)
 			{
-				hessian.resize(6, 6);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<3, 2>(data, hessian);
-				break;
+				assert(size() == 3);
+				switch (data.vals.basis_values.size())
+				{
+				case 4:
+				{
+					compute_hessian_from_stress_noad<4, 3>(data, hessian);
+					break;
+				}
+				case 10:
+				{
+					compute_hessian_from_stress_noad<10, 3>(data, hessian);
+					break;
+				}
+				case 20:
+				{
+					compute_hessian_from_stress_noad<20, 3>(data, hessian);
+					break;
+				}
+				default:
+				{
+					compute_hessian_from_stress_noad<Eigen::Dynamic, 3>(data, hessian);
+					break;
+				}
+				}
 			}
-			case 6:
-			{
-				hessian.resize(12, 12);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<6, 2>(data, hessian);
-				break;
-			}
-			case 10:
-			{
-				hessian.resize(20, 20);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<10, 2>(data, hessian);
-				break;
-			}
-			default:
-			{
-				hessian.resize(data.vals.basis_values.size() * 2, data.vals.basis_values.size() * 2);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<Eigen::Dynamic, 2>(data, hessian);
-				break;
-			}
-			}
-		}
-		else // if (size() == 3)
-		{
-			assert(size() == 3);
-			switch (data.vals.basis_values.size())
-			{
-			case 4:
-			{
-				hessian.resize(12, 12);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<4, 3>(data, hessian);
-				break;
-			}
-			case 10:
-			{
-				hessian.resize(30, 30);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<10, 3>(data, hessian);
-				break;
-			}
-			case 20:
-			{
-				hessian.resize(60, 60);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<20, 3>(data, hessian);
-				break;
-			}
-			default:
-			{
-				hessian.resize(data.vals.basis_values.size() * 3, data.vals.basis_values.size() * 3);
-				hessian.setZero();
-				compute_hessian_from_stress_noad<Eigen::Dynamic, 3>(data, hessian);
-				break;
-			}
-			}
-		}
-
-		return hessian;
+		});
 	}
 
 	template <typename Derived>

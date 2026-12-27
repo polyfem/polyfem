@@ -2,6 +2,7 @@ set(SOURCES
 	Assembler.cpp
 	Assembler.hpp
 	AssemblerData.hpp
+	LocalHessian.hpp
 	AssemblerUtils.cpp
 	AssemblerUtils.hpp
 	AssemblyValsCache.cpp
@@ -23,6 +24,8 @@ set(SOURCES
 	GenericFiber.hpp
 	GenericProblem.cpp
 	GenericProblem.hpp
+	GrowthElasticity.cpp
+	GrowthElasticity.hpp
 	Helmholtz.cpp
 	Helmholtz.hpp
 	HookeLinearElasticity.cpp

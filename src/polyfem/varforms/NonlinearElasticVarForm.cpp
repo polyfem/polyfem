@@ -99,6 +99,29 @@ namespace polyfem::varform
 		return space;
 	}
 
+	io::OutputFieldFunction NonlinearElasticVarForm::snapshot_output_fields(
+		const Eigen::MatrixXd &solution, const io::OutGeometryData::ExportOptions &opts,
+		const io::OutputSpace &space, const double time, const double dt) const
+	{
+		auto elastic_fields = snapshot_elastic_output_fields(solution, opts, space.obstacle,
+															 solve_data_.time_integrator.get(), solve_data_.named_forms(),
+															 solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+		std::vector<io::OutputField> contact_fields;
+		if (space.collision_mesh && (opts.contact_forces || opts.friction_forces || opts.normal_adhesion_forces || opts.tangential_adhesion_forces || (!opts.fields.empty() && opts.export_field("adaptive_dhat"))))
+		{
+			io::OutputSample sample;
+			sample.points = space.collision_mesh->rest_positions();
+			sample.domain = io::OutputSample::Domain::Contact;
+			sample.cell_count = space.collision_mesh->dim() == 3 ? space.collision_mesh->num_faces() : space.collision_mesh->num_edges();
+			sample.time = time;
+			sample.dt = dt;
+			contact_fields = output_fields(sample, solution, {opts.fields});
+		}
+		return [elastic_fields = std::move(elastic_fields), contact_fields = std::move(contact_fields)](const io::OutputSample &sample) {
+			return sample.domain == io::OutputSample::Domain::Contact ? contact_fields : elastic_fields(sample);
+		};
+	}
+
 	std::vector<io::OutputField> NonlinearElasticVarForm::output_fields(
 		const io::OutputSample &sample,
 		const Eigen::MatrixXd &solution,
@@ -308,7 +331,7 @@ namespace polyfem::varform
 		const int size = problem->is_scalar() ? 1 : mesh_->dimension();
 
 		solve_data_.rhs_assembler = std::make_shared<assembler::RhsAssembler>(
-			*primary_assembler_, *mesh_, &obstacle,
+			*primary_assembler_, *mesh_, space_.mesh_nodes.get(), &obstacle,
 			boundary_.dirichlet_nodes, boundary_.neumann_nodes,
 			boundary_.dirichlet_nodes_position, boundary_.neumann_nodes_position,
 			space_.n_bases, size, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, *problem, resources_,
@@ -347,7 +370,20 @@ namespace polyfem::varform
 		std::vector<std::set<int>> collision_body_ids; // empty = no body-pair filtering
 
 		const auto extract_default_collision_mesh = [&]() {
-			if (args.at("/space/basis_type"_json_pointer) == "Spline")
+			if (!mesh.is_volume() && args.at("/space/basis_type"_json_pointer) == "Bernstein")
+			{
+				io::OutGeometryData::extract_boundary_mesh_2d_sampled(
+					mesh, n_bases - obstacle.n_vertices(), bases, geom_bases, total_local_boundary,
+					collision_vertices, collision_edges, collision_triangles, displacement_map_entries);
+			}
+			else if (args.at("/space/basis_type"_json_pointer) == "Bernstein")
+			{
+				io::OutGeometryData::extract_boundary_mesh_sampled(
+					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
+					collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
+					0, &geom_bases);
+			}
+			else if (args.at("/space/basis_type"_json_pointer) == "Spline")
 			{
 				io::OutGeometryData::extract_boundary_mesh_sampled(
 					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
@@ -392,10 +428,25 @@ namespace polyfem::varform
 			else if (collision_mesh_args.contains("tessellation_type")
 					 && collision_mesh_args["tessellation_type"] == "max_order")
 			{
-				io::OutGeometryData::extract_boundary_mesh_sampled(
-					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
-					collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
-					utils::json_value<int>(collision_mesh_args, "sampling_order", 0));
+				if (!mesh.is_volume() && args.at("/space/basis_type"_json_pointer) != "Spline")
+				{
+					int order = utils::json_value<int>(collision_mesh_args, "sampling_order", 0);
+					if (order == 0)
+						for (const auto &lb : total_local_boundary)
+							if (!bases[lb.element_id()].bases.empty())
+								order = std::max(order, bases[lb.element_id()].bases.front().order());
+					polyfem::io::OutGeometryData::extract_boundary_mesh_2d_sampled(
+						mesh, n_bases - obstacle.n_vertices(), bases, geom_bases, total_local_boundary,
+						collision_vertices, collision_edges, collision_triangles, displacement_map_entries, order);
+				}
+				else
+				{
+					io::OutGeometryData::extract_boundary_mesh_sampled(
+						mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
+						collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
+						utils::json_value<int>(collision_mesh_args, "sampling_order", 0),
+						args.at("/space/basis_type"_json_pointer) == "Bernstein" ? &geom_bases : nullptr);
+				}
 			}
 			else if (collision_mesh_args.contains("max_edge_length"))
 			{
@@ -1341,9 +1392,9 @@ namespace polyfem::varform
 	bool NonlinearElasticVarForm::save_timestep_for_embedding(
 		const double time, const int step, const double dt,
 		const Eigen::MatrixXd &solution, paraviewo::VTMWriter &vtm,
-		const std::string &block_prefix) const
+		const std::string &block_prefix, io::OutGeometryData::WriteJobs *writes) const
 	{
-		return save_timestep_to_vtm(time, step, dt, solution, vtm, block_prefix);
+		return save_timestep_to_vtm(time, step, dt, solution, vtm, block_prefix, writes);
 	}
 
 	int NonlinearElasticVarForm::embedding_ndof() const
