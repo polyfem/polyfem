@@ -8,4 +8,4 @@ endif()
 message(STATUS "Third-party: creating target 'miso' via hocgv-miso")
 
 include(CPM)
-CPMAddPackage("gh:fsichetti/hocgv-miso#80d5ad516298140ca1aa2bcb0cce47fad5b3d4f3")
+CPMAddPackage("gh:fsichetti/hocgv-miso#d4390fc3c13b78df46cb317726e1ce7a91ebd626")
