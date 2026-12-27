@@ -1388,7 +1388,7 @@
         "pointer": "/contact/collision_mesh/collision_body_ids",
         "type": "string",
         "default": "",
-        "doc": "Path to a text file with per-face (or per-edge in 2D) collision body IDs, space-separated per line."
+        "doc": "Path to a text file with the collision body IDs of the collision mesh: line i lists the integer IDs of face i (edge i in 2D), one or more, separated by spaces. There must be exactly one line per face. A vertex has the IDs of all its faces. When set, two bodies collide only if contact/collision_pairs lists them."
     },
     {
         "pointer": "/contact/periodic",
@@ -1400,12 +1400,12 @@
         "pointer": "/contact/collision_pairs",
         "type": "list",
         "default": [],
-        "doc": "List of body-ID pairs (or groups) allowed to collide. Pairs are [id_a, id_b]; groups [id_a, id_b, id_c, ...] expand to all pairs."
+        "doc": "The pairs of collision bodies that may collide; needs contact/collision_mesh/collision_body_ids. Pairs are [id_a, id_b]; groups [id_a, id_b, id_c, ...] stand for all their pairs. Pairs that are not listed do not collide, including a body with itself: list [id_a, id_a] to allow that. Two faces (or edges) may collide if any of their vertices may, so bodies that share vertices can still collide with themselves next to those. Collisions with obstacles are always allowed. Not applied to the contact between periodic cells (contact/periodic)."
     },
     {
         "pointer": "/contact/collision_pairs/*",
         "type": "list",
-        "doc": "A body-ID pair or group."
+        "doc": "A pair or group of body IDs."
     },
     {
         "pointer": "/contact/collision_pairs/*/*",

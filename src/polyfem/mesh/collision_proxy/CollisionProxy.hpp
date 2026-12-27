@@ -120,8 +120,9 @@ namespace polyfem::mesh
 		std::vector<Eigen::Triplet<double>> &displacement_map_entries);
 
 	/// @brief Load per-face collision body IDs from a text resource and expand them to per-vertex
-	/// sets. Line f lists the IDs of face f (edge f in 2D), one or more integers separated by spaces;
-	/// empty lines are skipped. A vertex shared by faces of different IDs carries all of them.
+	/// sets. Line f lists the IDs of face f (edge f in 2D), one or more integers separated by spaces.
+	/// Throws unless there is exactly one such line per face; only the end of the file may be blank.
+	/// A vertex shared by faces of different IDs carries all of them; one in no face carries none.
 	/// @param[in] filename Body IDs resource path (one line per face)
 	/// @param[in] faces Face (2D: edge) connectivity of the collision proxy
 	/// @param[in] n_vertices Number of collision proxy vertices

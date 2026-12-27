@@ -40,6 +40,7 @@
 #include <polysolve/nonlinear/Solver.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <utility>
 #include <cmath>
@@ -49,6 +50,47 @@ namespace polyfem::varform
 {
 	using namespace solver;
 	using namespace time_integrator;
+
+	namespace
+	{
+		/// @brief The pairs of collision body IDs that may collide, smaller ID first.
+		/// @param collision_pairs contact/collision_pairs: pairs [a, b], or groups [a, b, c, ...], which
+		/// stand for all the pairs in the group
+		/// @param vertex_body_ids Collision body IDs of each vertex, empty if there are none
+		std::set<std::pair<int, int>> expand_collision_pairs(
+			const json &collision_pairs, const std::vector<std::set<int>> &vertex_body_ids)
+		{
+			if (vertex_body_ids.empty())
+			{
+				if (!collision_pairs.empty())
+					log_and_throw_error(
+						"contact/collision_pairs needs the body IDs of a preconstructed collision mesh (contact/collision_mesh/collision_body_ids)");
+				return {};
+			}
+
+			std::set<int> known_ids;
+			for (const std::set<int> &ids : vertex_body_ids)
+				known_ids.insert(ids.begin(), ids.end());
+
+			std::set<std::pair<int, int>> pairs;
+			for (const json &group : collision_pairs)
+			{
+				const std::vector<int> ids = group.get<std::vector<int>>();
+				if (ids.size() < 2)
+					logger().warn("contact/collision_pairs: {} allows no collision; a pair needs two IDs, [a, a] for a body with itself", group.dump());
+				for (size_t i = 0; i < ids.size(); i++)
+				{
+					if (known_ids.count(ids[i]) == 0)
+						logger().warn("contact/collision_pairs: no face has the body ID {} of {}", ids[i], group.dump());
+					for (size_t j = i + 1; j < ids.size(); j++)
+						pairs.emplace(std::min(ids[i], ids[j]), std::max(ids[i], ids[j]));
+				}
+			}
+			if (pairs.empty())
+				logger().warn("The collision mesh has body IDs but contact/collision_pairs allows no pair: bodies collide only with obstacles");
+			return pairs;
+		}
+	} // namespace
 
 	void NonlinearElasticVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
 	{
@@ -367,7 +409,7 @@ namespace polyfem::varform
 		Eigen::VectorXi collision_codim_vids;
 		Eigen::MatrixXi collision_edges, collision_triangles;
 		std::vector<Eigen::Triplet<double>> displacement_map_entries;
-		std::vector<std::set<int>> collision_body_ids; // empty = no body-pair filtering
+		std::vector<std::set<int>> collision_body_ids; // per vertex; empty = no body-pair filtering
 
 		const auto extract_default_collision_mesh = [&]() {
 			if (!mesh.is_volume() && args.at("/space/basis_type"_json_pointer) == "Bernstein")
@@ -530,44 +572,38 @@ namespace polyfem::varform
 			is_on_surface, is_orientable_vertex, is_fixed_vertex, collision_vertices, collision_edges, collision_triangles,
 			displacement_map);
 
-		// Parse allowed collision body-ID pairs from args.
-		// Each entry may be a pair [a, b] or a group [a, b, c, ...] which expands
-		// to all pairwise combinations within the group.
-		std::set<std::pair<int, int>> allowed_collision_pairs;
-		const bool collision_pairs_specified = args.contains("/contact/collision_pairs"_json_pointer);
-		if (collision_pairs_specified)
+		// Which bodies may collide; without body IDs, all of them. Shared because ipc-toolkit copies
+		// the filter at every collision search.
+		struct BodyFilter
 		{
-			for (const auto &group : args.at("/contact/collision_pairs"_json_pointer))
-			{
-				const std::vector<int> ids = group.get<std::vector<int>>();
-				for (size_t i = 0; i < ids.size(); i++)
-					for (size_t j = i + 1; j < ids.size(); j++)
-						allowed_collision_pairs.emplace(
-							std::min(ids[i], ids[j]), std::max(ids[i], ids[j]));
-			}
+			std::vector<std::set<int>> vertex_ids;
+			std::set<std::pair<int, int>> pairs;
+		};
+		std::shared_ptr<const BodyFilter> body_filter;
+		{
+			const auto pairs = expand_collision_pairs(
+				args.value("/contact/collision_pairs"_json_pointer, json::array()), collision_body_ids);
+			if (!collision_body_ids.empty())
+				body_filter = std::make_shared<const BodyFilter>(BodyFilter{std::move(collision_body_ids), pairs});
 		}
 
-		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices,
-									   collision_body_ids, allowed_collision_pairs, collision_pairs_specified](size_t vi, size_t vj) {
+		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices, body_filter](size_t vi, size_t vj) {
 			const size_t full_vi = collision_mesh_.to_full_vertex_id(vi);
 			const size_t full_vj = collision_mesh_.to_full_vertex_id(vj);
+			const bool is_obstacle_i = full_vi >= num_fe_collision_vertices;
+			const bool is_obstacle_j = full_vj >= num_fe_collision_vertices;
 
-			// obstacles do not collide with other obstacles
-			if (full_vi >= num_fe_collision_vertices && full_vj >= num_fe_collision_vertices)
-				return false;
+			// Obstacles do not collide with each other, and always collide with the bodies.
+			if (is_obstacle_i || is_obstacle_j)
+				return !(is_obstacle_i && is_obstacle_j);
+			if (body_filter == nullptr)
+				return true;
 
-			// body-pair filter (FE-FE only; FE-obstacle always allowed)
-			if (collision_pairs_specified && !collision_body_ids.empty()
-				&& full_vi < num_fe_collision_vertices && full_vj < num_fe_collision_vertices)
-			{
-				for (const int bi : collision_body_ids[full_vi])
-					for (const int bj : collision_body_ids[full_vj])
-						if (allowed_collision_pairs.count({std::min(bi, bj), std::max(bi, bj)}))
-							return true;
-				return false;
-			}
-
-			return true;
+			for (const int bi : body_filter->vertex_ids[full_vi])
+				for (const int bj : body_filter->vertex_ids[full_vj])
+					if (body_filter->pairs.count({std::min(bi, bj), std::max(bi, bj)}))
+						return true;
+			return false;
 		};
 
 		collision_mesh_.init_area_jacobians();
