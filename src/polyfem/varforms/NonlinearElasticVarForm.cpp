@@ -40,6 +40,7 @@
 #include <polysolve/nonlinear/Solver.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <utility>
 #include <cmath>
@@ -49,6 +50,47 @@ namespace polyfem::varform
 {
 	using namespace solver;
 	using namespace time_integrator;
+
+	namespace
+	{
+		/// @brief The pairs of collision body IDs that may collide, smaller ID first.
+		/// @param collision_pairs contact/collision_pairs: pairs [a, b], or groups [a, b, c, ...], which
+		/// stand for all the pairs in the group
+		/// @param vertex_body_ids Collision body IDs of each vertex, empty if there are none
+		std::set<std::pair<int, int>> expand_collision_pairs(
+			const json &collision_pairs, const std::vector<std::set<int>> &vertex_body_ids)
+		{
+			if (vertex_body_ids.empty())
+			{
+				if (!collision_pairs.empty())
+					log_and_throw_error(
+						"contact/collision_pairs needs the body IDs of a preconstructed collision mesh (contact/collision_mesh/collision_body_ids)");
+				return {};
+			}
+
+			std::set<int> known_ids;
+			for (const std::set<int> &ids : vertex_body_ids)
+				known_ids.insert(ids.begin(), ids.end());
+
+			std::set<std::pair<int, int>> pairs;
+			for (const json &group : collision_pairs)
+			{
+				const std::vector<int> ids = group.get<std::vector<int>>();
+				if (ids.size() < 2)
+					logger().warn("contact/collision_pairs: {} allows no collision; a pair needs two IDs, [a, a] for a body with itself", group.dump());
+				for (size_t i = 0; i < ids.size(); i++)
+				{
+					if (known_ids.count(ids[i]) == 0)
+						logger().warn("contact/collision_pairs: no face has the body ID {} of {}", ids[i], group.dump());
+					for (size_t j = i + 1; j < ids.size(); j++)
+						pairs.emplace(std::min(ids[i], ids[j]), std::max(ids[i], ids[j]));
+				}
+			}
+			if (pairs.empty())
+				logger().warn("The collision mesh has body IDs but contact/collision_pairs allows no pair: bodies collide only with obstacles");
+			return pairs;
+		}
+	} // namespace
 
 	void NonlinearElasticVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
 	{
@@ -97,6 +139,29 @@ namespace polyfem::varform
 		space.collision_mesh = is_contact_enabled() ? &collision_mesh_ : nullptr;
 		space.obstacle = &obstacle;
 		return space;
+	}
+
+	io::OutputFieldFunction NonlinearElasticVarForm::snapshot_output_fields(
+		const Eigen::MatrixXd &solution, const io::OutGeometryData::ExportOptions &opts,
+		const io::OutputSpace &space, const double time, const double dt) const
+	{
+		auto elastic_fields = snapshot_elastic_output_fields(solution, opts, space.obstacle,
+															 solve_data_.time_integrator.get(), solve_data_.named_forms(),
+															 solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+		std::vector<io::OutputField> contact_fields;
+		if (space.collision_mesh && (opts.contact_forces || opts.friction_forces || opts.normal_adhesion_forces || opts.tangential_adhesion_forces || (!opts.fields.empty() && opts.export_field("adaptive_dhat"))))
+		{
+			io::OutputSample sample;
+			sample.points = space.collision_mesh->rest_positions();
+			sample.domain = io::OutputSample::Domain::Contact;
+			sample.cell_count = space.collision_mesh->dim() == 3 ? space.collision_mesh->num_faces() : space.collision_mesh->num_edges();
+			sample.time = time;
+			sample.dt = dt;
+			contact_fields = output_fields(sample, solution, {opts.fields});
+		}
+		return [elastic_fields = std::move(elastic_fields), contact_fields = std::move(contact_fields)](const io::OutputSample &sample) {
+			return sample.domain == io::OutputSample::Domain::Contact ? contact_fields : elastic_fields(sample);
+		};
 	}
 
 	std::vector<io::OutputField> NonlinearElasticVarForm::output_fields(
@@ -308,7 +373,7 @@ namespace polyfem::varform
 		const int size = problem->is_scalar() ? 1 : mesh_->dimension();
 
 		solve_data_.rhs_assembler = std::make_shared<assembler::RhsAssembler>(
-			*primary_assembler_, *mesh_, &obstacle,
+			*primary_assembler_, *mesh_, space_.mesh_nodes.get(), &obstacle,
 			boundary_.dirichlet_nodes, boundary_.neumann_nodes,
 			boundary_.dirichlet_nodes_position, boundary_.neumann_nodes_position,
 			space_.n_bases, size, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, *problem, resources_,
@@ -344,10 +409,23 @@ namespace polyfem::varform
 		Eigen::VectorXi collision_codim_vids;
 		Eigen::MatrixXi collision_edges, collision_triangles;
 		std::vector<Eigen::Triplet<double>> displacement_map_entries;
-		std::vector<std::set<int>> collision_body_ids; // empty = no body-pair filtering
+		std::vector<std::set<int>> collision_body_ids; // per vertex; empty = no body-pair filtering
 
 		const auto extract_default_collision_mesh = [&]() {
-			if (args.at("/space/basis_type"_json_pointer) == "Spline")
+			if (!mesh.is_volume() && args.at("/space/basis_type"_json_pointer) == "Bernstein")
+			{
+				io::OutGeometryData::extract_boundary_mesh_2d_sampled(
+					mesh, n_bases - obstacle.n_vertices(), bases, geom_bases, total_local_boundary,
+					collision_vertices, collision_edges, collision_triangles, displacement_map_entries);
+			}
+			else if (args.at("/space/basis_type"_json_pointer) == "Bernstein")
+			{
+				io::OutGeometryData::extract_boundary_mesh_sampled(
+					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
+					collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
+					0, &geom_bases);
+			}
+			else if (args.at("/space/basis_type"_json_pointer) == "Spline")
 			{
 				io::OutGeometryData::extract_boundary_mesh_sampled(
 					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
@@ -392,10 +470,25 @@ namespace polyfem::varform
 			else if (collision_mesh_args.contains("tessellation_type")
 					 && collision_mesh_args["tessellation_type"] == "max_order")
 			{
-				io::OutGeometryData::extract_boundary_mesh_sampled(
-					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
-					collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
-					utils::json_value<int>(collision_mesh_args, "sampling_order", 0));
+				if (!mesh.is_volume() && args.at("/space/basis_type"_json_pointer) != "Spline")
+				{
+					int order = utils::json_value<int>(collision_mesh_args, "sampling_order", 0);
+					if (order == 0)
+						for (const auto &lb : total_local_boundary)
+							if (!bases[lb.element_id()].bases.empty())
+								order = std::max(order, bases[lb.element_id()].bases.front().order());
+					polyfem::io::OutGeometryData::extract_boundary_mesh_2d_sampled(
+						mesh, n_bases - obstacle.n_vertices(), bases, geom_bases, total_local_boundary,
+						collision_vertices, collision_edges, collision_triangles, displacement_map_entries, order);
+				}
+				else
+				{
+					io::OutGeometryData::extract_boundary_mesh_sampled(
+						mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
+						collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
+						utils::json_value<int>(collision_mesh_args, "sampling_order", 0),
+						args.at("/space/basis_type"_json_pointer) == "Bernstein" ? &geom_bases : nullptr);
+				}
 			}
 			else if (collision_mesh_args.contains("max_edge_length"))
 			{
@@ -479,44 +572,38 @@ namespace polyfem::varform
 			is_on_surface, is_orientable_vertex, is_fixed_vertex, collision_vertices, collision_edges, collision_triangles,
 			displacement_map);
 
-		// Parse allowed collision body-ID pairs from args.
-		// Each entry may be a pair [a, b] or a group [a, b, c, ...] which expands
-		// to all pairwise combinations within the group.
-		std::set<std::pair<int, int>> allowed_collision_pairs;
-		const bool collision_pairs_specified = args.contains("/contact/collision_pairs"_json_pointer);
-		if (collision_pairs_specified)
+		// Which bodies may collide; without body IDs, all of them. Shared because ipc-toolkit copies
+		// the filter at every collision search.
+		struct BodyFilter
 		{
-			for (const auto &group : args.at("/contact/collision_pairs"_json_pointer))
-			{
-				const std::vector<int> ids = group.get<std::vector<int>>();
-				for (size_t i = 0; i < ids.size(); i++)
-					for (size_t j = i + 1; j < ids.size(); j++)
-						allowed_collision_pairs.emplace(
-							std::min(ids[i], ids[j]), std::max(ids[i], ids[j]));
-			}
+			std::vector<std::set<int>> vertex_ids;
+			std::set<std::pair<int, int>> pairs;
+		};
+		std::shared_ptr<const BodyFilter> body_filter;
+		{
+			const auto pairs = expand_collision_pairs(
+				args.value("/contact/collision_pairs"_json_pointer, json::array()), collision_body_ids);
+			if (!collision_body_ids.empty())
+				body_filter = std::make_shared<const BodyFilter>(BodyFilter{std::move(collision_body_ids), pairs});
 		}
 
-		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices,
-									   collision_body_ids, allowed_collision_pairs, collision_pairs_specified](size_t vi, size_t vj) {
+		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices, body_filter](size_t vi, size_t vj) {
 			const size_t full_vi = collision_mesh_.to_full_vertex_id(vi);
 			const size_t full_vj = collision_mesh_.to_full_vertex_id(vj);
+			const bool is_obstacle_i = full_vi >= num_fe_collision_vertices;
+			const bool is_obstacle_j = full_vj >= num_fe_collision_vertices;
 
-			// obstacles do not collide with other obstacles
-			if (full_vi >= num_fe_collision_vertices && full_vj >= num_fe_collision_vertices)
-				return false;
+			// Obstacles do not collide with each other, and always collide with the bodies.
+			if (is_obstacle_i || is_obstacle_j)
+				return !(is_obstacle_i && is_obstacle_j);
+			if (body_filter == nullptr)
+				return true;
 
-			// body-pair filter (FE-FE only; FE-obstacle always allowed)
-			if (collision_pairs_specified && !collision_body_ids.empty()
-				&& full_vi < num_fe_collision_vertices && full_vj < num_fe_collision_vertices)
-			{
-				for (const int bi : collision_body_ids[full_vi])
-					for (const int bj : collision_body_ids[full_vj])
-						if (allowed_collision_pairs.count({std::min(bi, bj), std::max(bi, bj)}))
-							return true;
-				return false;
-			}
-
-			return true;
+			for (const int bi : body_filter->vertex_ids[full_vi])
+				for (const int bj : body_filter->vertex_ids[full_vj])
+					if (body_filter->pairs.count({std::min(bi, bj), std::max(bi, bj)}))
+						return true;
+			return false;
 		};
 
 		collision_mesh_.init_area_jacobians();
@@ -1341,9 +1428,9 @@ namespace polyfem::varform
 	bool NonlinearElasticVarForm::save_timestep_for_embedding(
 		const double time, const int step, const double dt,
 		const Eigen::MatrixXd &solution, paraviewo::VTMWriter &vtm,
-		const std::string &block_prefix) const
+		const std::string &block_prefix, io::OutGeometryData::WriteJobs *writes) const
 	{
-		return save_timestep_to_vtm(time, step, dt, solution, vtm, block_prefix);
+		return save_timestep_to_vtm(time, step, dt, solution, vtm, block_prefix, writes);
 	}
 
 	int NonlinearElasticVarForm::embedding_ndof() const

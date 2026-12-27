@@ -4,6 +4,7 @@
 #include <polyfem/io/ResourceIO.hpp>
 
 #include <polyfem/assembler/AssemblerData.hpp>
+#include <polyfem/assembler/LocalHessian.hpp>
 #include <polyfem/assembler/AssemblyValsCache.hpp>
 
 #include <polyfem/utils/MatrixCache.hpp>
@@ -137,6 +138,18 @@ namespace polyfem::assembler
 			const OutputData &data,
 			std::vector<NamedMatrix> &result) const
 		{
+		}
+
+		/// Evaluate requested output families together using element-local scratch.
+		virtual void compute_output_values(
+			const OutputData &data,
+			std::vector<NamedMatrix> *scalar,
+			std::vector<NamedMatrix> *tensor) const
+		{
+			if (scalar)
+				compute_scalar_value(data, *scalar);
+			if (tensor)
+				compute_tensor_value(data, *tensor);
 		}
 
 		// computes tensor, assembler is the name of the formulation
@@ -293,7 +306,7 @@ namespace polyfem::assembler
 
 		virtual double compute_energy(const MixedNonLinearAssemblerData &data) const = 0;
 		virtual Eigen::VectorXd compute_gradient(const MixedNonLinearAssemblerData &data) const = 0;
-		virtual Eigen::MatrixXd compute_hessian(const MixedNonLinearAssemblerData &data) const = 0;
+		virtual void compute_hessian(const MixedNonLinearAssemblerData &data, LocalHessian &hessian) const = 0;
 	};
 
 	/// Local nonlinear assembler for an arbitrary number of FE spaces. Unlike
@@ -309,10 +322,11 @@ namespace polyfem::assembler
 
 		virtual double compute_energy(const MultiSpacesNLAssemblerData &data) const = 0;
 		virtual Eigen::VectorXd assemble_gradient(const MultiSpacesNLAssemblerData &data) const = 0;
-		virtual Eigen::MatrixXd assemble_hessian(
+		virtual void assemble_hessian(
 			const MultiSpacesNLAssemblerData &data,
 			int row_space,
-			int col_space) const = 0;
+			int col_space,
+			LocalHessian &hessian) const = 0;
 
 		bool is_linear() const override { return false; }
 	};
@@ -409,7 +423,7 @@ namespace polyfem::assembler
 		// energy, gradient, and hessian used in newton method
 		virtual double compute_energy(const NonLinearAssemblerData &data) const = 0;
 		virtual Eigen::VectorXd assemble_gradient(const NonLinearAssemblerData &data) const = 0;
-		virtual Eigen::MatrixXd assemble_hessian(const NonLinearAssemblerData &data) const = 0;
+		virtual void assemble_hessian(const NonLinearAssemblerData &data, LocalHessian &hessian) const = 0;
 	};
 
 	class ElasticityAssembler : virtual public Assembler
@@ -420,45 +434,28 @@ namespace polyfem::assembler
 
 		void set_use_robust_jacobian();
 
-		// plotting (eg von mises), assembler is the name of the formulation
-		void compute_scalar_value(
-			const OutputData &data,
-			std::vector<NamedMatrix> &result) const override
-		{
-			result.clear();
-			Eigen::MatrixXd tmp;
-			compute_von_mises_stresses(data, tmp);
-			result.emplace_back("von_mises", tmp);
-		}
-
-		// computes tensor, assembler is the name of the formulation
-		void compute_tensor_value(
-			const OutputData &data,
-			std::vector<NamedMatrix> &result) const override
-		{
-			result.clear();
-			Eigen::MatrixXd cauchy, pk1, pk2, F;
-
-			compute_stress_tensor(data, ElasticityTensorType::CAUCHY, cauchy);
-			compute_stress_tensor(data, ElasticityTensorType::PK1, pk1);
-			compute_stress_tensor(data, ElasticityTensorType::PK2, pk2);
-			compute_stress_tensor(data, ElasticityTensorType::F, F);
-
-			result.emplace_back("cauchy_stess", cauchy);
-			result.emplace_back("pk1_stess", pk1);
-			result.emplace_back("pk2_stess", pk2);
-			result.emplace_back("F", F);
-		}
+		void compute_scalar_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
+		void compute_tensor_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
+		void compute_output_values(const OutputData &data,
+								   std::vector<NamedMatrix> *scalar, std::vector<NamedMatrix> *tensor) const override;
 
 		void compute_stress_tensor(const OutputData &data,
 								   const ElasticityTensorType &type,
 								   Eigen::MatrixXd &stresses) const
 		{
+			assert(type != ElasticityTensorType::ENERGY); // scalar, use compute_energy_density
 			assign_stress_tensor(data, size() * size(), type, stresses, [&](const Eigen::MatrixXd &stress) {
 				Eigen::MatrixXd tmp = stress;
 				auto a = Eigen::Map<Eigen::MatrixXd>(tmp.data(), 1, size() * size());
 				return Eigen::MatrixXd(a);
 			});
+		}
+
+		/// Elastic energy density at data.local_pts, one row per point.
+		void compute_energy_density(const OutputData &data,
+									Eigen::MatrixXd &energy) const
+		{
+			assign_stress_tensor(data, 1, ElasticityTensorType::ENERGY, energy, [](const Eigen::MatrixXd &e) { return e; });
 		}
 
 		void compute_von_mises_stresses(const OutputData &data,
@@ -479,9 +476,42 @@ namespace polyfem::assembler
 										  const int all_size,
 										  const ElasticityTensorType &type,
 										  Eigen::MatrixXd &all,
-										  const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const = 0;
+										  const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const;
 
 	protected:
+		/// Scratch for one output point. All tensor storage has a fixed 3x3 capacity.
+		class OutputStress
+		{
+		public:
+			explicit OutputStress(const MatrixNd &deformation) : deformation_(deformation) {}
+			MatrixNd native;
+			ElasticityTensorType native_type = ElasticityTensorType::CAUCHY;
+			bool has_stress = true;
+			bool needs_stress = true;
+			bool needs_energy = false;
+			double energy = 0;
+			const MatrixNd &deformation() const { return deformation_; }
+			const MatrixNd &tensor(ElasticityTensorType type);
+
+		private:
+			const MatrixNd &deformation_;
+			std::array<MatrixNd, 3> tensors_;
+			std::array<bool, 3> computed_{};
+			MatrixNd inverse_;
+			bool inverse_ready_ = false;
+			bool determinant_ready_ = false;
+			double determinant_ = 0;
+			const MatrixNd &inverse();
+			double determinant();
+		};
+
+		/// Return false to use a material's legacy assign_stress_tensor implementation.
+		virtual bool compute_output_stress(const OutputData &data,
+										   const ElementAssemblyValues &vals, Eigen::Index point,
+										   const MatrixNd &displacement_gradient, OutputStress &stress) const { return false; }
+
+		bool evaluate_output_stress(const OutputData &data, bool need_stress, bool need_energy,
+									const std::function<void(Eigen::Index, OutputStress &)> &emit) const;
 		bool use_robust_jacobian = false;
 	};
 
