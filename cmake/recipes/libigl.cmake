@@ -24,29 +24,13 @@ set(LIBIGL_PREDICATES ON CACHE BOOL "Use exact predicates" FORCE)
 include(CMakeDependentOption)
 cmake_dependent_option(LIBIGL_RESTRICTED_TRIANGLE "Build target igl_restricted::triangle" ON "POLYFEM_WITH_TRIANGLE" ON)
 
-find_package(Patch REQUIRED)
-set(PATCH_COMMAND_ARGS "-rnN")
-
-file(GLOB_RECURSE patches_for_libigl CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/igl_*.patch"
-)
-
-set(PATCH_COMMAND_FOR_CPM_BASE "${Patch_EXECUTABLE}" ${PATCH_COMMAND_ARGS} -p1 < )
-
-set(PATCH_COMMAND_FOR_CPM "")
-foreach(patch_filename IN LISTS patches_for_libigl)
-    list(APPEND PATCH_COMMAND_FOR_CPM ${PATCH_COMMAND_FOR_CPM_BASE})
-    list(APPEND PATCH_COMMAND_FOR_CPM ${patch_filename})
-    list(APPEND PATCH_COMMAND_FOR_CPM &&)
-endforeach()
-list(POP_BACK PATCH_COMMAND_FOR_CPM)
-
-message(DEBUG "Patch command: ${PATCH_COMMAND_FOR_CPM}")
-
 include(CPM)
+# libigl main, with two fixes this build needs:
+#   - libigl#2615: Shewchuk's predicates are included as <libigl_predicates.h>, since hypre also has a
+#     predicates.h on the include path, and the SVD preamble includes xmmintrin.h.
+#   - libigl#2614: igl::parallel_for no longer hangs in a process forked after its first use.
 CPMAddPackage(
     NAME libigl
     GITHUB_REPOSITORY "libigl/libigl"
-    GIT_TAG "aeeea9b416a5b5474cb9d12c07ff1238a4c83ba1"
-    PATCH_COMMAND ${PATCH_COMMAND_FOR_CPM}
+    GIT_TAG "6ef11ac680bb75910698443206ef8de21899f03d"
 )
