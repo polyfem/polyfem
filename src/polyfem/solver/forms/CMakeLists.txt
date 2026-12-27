@@ -2,10 +2,14 @@ set(SOURCES
 	Form.hpp
 	StackedForm.hpp
 	StackedForm.cpp
+	BernsteinValidityForm.hpp
+	BernsteinValidityForm.cpp
 	BodyForm.hpp
 	BodyForm.cpp
 	ElasticForm.hpp
 	ElasticForm.cpp
+	InversionCheckForm.hpp
+	InversionCheckForm.cpp
 	MixedAssemblerForm.hpp
 	MixedAssemblerForm.cpp
 	NavierStokesForm.hpp
