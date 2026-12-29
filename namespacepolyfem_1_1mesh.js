@@ -128,6 +128,7 @@ var namespacepolyfem_1_1mesh =
     [ "is_star_shaped", "namespacepolyfem_1_1mesh.html#ae1e56322029f56281de64523a44a2b18", null ],
     [ "line_weight", "namespacepolyfem_1_1mesh.html#a371df8548640185cc00011767744a55d", null ],
     [ "load_collision_proxy", "namespacepolyfem_1_1mesh.html#a6e00552e2ecb564ed4dc59a8720e099b", null ],
+    [ "load_collision_proxy_collision_body_ids", "namespacepolyfem_1_1mesh.html#aba8e84813d825c81936ed07bf996e34d", null ],
     [ "load_collision_proxy_displacement_map", "namespacepolyfem_1_1mesh.html#a307c513598e7ccb69bf75d9ac8ac355b", null ],
     [ "load_collision_proxy_mesh", "namespacepolyfem_1_1mesh.html#a55341a0330131d353884e7a66696d71d", null ],
     [ "max_edge_length", "namespacepolyfem_1_1mesh.html#a8d6dfcfa36d78e00ba3eb5d9e98ccc92", null ],

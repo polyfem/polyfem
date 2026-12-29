@@ -306,6 +306,9 @@ Private Attributes</h2></td></tr>
 <tr class="memitem:aed4ec4b81ebb09b9f8aaf6fd9b478e67" id="r_aed4ec4b81ebb09b9f8aaf6fd9b478e67"><td class="memItemLeft" align="right" valign="top">ipc::GCPCollisions&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#aed4ec4b81ebb09b9f8aaf6fd9b478e67">collision_set_</a></td></tr>
 <tr class="memdesc:aed4ec4b81ebb09b9f8aaf6fd9b478e67"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cached constraint set for the current solution.  <br /></td></tr>
 <tr class="separator:aed4ec4b81ebb09b9f8aaf6fd9b478e67"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6aeba799663e10792c676221803fda39" id="r_a6aeba799663e10792c676221803fda39"><td class="memItemLeft" align="right" valign="top">Eigen::MatrixXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#a6aeba799663e10792c676221803fda39">cached_displaced_surface_</a></td></tr>
+<tr class="memdesc:a6aeba799663e10792c676221803fda39"><td class="mdescLeft">&#160;</td><td class="mdescRight">Displaced surface that collision_set_ was last built from; a rebuild is skipped when the next one is identical.  <br /></td></tr>
+<tr class="separator:a6aeba799663e10792c676221803fda39"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a974ac3af3912ececa024caa5b20b1f9a" id="r_a974ac3af3912ececa024caa5b20b1f9a"><td class="memItemLeft" align="right" valign="top">ipc::GCPPotential&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#a974ac3af3912ececa024caa5b20b1f9a">barrier_potential_</a></td></tr>
 <tr class="memdesc:a974ac3af3912ececa024caa5b20b1f9a"><td class="mdescLeft">&#160;</td><td class="mdescRight">Contact potential.  <br /></td></tr>
 <tr class="separator:a974ac3af3912ececa024caa5b20b1f9a"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -521,7 +524,7 @@ Here is the call graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00047">47</a> of file <a class="el" href="_g_c_p_contact_form_8hpp_source.html">GCPContactForm.hpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00082">barrier_potential_</a>.</p>
+<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00088">barrier_potential_</a>.</p>
 
 </div>
 </div>
@@ -630,9 +633,9 @@ Here is the call graph for this function:</div>
 
 <p>Implements <a class="el" href="classpolyfem_1_1solver_1_1_form.html#a79c3d290522cc08bdb0a94196c5f669a">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00072">72</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00071">71</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00082">barrier_potential_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
+<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00088">barrier_potential_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -734,7 +737,7 @@ Here is the call graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_form.html#ab29c045a12b7367c9b227f12767e20b4">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00091">91</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00090">90</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_contact_form_8hpp_source.html#l00101">polyfem::solver::ContactForm::barrier_stiffness()</a>, <a class="el" href="_contact_form_8hpp_source.html#l00142">polyfem::solver::ContactForm::barrier_stiffness_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, <a class="el" href="_contact_form_8hpp_source.html#l00119">polyfem::solver::ContactForm::dhat()</a>, <a class="el" href="_contact_form_8hpp_source.html#l00147">polyfem::solver::ContactForm::dhat_epsilon_scale_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00153">polyfem::solver::ContactForm::is_time_dependent_</a>, <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>, <a class="el" href="_contact_form_8hpp_source.html#l00144">polyfem::solver::ContactForm::max_barrier_stiffness_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00165">polyfem::solver::ContactForm::prev_distance_</a>, and <a class="el" href="_contact_form_8hpp_source.html#l00140">polyfem::solver::ContactForm::use_adaptive_barrier_stiffness_</a>.</p>
 <div class="dynheader">
@@ -790,9 +793,9 @@ Here is the call graph for this function:</div>
 
 <p>Implements <a class="el" href="classpolyfem_1_1solver_1_1_form.html#a4313c8af547f3c51a1c8cafd5071b44b">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00078">78</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00077">77</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00082">barrier_potential_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, <a class="el" href="_assembler_8cpp_source.html#l00208">hessian</a>, <a class="el" href="_timer_8hpp_source.html#l00010">POLYFEM_SCOPED_TIMER</a>, <a class="el" href="_form_8hpp_source.html#l00147">polyfem::solver::Form::project_to_psd_</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
+<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00088">barrier_potential_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, <a class="el" href="_assembler_8cpp_source.html#l00208">hessian</a>, <a class="el" href="_timer_8hpp_source.html#l00010">POLYFEM_SCOPED_TIMER</a>, <a class="el" href="_form_8hpp_source.html#l00147">polyfem::solver::Form::project_to_psd_</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -892,7 +895,7 @@ Here is the call graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00046">46</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_contact_form_8hpp_source.html#l00160">polyfem::solver::ContactForm::broad_phase_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00170">polyfem::solver::ContactForm::candidates_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00075">params</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00076">use_adaptive_dhat</a>, and <a class="el" href="_contact_form_8hpp_source.html#l00168">polyfem::solver::ContactForm::use_cached_candidates_</a>.</p>
+<p class="reference">References <a class="el" href="_contact_form_8hpp_source.html#l00160">polyfem::solver::ContactForm::broad_phase_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00085">cached_displaced_surface_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00170">polyfem::solver::ContactForm::candidates_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00075">params</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00076">use_adaptive_dhat</a>, and <a class="el" href="_contact_form_8hpp_source.html#l00168">polyfem::solver::ContactForm::use_cached_candidates_</a>.</p>
 
 </div>
 </div>
@@ -960,7 +963,7 @@ Here is the call graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_form.html#ad416da938150c3c0920be0c16d21bbbd">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00067">67</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00066">66</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>.</p>
 <div class="dynheader">
@@ -1006,9 +1009,9 @@ Here is the call graph for this function:</div>
 
 <p>Implements <a class="el" href="classpolyfem_1_1solver_1_1_form.html#a464a37a939d522c672aed03d281a5a92">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00062">62</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00061">61</a> of file <a class="el" href="_g_c_p_contact_form_8cpp_source.html">GCPContactForm.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00082">barrier_potential_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
+<p class="reference">References <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00088">barrier_potential_</a>, <a class="el" href="_contact_form_8hpp_source.html#l00131">polyfem::solver::ContactForm::collision_mesh_</a>, <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">collision_set_</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -1065,9 +1068,38 @@ Here is the call graph for this function:</div>
 
 <p>Contact potential. </p>
 
-<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00082">82</a> of file <a class="el" href="_g_c_p_contact_form_8hpp_source.html">GCPContactForm.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00088">88</a> of file <a class="el" href="_g_c_p_contact_form_8hpp_source.html">GCPContactForm.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00047">barrier_potential()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00072">first_derivative_unweighted()</a>, <a class="el" href="_g_c_p_contact_force_derivative_8cpp_source.html#l00011">polyfem::solver::GCPContactForceDerivative::force_shape_derivative()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00078">second_derivative_unweighted()</a>, and <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00062">value_unweighted()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00047">barrier_potential()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00071">first_derivative_unweighted()</a>, <a class="el" href="_g_c_p_contact_force_derivative_8cpp_source.html#l00011">polyfem::solver::GCPContactForceDerivative::force_shape_derivative()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00077">second_derivative_unweighted()</a>, and <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00061">value_unweighted()</a>.</p>
+
+</div>
+</div>
+<a id="a6aeba799663e10792c676221803fda39" name="a6aeba799663e10792c676221803fda39"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6aeba799663e10792c676221803fda39">&#9670;&#160;</a></span>cached_displaced_surface_</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::MatrixXd polyfem::solver::GCPContactForm::cached_displaced_surface_</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Displaced surface that collision_set_ was last built from; a rebuild is skipped when the next one is identical. </p>
+<p>A member, not a function-local static: a static is shared by every form in the process and outlives the <a class="el" href="classpolyfem_1_1_state.html" title="VarForm-only simulation state.">State</a>, so a second solve starting where the previous one ended matched the stale entry and ran with an empty collision set. </p>
+
+<p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00085">85</a> of file <a class="el" href="_g_c_p_contact_form_8hpp_source.html">GCPContactForm.hpp</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00046">update_collision_set()</a>.</p>
 
 </div>
 </div>
@@ -1095,7 +1127,7 @@ Here is the call graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00079">79</a> of file <a class="el" href="_g_c_p_contact_form_8hpp_source.html">GCPContactForm.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00045">collision_set()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00072">first_derivative_unweighted()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00014">GCPContactForm()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00091">post_step()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00078">second_derivative_unweighted()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00046">update_collision_set()</a>, and <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00062">value_unweighted()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_g_c_p_contact_form_8hpp_source.html#l00045">collision_set()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00071">first_derivative_unweighted()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00014">GCPContactForm()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00090">post_step()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00077">second_derivative_unweighted()</a>, <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00046">update_collision_set()</a>, and <a class="el" href="_g_c_p_contact_form_8cpp_source.html#l00061">value_unweighted()</a>.</p>
 
 </div>
 </div>

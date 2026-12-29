@@ -303,6 +303,9 @@ Functions</h2></td></tr>
 <tr class="memitem:a307c513598e7ccb69bf75d9ac8ac355b" id="r_a307c513598e7ccb69bf75d9ac8ac355b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1mesh.html#a307c513598e7ccb69bf75d9ac8ac355b">load_collision_proxy_displacement_map</a> (const <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html">io::ResourceIO</a> &amp;resources, const std::string &amp;weights_filename, const Eigen::VectorXi &amp;in_node_to_node, const size_t num_proxy_vertices, std::vector&lt; Eigen::Triplet&lt; double &gt; &gt; &amp;displacement_map_entries)</td></tr>
 <tr class="memdesc:a307c513598e7ccb69bf75d9ac8ac355b"><td class="mdescLeft">&#160;</td><td class="mdescRight">Load a collision proxy displacement map from a resource.  <br /></td></tr>
 <tr class="separator:a307c513598e7ccb69bf75d9ac8ac355b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aba8e84813d825c81936ed07bf996e34d" id="r_aba8e84813d825c81936ed07bf996e34d"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::set&lt; int &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1mesh.html#aba8e84813d825c81936ed07bf996e34d">load_collision_proxy_collision_body_ids</a> (const <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html">io::ResourceIO</a> &amp;resources, const std::string &amp;filename, const Eigen::MatrixXi &amp;<a class="el" href="_pressure_assembler_8cpp.html#a26f342872e2db31d6dcf7862b29f64d9">faces</a>, const size_t n_vertices)</td></tr>
+<tr class="memdesc:aba8e84813d825c81936ed07bf996e34d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Load per-face collision body IDs from a text resource and expand them to per-vertex sets.  <br /></td></tr>
+<tr class="separator:aba8e84813d825c81936ed07bf996e34d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4840c076c8975d60f888fd87763daebb" id="r_a4840c076c8975d60f888fd87763daebb"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1mesh.html#a4840c076c8975d60f888fd87763daebb">NLOHMANN_JSON_SERIALIZE_ENUM</a> (<a class="el" href="namespacepolyfem_1_1mesh.html#abfa6495ef3f63356d2bf5153d37989ec">CollisionProxyTessellation</a>, {{<a class="el" href="namespacepolyfem_1_1mesh.html#abfa6495ef3f63356d2bf5153d37989eca820ead78f0fa32544c7ba38fe7ff53d9">CollisionProxyTessellation::REGULAR</a>, &quot;regular&quot;}, {<a class="el" href="namespacepolyfem_1_1mesh.html#abfa6495ef3f63356d2bf5153d37989eca575415ac246c79db92133fba5023b6df">CollisionProxyTessellation::IRREGULAR</a>, &quot;irregular&quot;}})</td></tr>
 <tr class="separator:a4840c076c8975d60f888fd87763daebb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa0aff2ad64ded82a861fd4aa657544a4" id="r_aa0aff2ad64ded82a861fd4aa657544a4"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1mesh.html#aa0aff2ad64ded82a861fd4aa657544a4">build_collision_proxy</a> (const std::vector&lt; <a class="el" href="classpolyfem_1_1basis_1_1_element_bases.html">basis::ElementBases</a> &gt; &amp;bases, const std::vector&lt; <a class="el" href="classpolyfem_1_1basis_1_1_element_bases.html">basis::ElementBases</a> &gt; &amp;geom_bases, const std::vector&lt; <a class="el" href="classpolyfem_1_1mesh_1_1_local_boundary.html">mesh::LocalBoundary</a> &gt; &amp;total_local_boundary, const int n_bases, const int dim, const double <a class="el" href="namespacepolyfem_1_1mesh.html#a8d6dfcfa36d78e00ba3eb5d9e98ccc92">max_edge_length</a>, Eigen::MatrixXd &amp;proxy_vertices, Eigen::MatrixXi &amp;proxy_faces, std::vector&lt; Eigen::Triplet&lt; double &gt; &gt; &amp;displacement_map, const <a class="el" href="namespacepolyfem_1_1mesh.html#abfa6495ef3f63356d2bf5153d37989ec">CollisionProxyTessellation</a> tessellation=<a class="el" href="namespacepolyfem_1_1mesh.html#abfa6495ef3f63356d2bf5153d37989eca820ead78f0fa32544c7ba38fe7ff53d9">CollisionProxyTessellation::REGULAR</a>)</td></tr>
@@ -579,7 +582,7 @@ template&lt;typename T , int MaxSize&gt; </div>
 </td></tr>
 </table>
 
-<p class="definition">Definition at line <a class="el" href="_collision_proxy_8hpp_source.html#l00017">17</a> of file <a class="el" href="_collision_proxy_8hpp_source.html">CollisionProxy.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_collision_proxy_8hpp_source.html#l00021">21</a> of file <a class="el" href="_collision_proxy_8hpp_source.html">CollisionProxy.hpp</a>.</p>
 
 </div>
 </div>
@@ -838,11 +841,11 @@ Here is the caller graph for this function:</div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00075">75</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00079">79</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_element_bases_8hpp_source.html#l00027">polyfem::basis::ElementBases::bases</a>, <a class="el" href="namespacepolyfem_1_1mesh.html#abfa6495ef3f63356d2bf5153d37989eca575415ac246c79db92133fba5023b6df">IRREGULAR</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00266">irregular_triangle_barycentric_coordinates()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00087">max_edge_length()</a>, <a class="el" href="namespacepolyfem_1_1mesh.html#abfa6495ef3f63356d2bf5153d37989eca820ead78f0fa32544c7ba38fe7ff53d9">REGULAR</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00104">regular_grid_triangle_barycentric_coordinates()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00035">stitch_mesh()</a>, <a class="el" href="namespacepolyfem_1_1mesh.html#ac25a28c10b676e06e484d9e1f496f826a38b464161bf5019798797584babd0433">TRI</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00352">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00396">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -1019,7 +1022,7 @@ Here is the caller graph for this function:</div>
   </dd>
 </dl>
 
-<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00170">170</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00174">174</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>.</p>
 <div class="dynheader">
@@ -2053,7 +2056,7 @@ Here is the caller graph for this function:</div>
 
 <p class="reference">References <a class="el" href="namespacepolyfem.html#ab904d08a2b6012d82ab5cdc90909e4d1a800618943025315f869e4e1f09471012">polyfem::F</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00217">irregular_triangle()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00087">max_edge_length()</a>, and <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00051">V</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00075">build_collision_proxy()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00079">build_collision_proxy()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -2329,11 +2332,11 @@ Here is the caller graph for this function:</div>
   </dd>
 </dl>
 
-<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00320">320</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00324">324</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_pressure_assembler_8cpp_source.html#l00052">faces</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00320">load_collision_proxy()</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00378">load_collision_proxy_displacement_map()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00336">load_collision_proxy_mesh()</a>.</p>
+<p class="reference">References <a class="el" href="_pressure_assembler_8cpp_source.html#l00052">faces</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00324">load_collision_proxy()</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00382">load_collision_proxy_displacement_map()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00340">load_collision_proxy_mesh()</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00352">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00320">load_collision_proxy()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00396">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00324">load_collision_proxy()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -2343,6 +2346,73 @@ Here is the call graph for this function:</div>
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
 <div class="center"><div class="zoom"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1mesh_a6e00552e2ecb564ed4dc59a8720e099b_icgraph.svg" width="100%" height="510"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div></div>
+</div>
+
+</div>
+</div>
+<a id="aba8e84813d825c81936ed07bf996e34d" name="aba8e84813d825c81936ed07bf996e34d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aba8e84813d825c81936ed07bf996e34d">&#9670;&#160;</a></span>load_collision_proxy_collision_body_ids()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt; std::set&lt; int &gt; &gt; polyfem::mesh::load_collision_proxy_collision_body_ids </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html">io::ResourceIO</a> &amp;&#160;</td>
+          <td class="paramname"><em>resources</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::string &amp;&#160;</td>
+          <td class="paramname"><em>filename</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::MatrixXi &amp;&#160;</td>
+          <td class="paramname"><em>faces</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>n_vertices</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Load per-face collision body IDs from a text resource and expand them to per-vertex sets. </p>
+<p>Line f lists the IDs of face f (edge f in 2D), one or more integers separated by spaces. Throws unless there is exactly one such line per face; only the end of the file may be blank. A vertex shared by faces of different IDs carries all of them; one in no face carries none. </p><dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramdir">[in]</td><td class="paramname">filename</td><td>Body IDs resource path (one line per face) </td></tr>
+    <tr><td class="paramdir">[in]</td><td class="paramname">faces</td><td>Face (2D: edge) connectivity of the collision proxy </td></tr>
+    <tr><td class="paramdir">[in]</td><td class="paramname">n_vertices</td><td>Number of collision proxy vertices </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd>Per-vertex sets of collision body IDs </dd></dl>
+
+<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00441">441</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
+
+<p class="reference">References <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#ac7c86a94847ab7c9211217dee8d27c2e">polyfem::io::ResourceIO::exists()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00052">faces</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00441">load_collision_proxy_collision_body_ids()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, and <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#ad5ae92dde9a27ecfc298348a56d0f866">polyfem::io::ResourceIO::open()</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00396">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00441">load_collision_proxy_collision_body_ids()</a>.</p>
+<div class="dynheader">
+Here is the call graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1mesh_aba8e84813d825c81936ed07bf996e34d_cgraph.svg" width="598" height="195"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
+</div>
+<div class="dynheader">
+Here is the caller graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><div class="zoom"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1mesh_aba8e84813d825c81936ed07bf996e34d_icgraph.svg" width="100%" height="510"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div></div>
 </div>
 
 </div>
@@ -2401,11 +2471,11 @@ Here is the caller graph for this function:</div>
   </dd>
 </dl>
 
-<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00378">378</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00382">382</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#afb2abb5479f8823f10c20e738f46f413">polyfem::io::ResourceIO::is_group()</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00378">load_collision_proxy_displacement_map()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#aa7a8c805adcb928939a23e7a926819d4">polyfem::io::ResourceIO::materialize()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#abf033c2c9d37fdecb51215989f6b21c8">polyfem::io::ResourceIO::read_double_vector()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#a2537b98b7f63a06a94834bdf8c8bcfe2">polyfem::io::ResourceIO::read_int_vector()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#a09c0494ba4c14b19d677088f27d44c02">polyfem::io::ResourceIO::read_shape_attribute()</a>, and <a class="el" href="_periodic_boundary_lagrangian_form_8cpp_source.html#l00019">weights</a>.</p>
+<p class="reference">References <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#afb2abb5479f8823f10c20e738f46f413">polyfem::io::ResourceIO::is_group()</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00382">load_collision_proxy_displacement_map()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#aa7a8c805adcb928939a23e7a926819d4">polyfem::io::ResourceIO::materialize()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#abf033c2c9d37fdecb51215989f6b21c8">polyfem::io::ResourceIO::read_double_vector()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#a2537b98b7f63a06a94834bdf8c8bcfe2">polyfem::io::ResourceIO::read_int_vector()</a>, <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html#a09c0494ba4c14b19d677088f27d44c02">polyfem::io::ResourceIO::read_shape_attribute()</a>, and <a class="el" href="_periodic_boundary_lagrangian_form_8cpp_source.html#l00019">weights</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00320">load_collision_proxy()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00378">load_collision_proxy_displacement_map()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00324">load_collision_proxy()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00382">load_collision_proxy_displacement_map()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -2488,11 +2558,11 @@ Here is the caller graph for this function:</div>
   </dd>
 </dl>
 
-<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00336">336</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_collision_proxy_8cpp_source.html#l00340">340</a> of file <a class="el" href="_collision_proxy_8cpp_source.html">CollisionProxy.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_mesh_reader_8hpp_source.html#l00015">polyfem::mesh::SurfaceMeshData::edges</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00052">faces</a>, <a class="el" href="_mesh_reader_8hpp_source.html#l00016">polyfem::mesh::SurfaceMeshData::faces</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00336">load_collision_proxy_mesh()</a>, <a class="el" href="_mesh_loader_8cpp_source.html#l00228">polyfem::mesh::MeshLoader::load_surface()</a>, <a class="el" href="_mesh_reader_8hpp_source.html#l00014">polyfem::mesh::SurfaceMeshData::points</a>, and <a class="el" href="_mesh_reader_8hpp_source.html#l00013">polyfem::mesh::SurfaceMeshData::vertices</a>.</p>
+<p class="reference">References <a class="el" href="_mesh_reader_8hpp_source.html#l00015">polyfem::mesh::SurfaceMeshData::edges</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00052">faces</a>, <a class="el" href="_mesh_reader_8hpp_source.html#l00016">polyfem::mesh::SurfaceMeshData::faces</a>, <a class="el" href="_collision_proxy_8cpp_source.html#l00340">load_collision_proxy_mesh()</a>, <a class="el" href="_mesh_loader_8cpp_source.html#l00228">polyfem::mesh::MeshLoader::load_surface()</a>, <a class="el" href="_mesh_reader_8hpp_source.html#l00014">polyfem::mesh::SurfaceMeshData::points</a>, and <a class="el" href="_mesh_reader_8hpp_source.html#l00013">polyfem::mesh::SurfaceMeshData::vertices</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00320">load_collision_proxy()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00336">load_collision_proxy_mesh()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00324">load_collision_proxy()</a>, and <a class="el" href="_collision_proxy_8cpp_source.html#l00340">load_collision_proxy_mesh()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -2545,7 +2615,7 @@ Here is the caller graph for this function:</div>
 
 <p class="reference">References <a class="el" href="namespacepolyfem.html#ab904d08a2b6012d82ab5cdc90909e4d1a800618943025315f869e4e1f09471012">polyfem::F</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00087">max_edge_length()</a>, and <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00051">V</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00075">build_collision_proxy()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00288">irregular_tessellation()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00217">irregular_triangle()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00266">irregular_triangle_barycentric_coordinates()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00087">max_edge_length()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00183">refine_edge()</a>, and <a class="el" href="_upsample_mesh_8cpp_source.html#l00148">regular_grid_tessellation()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00079">build_collision_proxy()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00288">irregular_tessellation()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00217">irregular_triangle()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00266">irregular_triangle_barycentric_coordinates()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00087">max_edge_length()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00183">refine_edge()</a>, and <a class="el" href="_upsample_mesh_8cpp_source.html#l00148">regular_grid_tessellation()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -3447,7 +3517,7 @@ Here is the call graph for this function:</div>
 
 <p class="reference">References <a class="el" href="namespacepolyfem.html#ab904d08a2b6012d82ab5cdc90909e4d1a800618943025315f869e4e1f09471012">polyfem::F</a>, and <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00051">V</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00075">build_collision_proxy()</a>, and <a class="el" href="_upsample_mesh_8cpp_source.html#l00148">regular_grid_tessellation()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00079">build_collision_proxy()</a>, and <a class="el" href="_upsample_mesh_8cpp_source.html#l00148">regular_grid_tessellation()</a>.</p>
 <div class="dynheader">
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
@@ -3812,7 +3882,7 @@ Here is the call graph for this function:</div>
 
 <p class="reference">References <a class="el" href="namespacepolyfem.html#ab904d08a2b6012d82ab5cdc90909e4d1a800618943025315f869e4e1f09471012">polyfem::F</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00035">stitch_mesh()</a>, and <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00051">V</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00075">build_collision_proxy()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00288">irregular_tessellation()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00148">regular_grid_tessellation()</a>, and <a class="el" href="_upsample_mesh_8cpp_source.html#l00035">stitch_mesh()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_collision_proxy_8cpp_source.html#l00079">build_collision_proxy()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00288">irregular_tessellation()</a>, <a class="el" href="_upsample_mesh_8cpp_source.html#l00148">regular_grid_tessellation()</a>, and <a class="el" href="_upsample_mesh_8cpp_source.html#l00035">stitch_mesh()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">

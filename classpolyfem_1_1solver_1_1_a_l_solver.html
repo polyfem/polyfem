@@ -122,6 +122,7 @@ $(document).ready(function(){initNavTree('classpolyfem_1_1solver_1_1_a_l_solver.
   <div class="summary">
 <a href="#pub-methods">Public Member Functions</a> &#124;
 <a href="#pub-attribs">Public Attributes</a> &#124;
+<a href="#pro-methods">Protected Member Functions</a> &#124;
 <a href="#pro-attribs">Protected Attributes</a> &#124;
 <a href="#pri-types">Private Types</a> &#124;
 <a href="classpolyfem_1_1solver_1_1_a_l_solver-members.html">List of all members</a>  </div>
@@ -145,11 +146,19 @@ Public Member Functions</h2></td></tr>
 <tr class="separator:a0d6013f3aec4aa8c74649183a72e0b77"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1e475616a2d415eb880f1c1834c42242" id="r_a1e475616a2d415eb880f1c1834c42242"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_a_l_solver.html#a1e475616a2d415eb880f1c1834c42242">solve_reduced</a> (<a class="el" href="classpolyfem_1_1solver_1_1_n_l_problem.html">NLProblem</a> &amp;nl_problem, Eigen::MatrixXd &amp;sol, const <a class="el" href="namespacepolyfem.html#a77fa8fe96825827f2af726fcf6405d15">json</a> &amp;nl_solver_params, const <a class="el" href="namespacepolyfem.html#a77fa8fe96825827f2af726fcf6405d15">json</a> &amp;linear_solver, const double characteristic_length, std::shared_ptr&lt; polysolve::nonlinear::Solver &gt; nl_solver=nullptr)</td></tr>
 <tr class="separator:a1e475616a2d415eb880f1c1834c42242"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4559f7366f84812eedf06bde68bdd0c3" id="r_a4559f7366f84812eedf06bde68bdd0c3"><td class="memItemLeft" align="right" valign="top">const <a class="el" href="namespacepolyfem.html#a77fa8fe96825827f2af726fcf6405d15">json</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_a_l_solver.html#a4559f7366f84812eedf06bde68bdd0c3">last_solver_info</a> () const</td></tr>
+<tr class="memdesc:a4559f7366f84812eedf06bde68bdd0c3"><td class="mdescLeft">&#160;</td><td class="mdescRight">info() of the nonlinear solver behind the latest subsolve, including its termination "status"; set just before each post_subsolve call.  <br /></td></tr>
+<tr class="separator:a4559f7366f84812eedf06bde68bdd0c3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
 <tr class="memitem:a7489c829f3486531fdfecb24519e2cc9" id="r_a7489c829f3486531fdfecb24519e2cc9"><td class="memItemLeft" align="right" valign="top">std::function&lt; void(const double)&gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_a_l_solver.html#a7489c829f3486531fdfecb24519e2cc9">post_subsolve</a> = [](const double) {}</td></tr>
 <tr class="separator:a7489c829f3486531fdfecb24519e2cc9"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pro-methods" name="pro-methods"></a>
+Protected Member Functions</h2></td></tr>
+<tr class="memitem:ae2ea884a6283392838f4585a6b43028e" id="r_ae2ea884a6283392838f4585a6b43028e"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_a_l_solver.html#ae2ea884a6283392838f4585a6b43028e">record_solver_info</a> (const std::shared_ptr&lt; polysolve::nonlinear::Solver &gt; &amp;nl_solver)</td></tr>
+<tr class="separator:ae2ea884a6283392838f4585a6b43028e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pro-attribs" name="pro-attribs"></a>
 Protected Attributes</h2></td></tr>
@@ -165,6 +174,8 @@ Protected Attributes</h2></td></tr>
 <tr class="separator:a8a05857125ca09413c55d1c7b9b5ce77"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a3b79ffec357e60ede7cc6582492504b2" id="r_a3b79ffec357e60ede7cc6582492504b2"><td class="memItemLeft" align="right" valign="top">std::function&lt; void(const Eigen::VectorXd &amp;)&gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_a_l_solver.html#a3b79ffec357e60ede7cc6582492504b2">update_barrier_stiffness</a></td></tr>
 <tr class="separator:a3b79ffec357e60ede7cc6582492504b2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a680fcca2632e9fe3a76c21eea03b31be" id="r_a680fcca2632e9fe3a76c21eea03b31be"><td class="memItemLeft" align="right" valign="top"><a class="el" href="namespacepolyfem.html#a77fa8fe96825827f2af726fcf6405d15">json</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_a_l_solver.html#a680fcca2632e9fe3a76c21eea03b31be">nl_solver_info</a></td></tr>
+<tr class="separator:a680fcca2632e9fe3a76c21eea03b31be"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-types" name="pri-types"></a>
 Private Types</h2></td></tr>
@@ -280,6 +291,82 @@ Private Types</h2></td></tr>
 </div>
 </div>
 <h2 class="groupheader">Member Function Documentation</h2>
+<a id="a4559f7366f84812eedf06bde68bdd0c3" name="a4559f7366f84812eedf06bde68bdd0c3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4559f7366f84812eedf06bde68bdd0c3">&#9670;&#160;</a></span>last_solver_info()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">const <a class="el" href="namespacepolyfem.html#a77fa8fe96825827f2af726fcf6405d15">json</a> &amp; polyfem::solver::ALSolver::last_solver_info </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>info() of the nonlinear solver behind the latest subsolve, including its termination "status"; set just before each post_subsolve call. </p>
+<p>When no solver is passed in, every subsolve creates its own and discards it, so this is the only record of the solver that ran. </p>
+
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00058">58</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+
+<p class="reference">References <a class="el" href="_a_l_solver_8hpp_source.html#l00071">nl_solver_info</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_thermo_elastic_var_form_8cpp_source.html#l00883">polyfem::varform::ThermoElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01067">polyfem::varform::GrowthElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01447">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
+<div class="dynheader">
+Here is the caller graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><div class="zoom"><iframe scrolling="no" frameborder="0" src="classpolyfem_1_1solver_1_1_a_l_solver_a4559f7366f84812eedf06bde68bdd0c3_icgraph.svg" width="100%" height="590"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div></div>
+</div>
+
+</div>
+</div>
+<a id="ae2ea884a6283392838f4585a6b43028e" name="ae2ea884a6283392838f4585a6b43028e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae2ea884a6283392838f4585a6b43028e">&#9670;&#160;</a></span>record_solver_info()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void polyfem::solver::ALSolver::record_solver_info </td>
+          <td>(</td>
+          <td class="paramtype">const std::shared_ptr&lt; polysolve::nonlinear::Solver &gt; &amp;&#160;</td>
+          <td class="paramname"><em>nl_solver</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">protected</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8cpp_source.html#l00167">167</a> of file <a class="el" href="_a_l_solver_8cpp_source.html">ALSolver.cpp</a>.</p>
+
+<p class="reference">References <a class="el" href="_a_l_solver_8hpp_source.html#l00071">nl_solver_info</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>, and <a class="el" href="_a_l_solver_8cpp_source.html#l00122">solve_reduced()</a>.</p>
+<div class="dynheader">
+Here is the caller graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" frameborder="0" src="classpolyfem_1_1solver_1_1_a_l_solver_ae2ea884a6283392838f4585a6b43028e_icgraph.svg" width="436" height="126"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
+</div>
+
+</div>
+</div>
 <a id="a57d514630e46109bf49c28ce145e36d0" name="a57d514630e46109bf49c28ce145e36d0"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a57d514630e46109bf49c28ce145e36d0">&#9670;&#160;</a></span>solve_al() <span class="overload">[1/2]</span></h2>
 
@@ -332,7 +419,7 @@ Private Types</h2></td></tr>
 
 <p class="definition">Definition at line <a class="el" href="_a_l_solver_8cpp_source.html#l00023">23</a> of file <a class="el" href="_a_l_solver_8cpp_source.html">ALSolver.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_a_l_solver_8hpp_source.html#l00056">alagr_forms</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00060">eta_tol</a>, <a class="el" href="_full_n_l_problem_8hpp_source.html#l00044">polyfem::solver::FullNLProblem::finish()</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00062">polyfem::solver::NLProblem::full_size()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00701">polyfem::solver::NLProblem::full_to_reduced()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00026">polyfem::solver::FullNLProblem::init()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00057">initial_al_weight</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00607">polyfem::solver::NLProblem::is_step_collision_free()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00597">polyfem::solver::NLProblem::is_step_valid()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00579">polyfem::solver::NLProblem::line_search_begin()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00072">polyfem::solver::FullNLProblem::line_search_end()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00059">max_al_weight</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00156">polyfem::solver::NLProblem::normalize_forms()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00053">post_subsolve</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00063">polyfem::solver::NLProblem::reduced_size()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00058">scaling</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00063">update_barrier_stiffness</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00065">polyfem::solver::NLProblem::use_full_size()</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00066">polyfem::solver::NLProblem::use_reduced_size()</a>, and <a class="el" href="_n_l_problem_8cpp_source.html#l00617">polyfem::solver::NLProblem::value()</a>.</p>
+<p class="reference">References <a class="el" href="_a_l_solver_8hpp_source.html#l00061">alagr_forms</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00065">eta_tol</a>, <a class="el" href="_full_n_l_problem_8hpp_source.html#l00044">polyfem::solver::FullNLProblem::finish()</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00062">polyfem::solver::NLProblem::full_size()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00701">polyfem::solver::NLProblem::full_to_reduced()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00026">polyfem::solver::FullNLProblem::init()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00062">initial_al_weight</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00607">polyfem::solver::NLProblem::is_step_collision_free()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00597">polyfem::solver::NLProblem::is_step_valid()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00579">polyfem::solver::NLProblem::line_search_begin()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00072">polyfem::solver::FullNLProblem::line_search_end()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00064">max_al_weight</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00156">polyfem::solver::NLProblem::normalize_forms()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00053">post_subsolve</a>, <a class="el" href="_a_l_solver_8cpp_source.html#l00167">record_solver_info()</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00063">polyfem::solver::NLProblem::reduced_size()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00063">scaling</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00068">update_barrier_stiffness</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00065">polyfem::solver::NLProblem::use_full_size()</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00066">polyfem::solver::NLProblem::use_reduced_size()</a>, and <a class="el" href="_n_l_problem_8cpp_source.html#l00617">polyfem::solver::NLProblem::value()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -385,7 +472,7 @@ Here is the call graph for this function:</div>
 
 <p class="reference">References <a class="el" href="_a_l_solver_8hpp_source.html#l00029">solve_al()</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_a_l_solver_8hpp_source.html#l00029">solve_al()</a>, <a class="el" href="_thermo_elastic_var_form_8cpp_source.html#l00883">polyfem::varform::ThermoElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01067">polyfem::varform::GrowthElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00041">solve_reduced()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01357">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_a_l_solver_8hpp_source.html#l00029">solve_al()</a>, <a class="el" href="_thermo_elastic_var_form_8cpp_source.html#l00883">polyfem::varform::ThermoElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01067">polyfem::varform::GrowthElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00041">solve_reduced()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01447">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -449,9 +536,9 @@ Here is the caller graph for this function:</div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_a_l_solver_8cpp_source.html#l00120">120</a> of file <a class="el" href="_a_l_solver_8cpp_source.html">ALSolver.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8cpp_source.html#l00122">122</a> of file <a class="el" href="_a_l_solver_8cpp_source.html">ALSolver.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_full_n_l_problem_8hpp_source.html#l00044">polyfem::solver::FullNLProblem::finish()</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00062">polyfem::solver::NLProblem::full_size()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00701">polyfem::solver::NLProblem::full_to_reduced()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00026">polyfem::solver::FullNLProblem::init()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00607">polyfem::solver::NLProblem::is_step_collision_free()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00597">polyfem::solver::NLProblem::is_step_valid()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00579">polyfem::solver::NLProblem::line_search_begin()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00072">polyfem::solver::FullNLProblem::line_search_end()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00156">polyfem::solver::NLProblem::normalize_forms()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00053">post_subsolve</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00753">polyfem::solver::NLProblem::reduced_to_full()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00063">update_barrier_stiffness</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00066">polyfem::solver::NLProblem::use_reduced_size()</a>, and <a class="el" href="_n_l_problem_8cpp_source.html#l00617">polyfem::solver::NLProblem::value()</a>.</p>
+<p class="reference">References <a class="el" href="_full_n_l_problem_8hpp_source.html#l00044">polyfem::solver::FullNLProblem::finish()</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00062">polyfem::solver::NLProblem::full_size()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00701">polyfem::solver::NLProblem::full_to_reduced()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00026">polyfem::solver::FullNLProblem::init()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00607">polyfem::solver::NLProblem::is_step_collision_free()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00597">polyfem::solver::NLProblem::is_step_valid()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00579">polyfem::solver::NLProblem::line_search_begin()</a>, <a class="el" href="_full_n_l_problem_8cpp_source.html#l00072">polyfem::solver::FullNLProblem::line_search_end()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00156">polyfem::solver::NLProblem::normalize_forms()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00053">post_subsolve</a>, <a class="el" href="_a_l_solver_8cpp_source.html#l00167">record_solver_info()</a>, <a class="el" href="_n_l_problem_8cpp_source.html#l00753">polyfem::solver::NLProblem::reduced_to_full()</a>, <a class="el" href="_a_l_solver_8hpp_source.html#l00068">update_barrier_stiffness</a>, <a class="el" href="_n_l_problem_8hpp_source.html#l00066">polyfem::solver::NLProblem::use_reduced_size()</a>, and <a class="el" href="_n_l_problem_8cpp_source.html#l00617">polyfem::solver::NLProblem::value()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -504,7 +591,7 @@ Here is the call graph for this function:</div>
 
 <p class="reference">References <a class="el" href="_a_l_solver_8hpp_source.html#l00029">solve_al()</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_thermo_elastic_var_form_8cpp_source.html#l00883">polyfem::varform::ThermoElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01067">polyfem::varform::GrowthElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01357">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_thermo_elastic_var_form_8cpp_source.html#l00883">polyfem::varform::ThermoElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01067">polyfem::varform::GrowthElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01447">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -539,7 +626,7 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00056">56</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00061">61</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>.</p>
 
@@ -565,7 +652,7 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00060">60</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00065">65</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>.</p>
 
@@ -591,7 +678,7 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00057">57</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00062">62</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>.</p>
 
@@ -617,9 +704,35 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00059">59</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00064">64</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>.</p>
+
+</div>
+</div>
+<a id="a680fcca2632e9fe3a76c21eea03b31be" name="a680fcca2632e9fe3a76c21eea03b31be"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a680fcca2632e9fe3a76c21eea03b31be">&#9670;&#160;</a></span>nl_solver_info</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="namespacepolyfem.html#a77fa8fe96825827f2af726fcf6405d15">json</a> polyfem::solver::ALSolver::nl_solver_info</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">protected</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00071">71</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_a_l_solver_8hpp_source.html#l00058">last_solver_info()</a>, and <a class="el" href="_a_l_solver_8cpp_source.html#l00167">record_solver_info()</a>.</p>
 
 </div>
 </div>
@@ -637,7 +750,7 @@ Here is the caller graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00053">53</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>, <a class="el" href="_thermo_elastic_var_form_8cpp_source.html#l00883">polyfem::varform::ThermoElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01067">polyfem::varform::GrowthElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_fluid_var_form_8cpp_source.html#l01143">polyfem::varform::NavierStokesVarForm::solve_nonlinear_step()</a>, <a class="el" href="_navier_stokes_f_s_i_var_form_8cpp_source.html#l01023">polyfem::varform::NavierStokesFSIVarForm::solve_nonlinear_step()</a>, <a class="el" href="_a_l_solver_8cpp_source.html#l00120">solve_reduced()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01357">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>, <a class="el" href="_thermo_elastic_var_form_8cpp_source.html#l00883">polyfem::varform::ThermoElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01067">polyfem::varform::GrowthElasticVarForm::solve_nonlinear_step()</a>, <a class="el" href="_fluid_var_form_8cpp_source.html#l01143">polyfem::varform::NavierStokesVarForm::solve_nonlinear_step()</a>, <a class="el" href="_navier_stokes_f_s_i_var_form_8cpp_source.html#l01023">polyfem::varform::NavierStokesFSIVarForm::solve_nonlinear_step()</a>, <a class="el" href="_a_l_solver_8cpp_source.html#l00122">solve_reduced()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01447">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
 
 </div>
 </div>
@@ -661,7 +774,7 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00058">58</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00063">63</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>.</p>
 
@@ -687,9 +800,9 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00063">63</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_a_l_solver_8hpp_source.html#l00068">68</a> of file <a class="el" href="_a_l_solver_8hpp_source.html">ALSolver.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>, and <a class="el" href="_a_l_solver_8cpp_source.html#l00120">solve_reduced()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_a_l_solver_8cpp_source.html#l00023">solve_al()</a>, and <a class="el" href="_a_l_solver_8cpp_source.html#l00122">solve_reduced()</a>.</p>
 
 </div>
 </div>

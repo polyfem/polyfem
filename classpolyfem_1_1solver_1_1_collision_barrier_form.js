@@ -11,6 +11,7 @@ var classpolyfem_1_1solver_1_1_collision_barrier_form =
     [ "value_unweighted", "classpolyfem_1_1solver_1_1_collision_barrier_form.html#ae366a90bf45d3e8a3326c194698b83ce", null ],
     [ "barrier_potential_", "classpolyfem_1_1solver_1_1_collision_barrier_form.html#a01839e2e9711f6d941954656541eb4d8", null ],
     [ "broad_phase_method_", "classpolyfem_1_1solver_1_1_collision_barrier_form.html#a40226949015eff48f6e81431f120fdc3", null ],
+    [ "cached_displaced_surface_", "classpolyfem_1_1solver_1_1_collision_barrier_form.html#ad21a402c33150191d47d00762fd83a23", null ],
     [ "collision_mesh_", "classpolyfem_1_1solver_1_1_collision_barrier_form.html#a164a6de0b57b137d40a08021594ea393", null ],
     [ "collision_set", "classpolyfem_1_1solver_1_1_collision_barrier_form.html#a5d299cab9b5696fce2a522da085bbb9c", null ],
     [ "dhat_", "classpolyfem_1_1solver_1_1_collision_barrier_form.html#a12f4afa6e6e42adcd82256966e5082f7", null ],

@@ -153,33 +153,35 @@ $(document).ready(function(){initNavTree('_logger_8hpp_source.html',''); initRes
 <div class="foldopen" id="foldopen00046" data-start="{" data-end="}">
 <div class="line"><a id="l00046" name="l00046"></a><span class="lineno"><a class="line" href="namespacepolyfem.html#ae4cde5432ad6f53159237d00d3c14623">   46</a></span>    [[noreturn]] <span class="keywordtype">void</span> <a class="code hl_function" href="namespacepolyfem.html#adc7e749e0c40939b7323961c6a41e391">log_and_throw_error</a>(<span class="keyword">const</span> std::string &amp;msg, <span class="keyword">const</span> Args &amp;...args)</div>
 <div class="line"><a id="l00047" name="l00047"></a><span class="lineno">   47</span>    {</div>
-<div class="line"><a id="l00048" name="l00048"></a><span class="lineno">   48</span>        <a class="code hl_function" href="namespacepolyfem.html#adc7e749e0c40939b7323961c6a41e391">log_and_throw_error</a>(fmt::format(msg, args...));</div>
-<div class="line"><a id="l00049" name="l00049"></a><span class="lineno">   49</span>    }</div>
+<div class="line"><a id="l00048" name="l00048"></a><span class="lineno">   48</span>        <span class="comment">// fmt::runtime: the format string is a runtime std::string, which fmt &gt;= 11 (spdlog &gt;= 1.15)</span></div>
+<div class="line"><a id="l00049" name="l00049"></a><span class="lineno">   49</span>        <span class="comment">// otherwise rejects at compile time; fmt 8 to 10 accept the wrapper too.</span></div>
+<div class="line"><a id="l00050" name="l00050"></a><span class="lineno">   50</span>        <a class="code hl_function" href="namespacepolyfem.html#adc7e749e0c40939b7323961c6a41e391">log_and_throw_error</a>(fmt::format(fmt::runtime(msg), args...));</div>
+<div class="line"><a id="l00051" name="l00051"></a><span class="lineno">   51</span>    }</div>
 </div>
-<div class="line"><a id="l00050" name="l00050"></a><span class="lineno">   50</span> </div>
-<div class="line"><a id="l00051" name="l00051"></a><span class="lineno">   51</span>    <span class="keyword">template</span> &lt;<span class="keyword">typename</span>... Args&gt;</div>
-<div class="foldopen" id="foldopen00052" data-start="{" data-end="}">
-<div class="line"><a id="l00052" name="l00052"></a><span class="lineno"><a class="line" href="namespacepolyfem.html#a7c6826a8f33961afdbfb91fd443fac97">   52</a></span>    [[noreturn]] <span class="keywordtype">void</span> <a class="code hl_function" href="namespacepolyfem.html#a8d6eb2c01f97c327e382b6dcda332777">log_and_throw_adjoint_error</a>(<span class="keyword">const</span> std::string &amp;msg, <span class="keyword">const</span> Args &amp;...args)</div>
-<div class="line"><a id="l00053" name="l00053"></a><span class="lineno">   53</span>    {</div>
-<div class="line"><a id="l00054" name="l00054"></a><span class="lineno">   54</span>        <a class="code hl_function" href="namespacepolyfem.html#adc7e749e0c40939b7323961c6a41e391">log_and_throw_error</a>(fmt::format(msg, args...));</div>
-<div class="line"><a id="l00055" name="l00055"></a><span class="lineno">   55</span>    }</div>
+<div class="line"><a id="l00052" name="l00052"></a><span class="lineno">   52</span> </div>
+<div class="line"><a id="l00053" name="l00053"></a><span class="lineno">   53</span>    <span class="keyword">template</span> &lt;<span class="keyword">typename</span>... Args&gt;</div>
+<div class="foldopen" id="foldopen00054" data-start="{" data-end="}">
+<div class="line"><a id="l00054" name="l00054"></a><span class="lineno"><a class="line" href="namespacepolyfem.html#a7c6826a8f33961afdbfb91fd443fac97">   54</a></span>    [[noreturn]] <span class="keywordtype">void</span> <a class="code hl_function" href="namespacepolyfem.html#a8d6eb2c01f97c327e382b6dcda332777">log_and_throw_adjoint_error</a>(<span class="keyword">const</span> std::string &amp;msg, <span class="keyword">const</span> Args &amp;...args)</div>
+<div class="line"><a id="l00055" name="l00055"></a><span class="lineno">   55</span>    {</div>
+<div class="line"><a id="l00056" name="l00056"></a><span class="lineno">   56</span>        <a class="code hl_function" href="namespacepolyfem.html#adc7e749e0c40939b7323961c6a41e391">log_and_throw_error</a>(fmt::format(fmt::runtime(msg), args...));</div>
+<div class="line"><a id="l00057" name="l00057"></a><span class="lineno">   57</span>    }</div>
 </div>
-<div class="line"><a id="l00056" name="l00056"></a><span class="lineno">   56</span>} <span class="comment">// namespace polyfem</span></div>
-<div class="line"><a id="l00057" name="l00057"></a><span class="lineno">   57</span> </div>
-<div class="line"><a id="l00058" name="l00058"></a><span class="lineno">   58</span><span class="keyword">template</span> &lt;&gt;</div>
-<div class="foldopen" id="foldopen00059" data-start="{" data-end="};">
-<div class="line"><a id="l00059" name="l00059"></a><span class="lineno"><a class="line" href="structfmt_1_1formatter_3_01polyfem_1_1_stiffness_matrix_01_4.html">   59</a></span><span class="keyword">struct </span>fmt::formatter&lt;<a class="code hl_namespace" href="namespacepolyfem.html">polyfem</a>::StiffnessMatrix&gt; : fmt::formatter&lt;fmt::string_view&gt;</div>
-<div class="line"><a id="l00060" name="l00060"></a><span class="lineno">   60</span>{</div>
-<div class="line"><a id="l00061" name="l00061"></a><span class="lineno">   61</span>    format_context::iterator format(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacepolyfem.html#af952b2322cc7cfb3abcca5212e2f16d4">polyfem::StiffnessMatrix</a> &amp;mat, fmt::format_context &amp;ctx) <span class="keyword">const</span>;</div>
-<div class="line"><a id="l00062" name="l00062"></a><span class="lineno">   62</span>};</div>
+<div class="line"><a id="l00058" name="l00058"></a><span class="lineno">   58</span>} <span class="comment">// namespace polyfem</span></div>
+<div class="line"><a id="l00059" name="l00059"></a><span class="lineno">   59</span> </div>
+<div class="line"><a id="l00060" name="l00060"></a><span class="lineno">   60</span><span class="keyword">template</span> &lt;&gt;</div>
+<div class="foldopen" id="foldopen00061" data-start="{" data-end="};">
+<div class="line"><a id="l00061" name="l00061"></a><span class="lineno"><a class="line" href="structfmt_1_1formatter_3_01polyfem_1_1_stiffness_matrix_01_4.html">   61</a></span><span class="keyword">struct </span>fmt::formatter&lt;<a class="code hl_namespace" href="namespacepolyfem.html">polyfem</a>::StiffnessMatrix&gt; : fmt::formatter&lt;fmt::string_view&gt;</div>
+<div class="line"><a id="l00062" name="l00062"></a><span class="lineno">   62</span>{</div>
+<div class="line"><a id="l00063" name="l00063"></a><span class="lineno">   63</span>    format_context::iterator format(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacepolyfem.html#af952b2322cc7cfb3abcca5212e2f16d4">polyfem::StiffnessMatrix</a> &amp;mat, fmt::format_context &amp;ctx) <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00064" name="l00064"></a><span class="lineno">   64</span>};</div>
 </div>
-<div class="line"><a id="l00063" name="l00063"></a><span class="lineno">   63</span> </div>
-<div class="line"><a id="l00064" name="l00064"></a><span class="lineno">   64</span><span class="keyword">template</span> &lt;&gt;</div>
-<div class="foldopen" id="foldopen00065" data-start="{" data-end="};">
-<div class="line"><a id="l00065" name="l00065"></a><span class="lineno"><a class="line" href="structfmt_1_1formatter_3_01_eigen_1_1_matrix_xd_01_4.html">   65</a></span><span class="keyword">struct </span>fmt::formatter&lt;Eigen::MatrixXd&gt; : fmt::formatter&lt;fmt::string_view&gt;</div>
-<div class="line"><a id="l00066" name="l00066"></a><span class="lineno">   66</span>{</div>
-<div class="line"><a id="l00067" name="l00067"></a><span class="lineno">   67</span>    format_context::iterator format(<span class="keyword">const</span> Eigen::MatrixXd &amp;mat, fmt::format_context &amp;ctx) <span class="keyword">const</span>;</div>
-<div class="line"><a id="l00068" name="l00068"></a><span class="lineno">   68</span>};</div>
+<div class="line"><a id="l00065" name="l00065"></a><span class="lineno">   65</span> </div>
+<div class="line"><a id="l00066" name="l00066"></a><span class="lineno">   66</span><span class="keyword">template</span> &lt;&gt;</div>
+<div class="foldopen" id="foldopen00067" data-start="{" data-end="};">
+<div class="line"><a id="l00067" name="l00067"></a><span class="lineno"><a class="line" href="structfmt_1_1formatter_3_01_eigen_1_1_matrix_xd_01_4.html">   67</a></span><span class="keyword">struct </span>fmt::formatter&lt;Eigen::MatrixXd&gt; : fmt::formatter&lt;fmt::string_view&gt;</div>
+<div class="line"><a id="l00068" name="l00068"></a><span class="lineno">   68</span>{</div>
+<div class="line"><a id="l00069" name="l00069"></a><span class="lineno">   69</span>    format_context::iterator format(<span class="keyword">const</span> Eigen::MatrixXd &amp;mat, fmt::format_context &amp;ctx) <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00070" name="l00070"></a><span class="lineno">   70</span>};</div>
 </div>
 <div class="ttc" id="a_disable_warnings_8hpp_html"><div class="ttname"><a href="_disable_warnings_8hpp.html">DisableWarnings.hpp</a></div></div>
 <div class="ttc" id="a_enable_warnings_8hpp_html"><div class="ttname"><a href="_enable_warnings_8hpp.html">EnableWarnings.hpp</a></div></div>

@@ -131,6 +131,9 @@ $(document).ready(function(){initNavTree('_collision_proxy_8hpp.html',''); initR
 <code>#include &lt;<a class="el" href="_element_bases_8hpp_source.html">polyfem/basis/ElementBases.hpp</a>&gt;</code><br />
 <code>#include &lt;<a class="el" href="_types_8hpp_source.html">polyfem/utils/Types.hpp</a>&gt;</code><br />
 <code>#include &lt;Eigen/Core&gt;</code><br />
+<code>#include &lt;set&gt;</code><br />
+<code>#include &lt;string&gt;</code><br />
+<code>#include &lt;vector&gt;</code><br />
 </div><div class="textblock"><div class="dynheader">
 Include dependency graph for CollisionProxy.hpp:</div>
 <div class="dyncontent">
@@ -179,6 +182,9 @@ Functions</h2></td></tr>
 <tr class="memitem:a307c513598e7ccb69bf75d9ac8ac355b" id="r_a307c513598e7ccb69bf75d9ac8ac355b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1mesh.html#a307c513598e7ccb69bf75d9ac8ac355b">polyfem::mesh::load_collision_proxy_displacement_map</a> (const <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html">io::ResourceIO</a> &amp;resources, const std::string &amp;weights_filename, const Eigen::VectorXi &amp;in_node_to_node, const size_t num_proxy_vertices, std::vector&lt; Eigen::Triplet&lt; double &gt; &gt; &amp;displacement_map_entries)</td></tr>
 <tr class="memdesc:a307c513598e7ccb69bf75d9ac8ac355b"><td class="mdescLeft">&#160;</td><td class="mdescRight">Load a collision proxy displacement map from a resource.  <br /></td></tr>
 <tr class="separator:a307c513598e7ccb69bf75d9ac8ac355b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aba8e84813d825c81936ed07bf996e34d" id="r_aba8e84813d825c81936ed07bf996e34d"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::set&lt; int &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1mesh.html#aba8e84813d825c81936ed07bf996e34d">polyfem::mesh::load_collision_proxy_collision_body_ids</a> (const <a class="el" href="classpolyfem_1_1io_1_1_resource_i_o.html">io::ResourceIO</a> &amp;resources, const std::string &amp;filename, const Eigen::MatrixXi &amp;<a class="el" href="_pressure_assembler_8cpp.html#a26f342872e2db31d6dcf7862b29f64d9">faces</a>, const size_t n_vertices)</td></tr>
+<tr class="memdesc:aba8e84813d825c81936ed07bf996e34d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Load per-face collision body IDs from a text resource and expand them to per-vertex sets.  <br /></td></tr>
+<tr class="separator:aba8e84813d825c81936ed07bf996e34d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 </div><!-- contents -->
 </div><!-- doc-content -->

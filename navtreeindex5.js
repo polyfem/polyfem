@@ -1,5 +1,7 @@
 var NAVTREEINDEX5 =
 {
+"_polygon_utils_8cpp.html":[7,0,1,0,4,1,10],
+"_polygon_utils_8cpp_source.html":[7,0,1,0,4,1,10],
 "_polygon_utils_8hpp.html":[7,0,1,0,4,1,11],
 "_polygon_utils_8hpp.html#a0d4be3bab49d477dc6c218108b278acc":[7,0,1,0,4,1,11,0],
 "_polygon_utils_8hpp.html#a5b53129ddbb617fbeb6b26d82171fd56":[7,0,1,0,4,1,11,5],
@@ -247,7 +249,5 @@ var NAVTREEINDEX5 =
 "_string_utils_8cpp_source.html":[7,0,1,0,11,54],
 "_string_utils_8hpp.html":[7,0,1,0,11,55],
 "_string_utils_8hpp.html#a4d5b5bc40fafe3b42a347ff1a55013ca":[7,0,1,0,11,55,3],
-"_string_utils_8hpp.html#a4dc2e59d21d66809d2273ae115be0b73":[7,0,1,0,11,55,2],
-"_string_utils_8hpp.html#a5ea2c1e360cb00a431694ced69344bea":[7,0,1,0,11,55,6],
-"_string_utils_8hpp.html#a8df4a1f29bc95ee539adb419f19b83b7":[7,0,1,0,11,55,5]
+"_string_utils_8hpp.html#a4dc2e59d21d66809d2273ae115be0b73":[7,0,1,0,11,55,2]
 };

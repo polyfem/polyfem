@@ -293,6 +293,9 @@ Protected Attributes</h2></td></tr>
 <tr class="separator:a164a6de0b57b137d40a08021594ea393 inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a5d299cab9b5696fce2a522da085bbb9c inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form" id="r_a5d299cab9b5696fce2a522da085bbb9c"><td class="memItemLeft" align="right" valign="top">ipc::NormalCollisions&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_collision_barrier_form.html#a5d299cab9b5696fce2a522da085bbb9c">collision_set</a></td></tr>
 <tr class="separator:a5d299cab9b5696fce2a522da085bbb9c inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad21a402c33150191d47d00762fd83a23 inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form" id="r_ad21a402c33150191d47d00762fd83a23"><td class="memItemLeft" align="right" valign="top">Eigen::MatrixXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_collision_barrier_form.html#ad21a402c33150191d47d00762fd83a23">cached_displaced_surface_</a></td></tr>
+<tr class="memdesc:ad21a402c33150191d47d00762fd83a23 inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form"><td class="mdescLeft">&#160;</td><td class="mdescRight">Displaced surface that collision_set was last built from.  <br /></td></tr>
+<tr class="separator:ad21a402c33150191d47d00762fd83a23 inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a12f4afa6e6e42adcd82256966e5082f7 inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form" id="r_a12f4afa6e6e42adcd82256966e5082f7"><td class="memItemLeft" align="right" valign="top">const double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_collision_barrier_form.html#a12f4afa6e6e42adcd82256966e5082f7">dhat_</a></td></tr>
 <tr class="separator:a12f4afa6e6e42adcd82256966e5082f7 inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a25574965f10c0c87673b8392aaf9342e inherit pro_attribs_classpolyfem_1_1solver_1_1_collision_barrier_form" id="r_a25574965f10c0c87673b8392aaf9342e"><td class="memItemLeft" align="right" valign="top">const double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_collision_barrier_form.html#a25574965f10c0c87673b8392aaf9342e">dmin_</a></td></tr>
@@ -332,7 +335,7 @@ Additional Inherited Members</h2></td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock">
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00058">58</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00061">61</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
 </div><h2 class="groupheader">Constructor &amp; Destructor Documentation</h2>
 <a id="aa1450e93f67f470e3234d36994df5167" name="aa1450e93f67f470e3234d36994df5167"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aa1450e93f67f470e3234d36994df5167">&#9670;&#160;</a></span>LayerThicknessForm()</h2>
@@ -390,9 +393,9 @@ Additional Inherited Members</h2></td></tr>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8cpp_source.html#l00157">157</a> of file <a class="el" href="_barrier_forms_8cpp_source.html">BarrierForms.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8cpp_source.html#l00156">156</a> of file <a class="el" href="_barrier_forms_8cpp_source.html">BarrierForms.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_barrier_forms_8hpp_source.html#l00055">polyfem::solver::CollisionBarrierForm::barrier_potential_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00076">boundary_ids_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00077">boundary_ids_to_dof_</a>, and <a class="el" href="_barrier_forms_8cpp_source.html#l00176">build_collision_mesh()</a>.</p>
+<p class="reference">References <a class="el" href="_barrier_forms_8hpp_source.html#l00058">polyfem::solver::CollisionBarrierForm::barrier_potential_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00079">boundary_ids_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00080">boundary_ids_to_dof_</a>, and <a class="el" href="_barrier_forms_8cpp_source.html#l00175">build_collision_mesh()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -425,11 +428,11 @@ Here is the call graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8cpp_source.html#l00176">176</a> of file <a class="el" href="_barrier_forms_8cpp_source.html">BarrierForms.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8cpp_source.html#l00175">175</a> of file <a class="el" href="_barrier_forms_8cpp_source.html">BarrierForms.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_barrier_forms_8hpp_source.html#l00076">boundary_ids_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00077">boundary_ids_to_dof_</a>, <a class="el" href="_boundary_sampler_8cpp_source.html#l00808">polyfem::utils::BoundarySampler::boundary_quadrature()</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00078">can_collide_cache_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00049">polyfem::solver::CollisionBarrierForm::collision_mesh_</a>, <a class="el" href="_out_data_8cpp_source.html#l00922">polyfem::io::OutGeometryData::extract_boundary_mesh()</a>, <a class="el" href="_assembly_values_8hpp_source.html#l00019">polyfem::assembler::AssemblyValues::global</a>, <a class="el" href="_element_bases_8hpp_source.html#l00035">polyfem::basis::ElementBases::local_nodes_for_primitive()</a>, <a class="el" href="_assembler_8cpp_source.html#l00206">vals</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00045">polyfem::solver::CollisionBarrierForm::varform_</a>, and <a class="el" href="_periodic_boundary_lagrangian_form_8cpp_source.html#l00019">weights</a>.</p>
+<p class="reference">References <a class="el" href="_barrier_forms_8hpp_source.html#l00079">boundary_ids_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00080">boundary_ids_to_dof_</a>, <a class="el" href="_boundary_sampler_8cpp_source.html#l00808">polyfem::utils::BoundarySampler::boundary_quadrature()</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00081">can_collide_cache_</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00049">polyfem::solver::CollisionBarrierForm::collision_mesh_</a>, <a class="el" href="_out_data_8cpp_source.html#l00922">polyfem::io::OutGeometryData::extract_boundary_mesh()</a>, <a class="el" href="_assembly_values_8hpp_source.html#l00019">polyfem::assembler::AssemblyValues::global</a>, <a class="el" href="_element_bases_8hpp_source.html#l00035">polyfem::basis::ElementBases::local_nodes_for_primitive()</a>, <a class="el" href="_assembler_8cpp_source.html#l00206">vals</a>, <a class="el" href="_barrier_forms_8hpp_source.html#l00045">polyfem::solver::CollisionBarrierForm::varform_</a>, and <a class="el" href="_periodic_boundary_lagrangian_form_8cpp_source.html#l00019">weights</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00157">LayerThicknessForm()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00156">LayerThicknessForm()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -489,7 +492,7 @@ Here is the caller graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_collision_barrier_form.html#a7a3b924fb69ec5e9dc0a354778796279">polyfem::solver::CollisionBarrierForm</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00071">71</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00074">74</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
 
 </div>
 </div>
@@ -518,7 +521,7 @@ Here is the caller graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_collision_barrier_form.html#a1312bb7e3cab9935d04d9b6774c92774">polyfem::solver::CollisionBarrierForm</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00069">69</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00072">72</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
 
 </div>
 </div>
@@ -543,9 +546,9 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00076">76</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00079">79</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00176">build_collision_mesh()</a>, and <a class="el" href="_barrier_forms_8cpp_source.html#l00157">LayerThicknessForm()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00175">build_collision_mesh()</a>, and <a class="el" href="_barrier_forms_8cpp_source.html#l00156">LayerThicknessForm()</a>.</p>
 
 </div>
 </div>
@@ -569,9 +572,9 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00077">77</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00080">80</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00176">build_collision_mesh()</a>, and <a class="el" href="_barrier_forms_8cpp_source.html#l00157">LayerThicknessForm()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00175">build_collision_mesh()</a>, and <a class="el" href="_barrier_forms_8cpp_source.html#l00156">LayerThicknessForm()</a>.</p>
 
 </div>
 </div>
@@ -595,9 +598,9 @@ Here is the caller graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00078">78</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_barrier_forms_8hpp_source.html#l00081">81</a> of file <a class="el" href="_barrier_forms_8hpp_source.html">BarrierForms.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00176">build_collision_mesh()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_barrier_forms_8cpp_source.html#l00175">build_collision_mesh()</a>.</p>
 
 </div>
 </div>

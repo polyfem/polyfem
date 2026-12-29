@@ -1344,7 +1344,7 @@ $(document).ready(function(){initNavTree('_fluid_var_form_8cpp_source.html','');
 <div class="line"><a id="l01160" name="l01160"></a><span class="lineno"> 1160</span>            stats.solver_info.push_back(</div>
 <div class="line"><a id="l01161" name="l01161"></a><span class="lineno"> 1161</span>                {{<span class="stringliteral">&quot;type&quot;</span>, al_weight &gt; 0 ? <span class="stringliteral">&quot;al&quot;</span> : <span class="stringliteral">&quot;rc&quot;</span>},</div>
 <div class="line"><a id="l01162" name="l01162"></a><span class="lineno"> 1162</span>                 {<span class="stringliteral">&quot;t&quot;</span>, step},</div>
-<div class="line"><a id="l01163" name="l01163"></a><span class="lineno"> 1163</span>                 {<span class="stringliteral">&quot;info&quot;</span>, nl_solver-&gt;info()}});</div>
+<div class="line"><a id="l01163" name="l01163"></a><span class="lineno"> 1163</span>                 {<span class="stringliteral">&quot;info&quot;</span>, al_solver.last_solver_info()}});</div>
 <div class="line"><a id="l01164" name="l01164"></a><span class="lineno"> 1164</span>            <span class="keywordflow">if</span> (al_weight &gt; 0)</div>
 <div class="line"><a id="l01165" name="l01165"></a><span class="lineno"> 1165</span>                stats.solver_info.back()[<span class="stringliteral">&quot;weight&quot;</span>] = al_weight;</div>
 <div class="line"><a id="l01166" name="l01166"></a><span class="lineno"> 1166</span>            save_subsolve(stats.solver_info.size(), step, sol);</div>

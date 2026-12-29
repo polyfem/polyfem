@@ -1,5 +1,7 @@
 var NAVTREEINDEX2 =
 {
+"_geometry_utils_8cpp.html#aa0e8392d10fa2db5792e3c4fe260a211":[7,0,1,0,11,19,17],
+"_geometry_utils_8cpp.html#aadc2ec9bb2733534462ec65e99bbe9d9":[7,0,1,0,11,19,15],
 "_geometry_utils_8cpp.html#ab7792e275b464e2ea5fad474fa7d9c0b":[7,0,1,0,11,19,2],
 "_geometry_utils_8cpp.html#ac722675794eb1f2ef7ea016c9aceb846":[7,0,1,0,11,19,6],
 "_geometry_utils_8cpp.html#ac7587aa934754541bace662011fd3064":[7,0,1,0,11,19,3],
@@ -247,7 +249,5 @@ var NAVTREEINDEX2 =
 "_logger_8cpp.html#a4d64be939c7759c782fff98ed87f3399":[7,0,1,0,11,36,0],
 "_logger_8cpp.html#a85a916e211055cb036123120e33fd971":[7,0,1,0,11,36,4],
 "_logger_8cpp.html#a8d6eb2c01f97c327e382b6dcda332777":[7,0,1,0,11,36,1],
-"_logger_8cpp.html#ac64c417f742692869f9528d2cd10d569":[7,0,1,0,11,36,5],
-"_logger_8cpp.html#adc7e749e0c40939b7323961c6a41e391":[7,0,1,0,11,36,2],
-"_logger_8cpp_source.html":[7,0,1,0,11,36]
+"_logger_8cpp.html#ac64c417f742692869f9528d2cd10d569":[7,0,1,0,11,36,5]
 };

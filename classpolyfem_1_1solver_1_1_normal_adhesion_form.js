@@ -24,6 +24,7 @@ var classpolyfem_1_1solver_1_1_normal_adhesion_form =
     [ "NormalAdhesionForceDerivative", "classpolyfem_1_1solver_1_1_normal_adhesion_form.html#ab6e7a8e780693615c36a7811bb11bc10", null ],
     [ "broad_phase_", "classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a1ff81cadda0d6a4b14f86fdb1da72c0d", null ],
     [ "broad_phase_method_", "classpolyfem_1_1solver_1_1_normal_adhesion_form.html#ad632d5142f854427a54fd4d661f460be", null ],
+    [ "cached_displaced_surface_", "classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a228c85a869cfff0ed2a5a49efce003a3", null ],
     [ "candidates_", "classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a6931069c1178dbaaf1698fb39cd9e9e9", null ],
     [ "collision_mesh_", "classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a19522e811f85fb031089e943bf5350fa", null ],
     [ "collision_set_", "classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a2cec2ffb51ab2bed3465df3c30db5dbd", null ],

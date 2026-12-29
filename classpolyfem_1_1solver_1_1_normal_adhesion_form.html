@@ -322,6 +322,9 @@ Protected Attributes</h2></td></tr>
 <tr class="memitem:a2cec2ffb51ab2bed3465df3c30db5dbd" id="r_a2cec2ffb51ab2bed3465df3c30db5dbd"><td class="memItemLeft" align="right" valign="top">ipc::NormalCollisions&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a2cec2ffb51ab2bed3465df3c30db5dbd">collision_set_</a></td></tr>
 <tr class="memdesc:a2cec2ffb51ab2bed3465df3c30db5dbd"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cached constraint set for the current solution.  <br /></td></tr>
 <tr class="separator:a2cec2ffb51ab2bed3465df3c30db5dbd"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a228c85a869cfff0ed2a5a49efce003a3" id="r_a228c85a869cfff0ed2a5a49efce003a3"><td class="memItemLeft" align="right" valign="top">Eigen::MatrixXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a228c85a869cfff0ed2a5a49efce003a3">cached_displaced_surface_</a></td></tr>
+<tr class="memdesc:a228c85a869cfff0ed2a5a49efce003a3"><td class="mdescLeft">&#160;</td><td class="mdescRight">Displaced surface that collision_set_ was last built from; a rebuild is skipped when the next one is identical.  <br /></td></tr>
+<tr class="separator:a228c85a869cfff0ed2a5a49efce003a3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6931069c1178dbaaf1698fb39cd9e9e9" id="r_a6931069c1178dbaaf1698fb39cd9e9e9"><td class="memItemLeft" align="right" valign="top">ipc::Candidates&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1solver_1_1_normal_adhesion_form.html#a6931069c1178dbaaf1698fb39cd9e9e9">candidates_</a></td></tr>
 <tr class="memdesc:a6931069c1178dbaaf1698fb39cd9e9e9"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cached candidate set for the current solution.  <br /></td></tr>
 <tr class="separator:a6931069c1178dbaaf1698fb39cd9e9e9"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -522,7 +525,7 @@ Here is the call graph for this function:</div>
 
 <p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00117">collision_mesh_</a>, <a class="el" href="_matrix_utils_8cpp_source.html#l00053">polyfem::utils::unflatten()</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_tangential_adhesion_form_8cpp_source.html#l00030">polyfem::solver::TangentialAdhesionForm::compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_force_derivative_8cpp_source.html#l00010">polyfem::solver::NormalAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00045">init()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00050">update_quantities()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00081">value_per_element_unweighted()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00076">value_unweighted()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_tangential_adhesion_form_8cpp_source.html#l00030">polyfem::solver::TangentialAdhesionForm::compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_force_derivative_8cpp_source.html#l00010">polyfem::solver::NormalAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00045">init()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00050">update_quantities()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00080">value_per_element_unweighted()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00075">value_unweighted()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -689,7 +692,7 @@ Here is the caller graph for this function:</div>
 
 <p>Implements <a class="el" href="classpolyfem_1_1solver_1_1_form.html#a79c3d290522cc08bdb0a94196c5f669a">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00131">131</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00130">130</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 
@@ -785,7 +788,7 @@ Here is the call graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_form.html#aa88b23bfc5c51229123b96514d822fa7">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00161">161</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00160">160</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
 </div>
 </div>
@@ -816,7 +819,7 @@ Here is the call graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_form.html#ab7cf0e74998f574f9b51502cb3eae209">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00173">173</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00172">172</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
 </div>
 </div>
@@ -874,7 +877,7 @@ Here is the call graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00109">109</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00153">normal_adhesion_potential_</a>.</p>
+<p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00158">normal_adhesion_potential_</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_tangential_adhesion_force_derivative_8cpp_source.html#l00012">polyfem::solver::TangentialAdhesionForceDerivative::force_shape_derivative()</a>, and <a class="el" href="_tangential_adhesion_form_8cpp_source.html#l00080">polyfem::solver::TangentialAdhesionForm::update_lagging()</a>.</p>
 <div class="dynheader">
@@ -920,7 +923,7 @@ Here is the caller graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_form.html#ab29c045a12b7367c9b227f12767e20b4">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00179">179</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00178">178</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
 </div>
 </div>
@@ -969,7 +972,7 @@ Here is the caller graph for this function:</div>
 
 <p>Implements <a class="el" href="classpolyfem_1_1solver_1_1_form.html#a4313c8af547f3c51a1c8cafd5071b44b">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00137">137</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00136">136</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_assembler_8cpp_source.html#l00208">hessian</a>, <a class="el" href="_timer_8hpp_source.html#l00010">POLYFEM_SCOPED_TIMER</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 
@@ -1009,7 +1012,7 @@ Here is the caller graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_form.html#a297e1bb86a754a8240e9c2ef67a169f7">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00156">156</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00155">155</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
 </div>
 </div>
@@ -1047,7 +1050,7 @@ Here is the caller graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00060">60</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00139">broad_phase_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00151">candidates_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00117">collision_mesh_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00149">collision_set_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00123">dhat_a_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00129">dmin_</a>, and <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00147">use_cached_candidates_</a>.</p>
+<p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00139">broad_phase_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00154">cached_displaced_surface_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00156">candidates_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00117">collision_mesh_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00149">collision_set_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00123">dhat_a_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00129">dmin_</a>, and <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00147">use_cached_candidates_</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00045">init()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00050">update_quantities()</a>.</p>
 <div class="dynheader">
@@ -1149,7 +1152,7 @@ Here is the call graph for this function:</div>
 
 <p>Reimplemented from <a class="el" href="classpolyfem_1_1solver_1_1_form.html#ad416da938150c3c0920be0c16d21bbbd">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00081">81</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00080">80</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00117">collision_mesh_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00149">collision_set_</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00055">compute_displaced_surface()</a>, <a class="el" href="namespacepolyfem.html#ab904d08a2b6012d82ab5cdc90909e4d1a800618943025315f869e4e1f09471012">polyfem::F</a>, <a class="el" href="namespacepolyfem_1_1utils.html#afac51d1fd7878475ff843eef315f510c">polyfem::utils::maybe_parallel_for()</a>, <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00051">V</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 <div class="dynheader">
@@ -1195,9 +1198,9 @@ Here is the call graph for this function:</div>
 
 <p>Implements <a class="el" href="classpolyfem_1_1solver_1_1_form.html#a464a37a939d522c672aed03d281a5a92">polyfem::solver::Form</a>.</p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00076">76</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00075">75</a> of file <a class="el" href="_normal_adhesion_form_8cpp_source.html">NormalAdhesionForm.cpp</a>.</p>
 
-<p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00117">collision_mesh_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00149">collision_set_</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00055">compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00153">normal_adhesion_potential_</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
+<p class="reference">References <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00117">collision_mesh_</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00149">collision_set_</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00055">compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00158">normal_adhesion_potential_</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -1313,6 +1316,35 @@ Here is the call graph for this function:</div>
 
 </div>
 </div>
+<a id="a228c85a869cfff0ed2a5a49efce003a3" name="a228c85a869cfff0ed2a5a49efce003a3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a228c85a869cfff0ed2a5a49efce003a3">&#9670;&#160;</a></span>cached_displaced_surface_</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::MatrixXd polyfem::solver::NormalAdhesionForm::cached_displaced_surface_</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">protected</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Displaced surface that collision_set_ was last built from; a rebuild is skipped when the next one is identical. </p>
+<p>A member, not a function-local static: a static is shared by every form in the process and outlives the <a class="el" href="classpolyfem_1_1_state.html" title="VarForm-only simulation state.">State</a>, so a second solve starting where the previous one ended matched the stale entry and ran with an empty collision set. </p>
+
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00154">154</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00060">update_collision_set()</a>.</p>
+
+</div>
+</div>
 <a id="a6931069c1178dbaaf1698fb39cd9e9e9" name="a6931069c1178dbaaf1698fb39cd9e9e9"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a6931069c1178dbaaf1698fb39cd9e9e9">&#9670;&#160;</a></span>candidates_</h2>
 
@@ -1335,7 +1367,7 @@ Here is the call graph for this function:</div>
 
 <p>Cached candidate set for the current solution. </p>
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00151">151</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00156">156</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00060">update_collision_set()</a>.</p>
 
@@ -1365,7 +1397,7 @@ Here is the call graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00117">117</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00055">compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_force_derivative_8cpp_source.html#l00010">polyfem::solver::NormalAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00060">update_collision_set()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00081">value_per_element_unweighted()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00076">value_unweighted()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00055">compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_force_derivative_8cpp_source.html#l00010">polyfem::solver::NormalAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00060">update_collision_set()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00080">value_per_element_unweighted()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00075">value_unweighted()</a>.</p>
 
 </div>
 </div>
@@ -1393,7 +1425,7 @@ Here is the call graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00149">149</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00108">collision_set()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00017">NormalAdhesionForm()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00060">update_collision_set()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00081">value_per_element_unweighted()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00076">value_unweighted()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00108">collision_set()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00017">NormalAdhesionForm()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00060">update_collision_set()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00080">value_per_element_unweighted()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00075">value_unweighted()</a>.</p>
 
 </div>
 </div>
@@ -1555,9 +1587,9 @@ Here is the call graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00153">153</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00158">158</a> of file <a class="el" href="_normal_adhesion_form_8hpp_source.html">NormalAdhesionForm.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_normal_adhesion_force_derivative_8cpp_source.html#l00010">polyfem::solver::NormalAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00109">normal_adhesion_potential()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00076">value_unweighted()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_normal_adhesion_force_derivative_8cpp_source.html#l00010">polyfem::solver::NormalAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_normal_adhesion_form_8hpp_source.html#l00109">normal_adhesion_potential()</a>, and <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00075">value_unweighted()</a>.</p>
 
 </div>
 </div>

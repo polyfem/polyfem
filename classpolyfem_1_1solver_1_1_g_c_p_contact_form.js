@@ -16,6 +16,7 @@ var classpolyfem_1_1solver_1_1_g_c_p_contact_form =
     [ "value_unweighted", "classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#abca7d7fff036c53927a2810045d88297", null ],
     [ "GCPContactForceDerivative", "classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#a350eca46fe798c04a90655d3f7f15673", null ],
     [ "barrier_potential_", "classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#a974ac3af3912ececa024caa5b20b1f9a", null ],
+    [ "cached_displaced_surface_", "classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#a6aeba799663e10792c676221803fda39", null ],
     [ "collision_set_", "classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#aed4ec4b81ebb09b9f8aaf6fd9b478e67", null ],
     [ "params", "classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#a3c2ddef3b823a46af93671c17f35c96c", null ],
     [ "use_adaptive_dhat", "classpolyfem_1_1solver_1_1_g_c_p_contact_form.html#a1d684d5749a3652f92d4ebb3ece68b98", null ]
