@@ -1,10 +1,11 @@
 #pragma once
 
 // The conservative Jacobian checks formulated on miso, for one simplex element at a time:
-// triangles and tetrahedra of order 1 to 4 (the Lagrange node order of
-// autogen::p_nodes_2d/3d). This header shows only Eigen and standard types; Validity.cpp is
-// the one translation unit that includes miso (C++20, the SIMD flags of its interval library
-// tight, directed rounding), see the CMakeLists.txt next to it. polyfem::utils::Jacobian wraps these per mesh.
+// triangles and tetrahedra of order 1 to 4, given by Lagrange values or by Bernstein
+// coefficients at the nodes of autogen::p_nodes_2d/3d (polyfem's node order). This header
+// shows only Eigen and standard types; Validity.cpp is the one translation unit that includes
+// miso (C++20, the SIMD flags of its interval library tight, directed rounding), see the
+// CMakeLists.txt next to it. polyfem::utils::Jacobian wraps these per mesh.
 //
 // Every check runs under miso's own rounding regions, so the caller's rounding mode is
 // untouched on return, on every path.
@@ -91,47 +92,49 @@ namespace polyfem::validity
 		unsigned max_depth = default_max_depth,
 		unsigned max_iterations = 0);
 
-	/// The checks of a cubic element given by Bernstein coefficients, as polyfem::utils'
-	/// DegenerateMesh holds them (polyfem's cubic node order, local_nodes =
-	/// autogen::p_nodes_*d(3)): coefficients in [rest_lo, rest_hi] plus the displacement, the
-	/// sums formed in interval arithmetic, det J compared with 0. A marked element (order > 0)
-	/// has a known zero of det J at its local node `vertex`, a vertex of the simplex: `order`
-	/// edge control points next to that vertex coincide with it (a trusted identity of the
-	/// coefficients given here), so det J vanishes there to order `order`, and the search
-	/// certifies det J > 0 on the rest of the element (miso's degenerateAt: the vertex is never
-	/// sampled). order 0 (vertex ignored): no known zero, the same search as
-	/// static_check / continuous_check on these control points.
+	/// The checks of an element given by Bernstein coefficients (polyfem's node order of its
+	/// order, local_nodes = autogen::p_nodes_*d(order)), as polyfem::utils holds them for a
+	/// Bernstein displacement basis and for a DegenerateMesh: coefficients in [rest_lo, rest_hi]
+	/// plus the displacement, the sums formed in interval arithmetic. An element with a known
+	/// zero (zero_order > 0) has det J vanishing to order zero_order at its local node `vertex`, a
+	/// vertex of the simplex: zero_order edge control points next to that vertex coincide with it
+	/// (a trusted identity of the coefficients given here); the search certifies det J > 0 on the
+	/// rest of the element (miso's degenerateAt: the vertex is never sampled), and the threshold
+	/// must be 0. zero_order 0 (vertex ignored): no known zero, the same search as static_check /
+	/// continuous_check on these control points, det J compared with threshold.
 	///@{
 	StaticResult static_check_bernstein(
-		int dim,
+		int dim, int order,
 		const Eigen::MatrixXd &local_nodes,
 		const Eigen::MatrixXd &rest_lo, const Eigen::MatrixXd &rest_hi,
 		const Eigen::MatrixXd &disp,
-		int vertex, unsigned order,
+		double threshold,
+		int vertex, unsigned zero_order,
 		unsigned max_depth = default_max_depth,
 		unsigned max_iterations = 0);
 
 	/// The displacements at t = 0 and t = 1 as boxes, as in continuous_check.
 	ContinuousResult continuous_check_bernstein(
-		int dim,
+		int dim, int order,
 		const Eigen::MatrixXd &local_nodes,
 		const Eigen::MatrixXd &rest_lo, const Eigen::MatrixXd &rest_hi,
 		const Eigen::MatrixXd &disp0_lo, const Eigen::MatrixXd &disp0_hi,
 		const Eigen::MatrixXd &disp1_lo, const Eigen::MatrixXd &disp1_hi,
-		int vertex, unsigned order,
+		double threshold,
+		int vertex, unsigned zero_order,
 		double gap,
 		unsigned max_depth = default_max_depth,
 		unsigned max_iterations = 0);
 	///@}
 
-	/// Cubic Bernstein coefficients, as enclosures [lo, hi], of the map of order `order`
-	/// (at most 3) whose coefficients are in [coeffs_lo, coeffs_hi] (polyfem node order of
-	/// that order, local_nodes): Lagrange values unless `bernstein`, converted exactly up to
-	/// rounding and degree-elevated to 3. Rows of the result follow polyfem's cubic node
-	/// order (local_nodes3).
-	std::pair<Eigen::MatrixXd, Eigen::MatrixXd> degenerate_bernstein_enclosure(
-		int dim, int order, bool bernstein,
+	/// Bernstein coefficients of order target_order (at least `order`), as enclosures [lo, hi],
+	/// of the map of order `order` whose coefficients are in [coeffs_lo, coeffs_hi] (polyfem node
+	/// order of that order, local_nodes): Lagrange values unless `bernstein`, converted exactly
+	/// up to rounding and degree-elevated to target_order. Rows of the result follow polyfem's
+	/// node order of target_order (local_nodes_target).
+	std::pair<Eigen::MatrixXd, Eigen::MatrixXd> bernstein_enclosure(
+		int dim, int order, int target_order, bool bernstein,
 		const Eigen::MatrixXd &local_nodes,
-		const Eigen::MatrixXd &local_nodes3,
+		const Eigen::MatrixXd &local_nodes_target,
 		const Eigen::MatrixXd &coeffs_lo, const Eigen::MatrixXd &coeffs_hi);
 } // namespace polyfem::validity

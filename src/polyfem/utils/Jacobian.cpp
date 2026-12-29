@@ -17,8 +17,8 @@
 #include <sstream>
 
 #ifdef POLYFEM_WITH_MISO
-// The checks themselves, posed on miso one element at a time; this file maps
-// polyfem's meshes and control points onto them.
+// The checks themselves, formulated on miso one element at a time; this file
+// maps polyfem's meshes and control points onto them.
 #include <polyfem/miso/Validity.hpp>
 #endif
 
@@ -28,16 +28,6 @@ namespace polyfem::utils
 {
 	namespace
 	{
-		int control_point_order(const basis::ElementBases &basis, const basis::ElementBases &gbasis)
-		{
-			return std::max(basis.bases.front().order(), gbasis.bases.front().order());
-		}
-
-		int control_point_order(const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases)
-		{
-			return control_point_order(bases[0], gbases[0]);
-		}
-
 		/// The reference nodes of a simplex of this order, in polyfem's order,
 		/// computed once per (dim, order): the checks read them for every
 		/// element.
@@ -100,60 +90,181 @@ namespace polyfem::utils
 
 		/// Add the displacement at the control points to @p out, evaluating
 		/// the basis there, which rounds: for geometry of higher order than the
-		/// displacement, or a non-conforming basis.
+		/// displacement, or a basis neither nodal nor Bernstein there.
 		void evaluate_displacement(const ElementAssemblyValues &vals, const Eigen::Ref<const Eigen::VectorXd> &u, const int dim, Eigen::Ref<Eigen::MatrixXd> out)
 		{
 			for (std::size_t j = 0; j < vals.basis_values.size(); ++j)
 				for (const auto &g : vals.basis_values[j].global)
 					out += g.val * vals.basis_values[j].val * u.segment(g.index * dim, dim).transpose();
 		}
+
+		/// The displacement of control points that name their nodes
+		/// (ElementControlPoints::nodes): one row of @p u per node, copied.
+		Eigen::MatrixXd copied_displacement(const int dim, const ElementControlPoints &cp, const Eigen::Ref<const Eigen::VectorXd> &u)
+		{
+			Eigen::MatrixXd disp(cp.nodes.size(), dim);
+			for (std::size_t k = 0; k < cp.nodes.size(); ++k)
+				disp.row(k) = u.segment(cp.nodes[k] * dim, dim).transpose();
+			return disp;
+		}
 	} // namespace
 
-	Eigen::MatrixXd rest_nodes(const int dim, const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases)
+#ifdef POLYFEM_WITH_MISO
+	namespace
 	{
-		const Eigen::MatrixXd &local_pts = control_point_nodes(dim, control_point_order(bases, gbases));
-		const int n_per = local_pts.rows();
-		Eigen::MatrixXd rest(bases.size() * n_per, dim);
-		for (int e = 0; e < (int)bases.size(); ++e)
+		static_assert(conservative_default_max_depth == validity::default_max_depth, "one default depth cap");
+
+		/// @brief Report an element type/order the conservative check cannot handle.
+		///
+		/// The checks cover simplices only: triangles and tetrahedra up to P4.
+		/// Anything else (quads, hexahedra, prisms, pyramids, or a higher
+		/// order) lands here.
+		void check_supported(const int dim, const int order)
 		{
-			Eigen::MatrixXd mapped;
-			gbases[e].eval_geom_mapping(local_pts, mapped);
-			rest.middleRows(e * n_per, n_per) = mapped;
+			if (!validity::supported(dim, order))
+				log_and_throw_error(
+					"Conservative Jacobian check does not support {} of order {}; "
+					"supported: triangles and tetrahedra of order 1 to 4. Use "
+					"\"check_inversion\": \"Discrete\" for this mesh.",
+					dim == 2 ? "2D elements" : "3D elements", order);
 		}
-		return rest;
-	}
 
-	Eigen::MatrixXd displacement_nodes(const int dim, const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Eigen::VectorXd &u, bool *exact)
-	{
-		const Eigen::MatrixXd &local_pts = control_point_nodes(dim, control_point_order(bases, gbases));
-		const int n_per = local_pts.rows();
+		void check_max_depth(const unsigned max_depth)
+		{
+			if (max_depth > validity::largest_max_depth)
+				log_and_throw_error("Conservative Jacobian check: the depth cap {} exceeds {} (solver/advanced/conservative_max_depth)", max_depth, validity::largest_max_depth);
+		}
 
-		const int n_elem = static_cast<int>(bases.size());
+		/// Whether every local basis function has one global node of weight 1,
+		/// so that its coefficient is one entry of the solver's vector.
+		bool unconstrained(const basis::ElementBases &bs)
+		{
+			for (const auto &b : bs.bases)
+				if (b.global().size() != 1 || b.global().front().val != 1)
+					return false;
+			return true;
+		}
 
-		// Each element writes its own rows, so the elements go in parallel:
-		// evaluating the bases at the control points is most of a check's time.
-		Eigen::MatrixXd disp = Eigen::MatrixXd::Zero(n_elem * n_per, dim);
-		std::vector<char> exact_of(n_elem, 1);
-		maybe_parallel_for(n_elem, [&](int start, int end, int /*thread_id*/) {
-			for (int e = start; e < end; ++e)
+		/// Whether the basis functions evaluated at the nodes of order @p p
+		/// (@p values, one per function, at control_point_nodes(dim, p)) are
+		/// the Bernstein polynomials of that order, function i the one of
+		/// node i.
+		bool is_bernstein(const std::vector<AssemblyValues> &values, const int dim, const int p)
+		{
+			const Eigen::MatrixXd &x = control_point_nodes(dim, p);
+			if (static_cast<Eigen::Index>(values.size()) != x.rows())
+				return false;
+			for (int i = 0; i < x.rows(); ++i)
 			{
-				ElementAssemblyValues vals;
-				vals.compute(e, dim == 3, local_pts, bases[e], gbases[e]);
-
-				const std::vector<int> nodes = nodal_nodes(vals, n_per);
-				if (!nodes.empty())
-				{
-					for (int k = 0; k < n_per; ++k)
-						disp.row(e * n_per + k) = u.segment(nodes[k] * dim, dim).transpose();
-					continue;
-				}
-				exact_of[e] = 0;
-				evaluate_displacement(vals, u, dim, disp.middleRows(e * n_per, n_per));
+				Eigen::MatrixXd expected;
+				if (dim == 3)
+					autogen::p_basis_value_3d(true, p, i, x, expected);
+				else
+					autogen::p_basis_value_2d(true, p, i, x, expected);
+				if (!values[i].val.isApprox(expected, 1e-12))
+					return false;
 			}
-		});
-		if (exact)
-			*exact = std::all_of(exact_of.begin(), exact_of.end(), [](const char x) { return x != 0; });
-		return disp;
+			return true;
+		}
+
+		/// Whether the basis functions evaluated at the nodes of their order
+		/// (@p values) are Lagrange: function i is 1 at node i and 0 at the
+		/// others.
+		bool is_lagrange(const std::vector<AssemblyValues> &values)
+		{
+			for (std::size_t i = 0; i < values.size(); ++i)
+			{
+				Eigen::MatrixXd unit = Eigen::MatrixXd::Zero(values.size(), 1);
+				unit(i, 0) = 1;
+				if (!values[i].val.isApprox(unit, 1e-12))
+					return false;
+			}
+			return true;
+		}
+
+		/// Enclosures of the Bernstein coefficients of order @p target of the
+		/// geometry of one element: its coefficients (Lagrange values or
+		/// Bernstein coefficients, each a sum of weighted nodes, enclosed),
+		/// converted and degree-elevated by miso in interval arithmetic. The
+		/// geometry's order is at most @p target.
+		std::pair<Eigen::MatrixXd, Eigen::MatrixXd> rest_bernstein_enclosure(const basis::ElementBases &gbs, const int dim, const int target)
+		{
+			const int q = gbs.bases.front().order();
+			if (q > target)
+				log_and_throw_error("Bernstein control points: geometry of order {} above the displacement's order {}", q, target);
+			const Eigen::MatrixXd &nodes = control_point_nodes(dim, q);
+			if (nodes.rows() != (Eigen::Index)gbs.bases.size())
+				log_and_throw_error("Bernstein control points require simplex geometry");
+			std::vector<AssemblyValues> values;
+			gbs.evaluate_bases(nodes, values);
+			const bool bernstein = is_bernstein(values, dim, q);
+			if (!bernstein && !is_lagrange(values))
+				log_and_throw_error("Bernstein control points: the geometry basis is neither Bernstein nor Lagrange");
+			Eigen::MatrixXd lo(nodes.rows(), dim), hi(nodes.rows(), dim);
+			for (Eigen::Index i = 0; i < nodes.rows(); ++i)
+			{
+				const auto &globals = gbs.bases[i].global();
+				for (int d = 0; d < dim; ++d)
+				{
+					// sum of val * node over the globals: exact for one node of
+					// weight 1, otherwise k roundings of products and sums, each
+					// at most half an ulp of a partial result bounded by the
+					// sum of the terms' magnitudes
+					double s = 0, magnitude = 0;
+					for (const auto &g : globals)
+					{
+						s += g.val * g.node[d];
+						magnitude += std::abs(g.val * g.node[d]);
+					}
+					if (globals.size() == 1 && globals.front().val == 1)
+						lo(i, d) = hi(i, d) = globals.front().node[d];
+					else
+					{
+						const double width = std::nextafter(2 * globals.size() * std::numeric_limits<double>::epsilon() * magnitude, std::numeric_limits<double>::infinity()) + std::numeric_limits<double>::denorm_min();
+						lo(i, d) = s - width;
+						hi(i, d) = s + width;
+					}
+				}
+			}
+			return validity::bernstein_enclosure(dim, q, target, bernstein, nodes, control_point_nodes(dim, target), lo, hi);
+		}
+
+		/// The control points of an element whose displacement is a Bernstein
+		/// basis of order @p p with unconstrained nodes: its dofs as they are,
+		/// the geometry (of at most that order) converted to them
+		/// (rest_bernstein_enclosure).
+		ElementControlPoints bernstein_control_points(const int dim, const basis::ElementBases &basis, const basis::ElementBases &gbasis, const int p)
+		{
+			ElementControlPoints cp;
+			cp.order = p;
+			cp.bernstein = true;
+			cp.nodes.resize(basis.bases.size());
+			for (std::size_t i = 0; i < basis.bases.size(); ++i)
+				cp.nodes[i] = basis.bases[i].global().front().index;
+			std::tie(cp.rest, cp.rest_hi) = rest_bernstein_enclosure(gbasis, dim, p);
+			return cp;
+		}
+	} // namespace
+#endif // POLYFEM_WITH_MISO
+
+	ElementControlPoints element_control_points(const int dim, const basis::ElementBases &basis, const basis::ElementBases &gbasis)
+	{
+		const int p = basis.bases.front().order();
+		ElementControlPoints cp;
+		cp.order = std::max(p, gbasis.bases.front().order());
+		const Eigen::MatrixXd &local_pts = control_point_nodes(dim, cp.order);
+		ElementAssemblyValues vals;
+		vals.compute(0, dim == 3, local_pts, basis, gbasis);
+		cp.nodes = nodal_nodes(vals, local_pts.rows());
+#ifdef POLYFEM_WITH_MISO
+		// A Bernstein displacement of at least the geometry's order is not
+		// nodal: its dofs are the control points as they are, the geometry is
+		// converted to them.
+		if (cp.nodes.empty() && cp.order == p && is_bernstein(vals.basis_values, dim, p) && unconstrained(basis))
+			return bernstein_control_points(dim, basis, gbasis, p);
+#endif
+		gbasis.eval_geom_mapping(local_pts, cp.rest);
+		return cp;
 	}
 
 	Eigen::MatrixXd refined_nodes(const int dim, const int i)
@@ -240,6 +351,27 @@ namespace polyfem::utils
 		return A / 2;
 	}
 
+	std::vector<ElementControlPoints> element_control_points(const int dim, const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases)
+	{
+		std::vector<ElementControlPoints> cps(bases.size());
+		maybe_parallel_for(bases.size(), [&](int start, int end, int /*thread_id*/) {
+			for (int e = start; e < end; ++e)
+				cps[e] = element_control_points(dim, bases[e], gbases[e]);
+		});
+		return cps;
+	}
+
+	Eigen::MatrixXd control_point_displacement(const int dim, const ElementControlPoints &cp, const basis::ElementBases &basis, const basis::ElementBases &gbasis, const Eigen::Ref<const Eigen::VectorXd> &u)
+	{
+		if (!cp.nodes.empty())
+			return copied_displacement(dim, cp, u);
+		Eigen::MatrixXd disp = Eigen::MatrixXd::Zero(cp.rest.rows(), dim);
+		ElementAssemblyValues vals;
+		vals.compute(0, dim == 3, control_point_nodes(dim, cp.order), basis, gbasis);
+		evaluate_displacement(vals, u, dim, disp);
+		return disp;
+	}
+
 	std::pair<Eigen::MatrixXd, Eigen::MatrixXd> fatten(const Eigen::MatrixXd &x, const int n)
 	{
 		constexpr double inf = std::numeric_limits<double>::infinity();
@@ -256,54 +388,47 @@ namespace polyfem::utils
 #ifdef POLYFEM_WITH_MISO
 	namespace
 	{
-		static_assert(conservative_default_max_depth == validity::default_max_depth, "one default depth cap");
-
-		/// @brief Report an element type/order the conservative check cannot handle.
-		///
-		/// The checks cover simplices only: triangles and tetrahedra up to P4.
-		/// Anything else (quads, hexahedra, prisms, pyramids, or a higher
-		/// order) lands here.
-		void check_supported(const int dim, const int order)
+		/// The order of a mesh of simplices of one order, which the degenerate
+		/// checks require.
+		int mesh_order(const int dim, const std::vector<basis::ElementBases> &bases)
 		{
-			if (!validity::supported(dim, order))
-				log_and_throw_error(
-					"Conservative Jacobian check does not support {} of order {}; "
-					"supported: triangles and tetrahedra of order 1 to 4. Use "
-					"\"check_inversion\": \"Discrete\" for this mesh.",
-					dim == 2 ? "2D elements" : "3D elements", order);
+			if (bases.empty())
+				log_and_throw_error("Degenerate checks: empty mesh");
+			const int order = bases.front().bases.front().order();
+			check_supported(dim, order);
+			const Eigen::Index n_per = control_point_nodes(dim, order).rows();
+			for (const auto &bs : bases)
+				if (static_cast<Eigen::Index>(bs.bases.size()) != n_per || bs.bases.front().order() != order)
+					log_and_throw_error("Degenerate checks require simplices of one order");
+			return order;
 		}
 
-		void check_max_depth(const unsigned max_depth)
-		{
-			if (max_depth > validity::largest_max_depth)
-				log_and_throw_error("Conservative Jacobian check: the depth cap {} exceeds {} (solver/advanced/conservative_max_depth)", max_depth, validity::largest_max_depth);
-		}
-	} // namespace
-#endif // POLYFEM_WITH_MISO
-
-	namespace
-	{
-		/// Local indices, in polyfem's P3 node order, of the element's vertices
-		/// and of the control point next to vertex v on the edge to vertex w.
-		struct P3Layout
+		/// Local indices, in polyfem's node order of one order, of the
+		/// element's vertices and of the edge control point next to vertex v on
+		/// the edge to vertex w (at v + (w - v) / order), the one a degenerate
+		/// corner collapses onto v.
+		struct CornerLayout
 		{
 			std::vector<int> vertex;
 			std::vector<std::vector<int>> near;
 		};
 
-		P3Layout p3_layout(const int dim)
+		CornerLayout corner_layout(const int dim, const int order)
 		{
-			const Eigen::MatrixXd &x = control_point_nodes(dim, 3);
+			// At order 1 the control point next to v on the edge to w is w itself.
+			if (order < 2)
+				log_and_throw_error("Degenerate corners need elements of order at least 2, not {}", order);
+			const Eigen::MatrixXd &x = control_point_nodes(dim, order);
 			const auto find = [&](const Eigen::RowVectorXd &q) {
 				for (int i = 0; i < x.rows(); ++i)
 					if ((x.row(i) - q).cwiseAbs().maxCoeff() < 1e-12)
 						return i;
-				log_and_throw_error("P3 node layout: no node at the expected position");
+				log_and_throw_error("Node layout of order {}: no node at the expected position", order);
 			};
 			Eigen::MatrixXd ref = Eigen::MatrixXd::Zero(dim + 1, dim);
 			for (int k = 1; k <= dim; ++k)
 				ref(k, k - 1) = 1;
-			P3Layout layout;
+			CornerLayout layout;
 			layout.vertex.resize(dim + 1);
 			layout.near.assign(dim + 1, std::vector<int>(dim + 1, -1));
 			for (int v = 0; v <= dim; ++v)
@@ -311,21 +436,9 @@ namespace polyfem::utils
 				layout.vertex[v] = find(ref.row(v));
 				for (int w = 0; w <= dim; ++w)
 					if (w != v)
-						layout.near[v][w] = find(ref.row(v) + (ref.row(w) - ref.row(v)) / 3.);
+						layout.near[v][w] = find(ref.row(v) + (ref.row(w) - ref.row(v)) / order);
 			}
 			return layout;
-		}
-
-		int p3_dim(const std::vector<basis::ElementBases> &bases)
-		{
-			if (bases.empty())
-				log_and_throw_error("Degenerate checks: empty mesh");
-			const int n = bases.front().bases.size();
-			if (n == 10)
-				return 2;
-			if (n == 20)
-				return 3;
-			log_and_throw_error("Degenerate checks require cubic triangles or tetrahedra");
 		}
 
 		/// The single global node of local basis @p i, which must have weight 1.
@@ -337,12 +450,15 @@ namespace polyfem::utils
 			return g[0].index;
 		}
 	} // namespace
+#endif
 
 	std::vector<DegenerateCorner> read_degenerate_edges(
 		const std::string &path,
 		const Eigen::VectorXi &input_to_node,
+		const int dim,
 		const std::vector<basis::ElementBases> &bases)
 	{
+#ifdef POLYFEM_WITH_MISO
 		if (path.empty())
 			return {};
 		std::ifstream file(path);
@@ -371,18 +487,15 @@ namespace polyfem::utils
 		if (edges.empty())
 			return {};
 
-		const int dim = p3_dim(bases);
-		const int n_per = dim == 3 ? 20 : 10;
-		const int max_order = dim == 3 ? 2 : 1;
-		const P3Layout layout = p3_layout(dim);
+		const int order = mesh_order(dim, bases);
+		const int max_order = dim - 1;
+		const CornerLayout layout = corner_layout(dim, order);
 
 		std::set<std::pair<int, int>> found;
 		std::vector<DegenerateCorner> result(bases.size());
 		for (size_t e = 0; e < bases.size(); ++e)
 		{
 			const auto &bs = bases[e];
-			if (int(bs.bases.size()) != n_per || bs.bases.front().order() != 3)
-				log_and_throw_error("Degenerate edges require uniform cubic simplices");
 			for (int v = 0; v <= dim; ++v)
 			{
 				for (int w = 0; w <= dim; ++w)
@@ -405,79 +518,12 @@ namespace polyfem::utils
 									e, result[e].near_nodes.size(), max_order, dim);
 		}
 		if (found != edges)
-			log_and_throw_error("A degenerate edge is not a corner-to-adjacent-control-point edge of a cubic element");
+			log_and_throw_error("A degenerate edge is not a corner-to-adjacent-control-point edge of an element");
 		return result;
-	}
-
-#ifdef POLYFEM_WITH_MISO
-	namespace
-	{
-		/// Whether @p basis is Bernstein (true) or Lagrange (false) of order p.
-		bool is_bernstein(const basis::ElementBases &basis, const int dim, const int p)
-		{
-			const Eigen::MatrixXd &x = control_point_nodes(dim, p);
-			std::vector<assembler::AssemblyValues> values;
-			basis.evaluate_bases(x, values);
-			bool bernstein = true, lagrange = true;
-			for (int i = 0; i < x.rows(); ++i)
-			{
-				Eigen::MatrixXd expected;
-				if (dim == 3)
-					autogen::p_basis_value_3d(true, p, i, x, expected);
-				else
-					autogen::p_basis_value_2d(true, p, i, x, expected);
-				bernstein = bernstein && values[i].val.isApprox(expected, 1e-12);
-				Eigen::MatrixXd unit = Eigen::MatrixXd::Zero(x.rows(), 1);
-				unit(i, 0) = 1;
-				lagrange = lagrange && values[i].val.isApprox(unit, 1e-12);
-			}
-			if (!bernstein && !lagrange)
-				log_and_throw_error("Unsupported basis in the degenerate Jacobian check: neither Bernstein nor Lagrange");
-			return bernstein;
-		}
-
-		/// Enclosures of the Bernstein coefficients of order 3 of the geometry
-		/// of one element: its coefficients (Lagrange values or Bernstein
-		/// coefficients, each a sum of weighted nodes, enclosed), converted
-		/// and degree-elevated by miso in interval arithmetic.
-		std::pair<Eigen::MatrixXd, Eigen::MatrixXd> rest_bernstein_enclosure(const basis::ElementBases &gbs, const int dim)
-		{
-			const int q = gbs.bases.front().order();
-			if (q > 3)
-				log_and_throw_error("Degenerate checks: geometry of order {} > 3", q);
-			const Eigen::MatrixXd &nodes = control_point_nodes(dim, q);
-			if (nodes.rows() != (Eigen::Index)gbs.bases.size())
-				log_and_throw_error("Degenerate checks require simplex geometry");
-			Eigen::MatrixXd lo(nodes.rows(), dim), hi(nodes.rows(), dim);
-			for (Eigen::Index i = 0; i < nodes.rows(); ++i)
-			{
-				const auto &globals = gbs.bases[i].global();
-				for (int d = 0; d < dim; ++d)
-				{
-					// sum of val * node over the globals: exact for one node of
-					// weight 1, otherwise k roundings of products and sums, each
-					// at most half an ulp of a partial result bounded by the
-					// sum of the terms' magnitudes
-					double s = 0, magnitude = 0;
-					for (const auto &g : globals)
-					{
-						s += g.val * g.node[d];
-						magnitude += std::abs(g.val * g.node[d]);
-					}
-					if (globals.size() == 1 && globals.front().val == 1)
-						lo(i, d) = hi(i, d) = globals.front().node[d];
-					else
-					{
-						const double width = std::nextafter(2 * globals.size() * std::numeric_limits<double>::epsilon() * magnitude, std::numeric_limits<double>::infinity()) + std::numeric_limits<double>::denorm_min();
-						lo(i, d) = s - width;
-						hi(i, d) = s + width;
-					}
-				}
-			}
-			return validity::degenerate_bernstein_enclosure(dim, q, is_bernstein(gbs, dim, q), nodes, control_point_nodes(dim, 3), lo, hi);
-		}
-	} // namespace
+#else
+		log_and_throw_error("Enable the Miso library to allow the degenerate Jacobian check!");
 #endif
+	}
 
 	DegenerateMesh make_degenerate_mesh(
 		const int dim,
@@ -487,39 +533,44 @@ namespace polyfem::utils
 	{
 		DegenerateMesh m;
 #ifdef POLYFEM_WITH_MISO
-		if (p3_dim(bases) != dim)
-			log_and_throw_error("Degenerate checks: {}D mesh with elements of another dimension", dim);
 		m.dim = dim;
-		m.n_per = dim == 3 ? 20 : 10;
+		m.order = mesh_order(dim, bases);
+		if (gbases.size() != bases.size())
+			log_and_throw_error("Degenerate checks: {} geometry elements for {} elements", gbases.size(), bases.size());
 		if (corners.empty())
 			corners.resize(bases.size());
 		if (corners.size() != bases.size())
 			log_and_throw_error("Degenerate checks: {} corner entries for {} elements", corners.size(), bases.size());
 		m.corners = std::move(corners);
-		m.rest_lo.resize(bases.size() * m.n_per, dim);
-		m.rest_hi.resize(bases.size() * m.n_per, dim);
-		m.dofs.resize(bases.size() * m.n_per);
+		m.control_points.resize(bases.size());
+		const Eigen::MatrixXd &nodes = control_point_nodes(dim, m.order);
 
 		for (size_t e = 0; e < bases.size(); ++e)
 		{
 			const auto &bs = bases[e];
-			if (int(bs.bases.size()) != m.n_per || bs.bases.front().order() != 3 || !is_bernstein(bs, dim, 3))
-				log_and_throw_error("Degenerate checks require a cubic Bernstein displacement (element {})", e);
-			for (int i = 0; i < m.n_per; ++i)
-				m.dofs[e * m.n_per + i] = unconstrained_node(bs, i);
-			const auto [lo, hi] = rest_bernstein_enclosure(gbases[e], dim);
-			m.rest_lo.middleRows(e * m.n_per, m.n_per) = lo;
-			m.rest_hi.middleRows(e * m.n_per, m.n_per) = hi;
+			std::vector<AssemblyValues> values;
+			bs.evaluate_bases(nodes, values);
+			if (!is_bernstein(values, dim, m.order))
+				log_and_throw_error("Degenerate checks require a Bernstein displacement of order {} (element {})", m.order, e);
+			if (!unconstrained(bs))
+				log_and_throw_error("Degenerate checks require unconstrained node numbering (element {})", e);
+			ElementControlPoints &cp = m.control_points[e];
+			cp = bernstein_control_points(dim, bs, gbases[e], m.order);
 			// Trusted declarations assert exact equality of these Bernstein
 			// coefficients. Use one enclosure for the shared geometric value;
 			// independent Lagrange conversions need not produce equal bounds.
 			const auto &corner = m.corners[e];
-			if (corner.vertex >= 0)
-				for (const int near : corner.near_nodes)
-				{
-					m.rest_lo.row(e * m.n_per + near) = m.rest_lo.row(e * m.n_per + corner.vertex);
-					m.rest_hi.row(e * m.n_per + near) = m.rest_hi.row(e * m.n_per + corner.vertex);
-				}
+			if (corner.vertex < 0)
+				continue;
+			if (corner.vertex > dim)
+				log_and_throw_error("Element {}: degenerate corner at local node {}, not a vertex", e, corner.vertex);
+			for (const int near : corner.near_nodes)
+			{
+				if (near < 0 || near >= nodes.rows())
+					log_and_throw_error("Element {}: collapsed control point {} outside the element's {} nodes", e, near, nodes.rows());
+				cp.rest.row(near) = cp.rest.row(corner.vertex);
+				cp.rest_hi.row(near) = cp.rest_hi.row(corner.vertex);
+			}
 		}
 #else
 		log_and_throw_error("Enable the Miso library to allow the degenerate Jacobian check!");
@@ -530,76 +581,113 @@ namespace polyfem::utils
 #ifdef POLYFEM_WITH_MISO
 	namespace
 	{
-		/// The static check of every element of configuration @p u, in parallel
-		/// (each element is an independent search).
-		std::vector<validity::StaticResult> static_checks(
+		/// The control points the checks run on: the degenerate mesh's when
+		/// @p marked, else the given ones, else computed into @p storage.
+		const std::vector<ElementControlPoints> &checked_control_points(
 			const int dim,
 			const std::vector<basis::ElementBases> &bases,
 			const std::vector<basis::ElementBases> &gbases,
-			const Eigen::VectorXd &u,
-			const double threshold,
-			const unsigned max_depth,
-			const unsigned max_iter,
-			const Eigen::MatrixXd *rest)
+			const std::vector<ElementControlPoints> *control_points,
+			const DegenerateMesh *marked,
+			std::vector<ElementControlPoints> &storage)
 		{
-			const int order = control_point_order(bases, gbases);
-			check_supported(dim, order);
-			check_max_depth(max_depth);
-			const Eigen::MatrixXd &local_pts = control_point_nodes(dim, order);
-			const int n_per = local_pts.rows();
-			const int n_elem = static_cast<int>(bases.size());
-			// Rest and displacement go to the checks separately, so a rest
-			// computed here matches the cached one.
-			const Eigen::MatrixXd rest_here = rest ? Eigen::MatrixXd() : rest_nodes(dim, bases, gbases);
-			const Eigen::MatrixXd &r = rest ? *rest : rest_here;
-			const Eigen::MatrixXd d = displacement_nodes(dim, bases, gbases, u);
-
-			std::vector<validity::StaticResult> results(n_elem);
-			maybe_parallel_for(n_elem, [&](int start, int end, int /*thread_id*/) {
-				for (int e = start; e < end; ++e)
-					results[e] = validity::static_check(
-						dim, order, local_pts, r.middleRows(e * n_per, n_per), d.middleRows(e * n_per, n_per), threshold, max_depth, max_iter);
-			});
-			return results;
+			if (marked)
+				return marked->control_points;
+			if (control_points)
+				return *control_points;
+			storage = element_control_points(dim, bases, gbases);
+			return storage;
 		}
 
-		/// The DegenerateMesh @p m checked against the mesh (@p n_bases and
-		/// @p n_gbases elements, 0 when not given) and the dofs of @p u before
-		/// any check runs on it, so that a malformed mesh is refused before any
-		/// rounding region is entered.
-		void check_degenerate_mesh(const DegenerateMesh &m, const int dim, const size_t n_bases, const size_t n_gbases, const Eigen::VectorXd &u, const double threshold, const unsigned max_depth)
+		/// The control points of every element checked against the mesh (@p
+		/// n_bases and @p n_gbases elements, 0 when not given) and the dofs of
+		/// @p u before any check runs, so that malformed data is refused before
+		/// any rounding region is entered.
+		/// @return whether some element's displacement has to be evaluated
+		///         (ElementControlPoints::nodes empty), which needs the bases.
+		bool check_control_points(const int dim, const std::vector<ElementControlPoints> &cps, const size_t n_bases, const size_t n_gbases, const Eigen::VectorXd &u, const unsigned max_depth)
 		{
-			check_supported(dim, 3);
 			check_max_depth(max_depth);
-			if (m.dim != dim || m.n_per != (dim == 3 ? 20 : 10))
-				log_and_throw_error("Degenerate checks: the DegenerateMesh is not a cubic {}D mesh", dim);
-			const size_t n = m.corners.size();
-			const Eigen::Index rows = static_cast<Eigen::Index>(n * m.n_per);
+			const size_t n = cps.size();
 			if ((n_bases != 0 && n_bases != n) || (n_gbases != 0 && n_gbases != n))
-				log_and_throw_error("Degenerate checks: a DegenerateMesh of {} elements for a mesh of {}", n, n_bases != 0 ? n_bases : n_gbases);
-			if (m.rest_lo.rows() != rows || m.rest_hi.rows() != rows || m.rest_lo.cols() != dim || m.rest_hi.cols() != dim || m.dofs.size() != static_cast<size_t>(rows))
-				log_and_throw_error("Degenerate checks: the DegenerateMesh does not describe {} elements of {} control points", n, m.n_per);
-			for (const int dof : m.dofs)
-				if (dof < 0 || static_cast<Eigen::Index>(dof + 1) * dim > u.size())
-					log_and_throw_error("Degenerate checks: displacement dof {} outside a vector of {} entries", dof, u.size());
-			// A marked corner is a vertex of the simplex (local nodes 0 to dim)
-			// with at most dim collapsed control points, each the edge control
-			// point next to it (at v + (w - v) / 3 for another vertex w): with k
-			// of them, J at the corner has rank at most dim - k and det J
-			// vanishes there to order k, the known zero declared to miso.
-			const Eigen::MatrixXd &nodes = control_point_nodes(dim, 3);
+				log_and_throw_error("Jacobian check: control points of {} elements for a mesh of {}", n, n_bases != 0 ? n_bases : n_gbases);
+			bool evaluated = false;
 			for (size_t e = 0; e < n; ++e)
 			{
+				const ElementControlPoints &cp = cps[e];
+				check_supported(dim, cp.order);
+				const Eigen::Index n_per = control_point_nodes(dim, cp.order).rows();
+				if (cp.rest.rows() != n_per || cp.rest.cols() != dim || (cp.bernstein && (cp.rest_hi.rows() != n_per || cp.rest_hi.cols() != dim)))
+					log_and_throw_error("Jacobian check: element {} has {} x {} rest control points, not the {} x {} of its order {}", e, cp.rest.rows(), cp.rest.cols(), n_per, dim, cp.order);
+				if (cp.nodes.empty())
+				{
+					if (n_bases != n || n_gbases != n)
+						log_and_throw_error("Jacobian check: element {} needs its bases to evaluate the displacement", e);
+					evaluated = true;
+					continue;
+				}
+				if (cp.nodes.size() != static_cast<size_t>(n_per))
+					log_and_throw_error("Jacobian check: element {} names {} nodes for {} control points", e, cp.nodes.size(), n_per);
+				for (const int node : cp.nodes)
+					if (node < 0 || static_cast<Eigen::Index>(node + 1) * dim > u.size())
+						log_and_throw_error("Jacobian check: node {} of element {} outside a vector of {} entries", node, e, u.size());
+			}
+			return evaluated;
+		}
+
+		/// The displacement of every element's control points in @p u
+		/// (control_point_displacement), a matrix per element, in parallel:
+		/// evaluating the bases at the control points, where it is needed, is
+		/// most of a check's time. The bases are read only for such elements
+		/// (check_control_points).
+		std::vector<Eigen::MatrixXd> displacements(const int dim, const std::vector<ElementControlPoints> &cps, const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Eigen::VectorXd &u)
+		{
+			std::vector<Eigen::MatrixXd> d(cps.size());
+			maybe_parallel_for(cps.size(), [&](int start, int end, int /*thread_id*/) {
+				for (int e = start; e < end; ++e)
+					d[e] = cps[e].nodes.empty() ? control_point_displacement(dim, cps[e], bases[e], gbases[e], u) : copied_displacement(dim, cps[e], u);
+			});
+			return d;
+		}
+
+		/// The DegenerateMesh @p m checked before any search runs on it: its
+		/// dimension and order, Bernstein control points of that order for
+		/// every element, the corners' geometry, the threshold.
+		void check_degenerate_mesh(const DegenerateMesh &m, const int dim, const double threshold)
+		{
+			if (m.dim != dim)
+				log_and_throw_error("Degenerate checks: a {}D DegenerateMesh for a {}D mesh", m.dim, dim);
+			check_supported(dim, m.order);
+			const size_t n = m.corners.size();
+			if (m.control_points.size() != n)
+				log_and_throw_error("Degenerate checks: {} corner entries for the control points of {} elements", n, m.control_points.size());
+			// A marked corner is a vertex of the simplex (local nodes 0 to dim)
+			// with at most dim collapsed control points, each the edge control
+			// point next to it (at v + (w - v) / order for another vertex w):
+			// with k of them, J at the corner has rank at most dim - k and det J
+			// vanishes there to order k, the known zero declared to miso.
+			const Eigen::MatrixXd &nodes = control_point_nodes(dim, m.order);
+			for (size_t e = 0; e < n; ++e)
+			{
+				const ElementControlPoints &cp = m.control_points[e];
+				if (!cp.bernstein || cp.order != m.order || cp.nodes.empty())
+					log_and_throw_error("Degenerate checks: element {} has no Bernstein control points of order {} with their nodes", e, m.order);
 				const auto &c = m.corners[e];
 				if (c.vertex < 0)
+				{
+					if (!c.near_nodes.empty())
+						log_and_throw_error("Element {}: collapsed control points without a corner", e);
 					continue;
+				}
+				if (m.order < 2)
+					log_and_throw_error("Element {}: a degenerate corner on an element of order {}", e, m.order);
 				if (c.vertex > dim || c.near_nodes.size() > static_cast<size_t>(dim))
 					log_and_throw_error("Element {}: degenerate corner at local node {} with {} collapsed control points", e, c.vertex, c.near_nodes.size());
 				for (const int near : c.near_nodes)
 				{
-					if (near < 0 || near >= m.n_per || near == c.vertex || std::count(c.near_nodes.begin(), c.near_nodes.end(), near) != 1)
+					if (near < 0 || near >= nodes.rows() || near == c.vertex || std::count(c.near_nodes.begin(), c.near_nodes.end(), near) != 1)
 						log_and_throw_error("Element {}: collapsed control point {} is not a distinct local node", e, near);
-					const Eigen::RowVectorXd w = 3 * nodes.row(near) - 2 * nodes.row(c.vertex);
+					const Eigen::RowVectorXd w = m.order * nodes.row(near) - (m.order - 1) * nodes.row(c.vertex);
 					bool adjacent = false;
 					for (int v = 0; v <= dim; ++v)
 						adjacent = adjacent || (w - nodes.row(v)).cwiseAbs().maxCoeff() < 1e-12;
@@ -613,21 +701,12 @@ namespace polyfem::utils
 				log_and_throw_error("Degenerate checks compare det J with 0, not with the threshold {}: det J vanishes at a collapsed corner", threshold);
 		}
 
-		/// Displacement of every control point of @p m: row e * n_per + i is
-		/// dof dofs[e * n_per + i] of @p u, read as is.
-		Eigen::MatrixXd degenerate_displacement(const DegenerateMesh &m, const Eigen::VectorXd &u)
-		{
-			Eigen::MatrixXd d(m.dofs.size(), m.dim);
-			for (size_t k = 0; k < m.dofs.size(); ++k)
-				d.row(k) = u.segment(m.dofs[k] * m.dim, m.dim).transpose();
-			return d;
-		}
-
 		/// The collapse of every marked corner of @p m must hold in the
-		/// displacement @p d: each collapsed control point has the displacement
-		/// of its corner, entry by entry (the rest enclosures are already one,
-		/// make_degenerate_mesh), so that det J's known zero there is exact.
-		void require_collapse(const DegenerateMesh &m, const Eigen::MatrixXd &d)
+		/// displacements @p d (one matrix per element): each collapsed control
+		/// point has the displacement of its corner, entry by entry (the rest
+		/// enclosures are already one, make_degenerate_mesh), so that det J's
+		/// known zero there is exact.
+		void require_collapse(const DegenerateMesh &m, const std::vector<Eigen::MatrixXd> &d)
 		{
 			for (size_t e = 0; e < m.corners.size(); ++e)
 			{
@@ -635,78 +714,124 @@ namespace polyfem::utils
 				if (c.vertex < 0)
 					continue;
 				for (const int near : c.near_nodes)
-					if (!(d.row(e * m.n_per + near).array() == d.row(e * m.n_per + c.vertex).array()).all())
+					if (!(d[e].row(near).array() == d[e].row(c.vertex).array()).all())
 						log_and_throw_error("Element {}: the control point {} collapsed onto local vertex {} does not move with it", e, near, c.vertex);
 			}
 		}
 
-		/// The static check of every element of a DegenerateMesh in configuration
-		/// @p u, in parallel: the Bernstein control points, det J compared with 0,
-		/// the known zero of a marked corner declared to the search.
-		std::vector<validity::StaticResult> degenerate_static_checks(
-			const DegenerateMesh &m,
+		/// The known zero of element @p e declared to its search: the vertex
+		/// of its marked corner and the order of the zero (the number of
+		/// collapsed control points), or none (-1, 0).
+		std::pair<int, unsigned> known_zero(const DegenerateMesh *marked, const int e)
+		{
+			if (!marked || marked->corners[e].vertex < 0)
+				return {-1, 0};
+			return {marked->corners[e].vertex, static_cast<unsigned>(marked->corners[e].near_nodes.size())};
+		}
+
+		/// The static check of every element of configuration @p u, in parallel
+		/// (each element is an independent search), on the element's own
+		/// control points (Lagrange values or Bernstein coefficients), the
+		/// known zero of a marked corner declared.
+		std::vector<validity::StaticResult> static_checks(
 			const int dim,
-			const size_t n_bases,
-			const size_t n_gbases,
+			const std::vector<basis::ElementBases> &bases,
+			const std::vector<basis::ElementBases> &gbases,
 			const Eigen::VectorXd &u,
 			const double threshold,
 			const unsigned max_depth,
-			const unsigned max_iter)
+			const unsigned max_iter,
+			const std::vector<ElementControlPoints> *control_points,
+			const DegenerateMesh *degenerate)
 		{
-			check_degenerate_mesh(m, dim, n_bases, n_gbases, u, threshold, max_depth);
-			const Eigen::MatrixXd d = degenerate_displacement(m, u);
-			require_collapse(m, d);
-			const Eigen::MatrixXd &local_pts = control_point_nodes(dim, 3);
-			const int n_per = m.n_per;
-			const int n_elem = static_cast<int>(m.corners.size());
+			const DegenerateMesh *marked = degenerate && !degenerate->empty() ? degenerate : nullptr;
+			if (marked)
+				check_degenerate_mesh(*marked, dim, threshold);
+			std::vector<ElementControlPoints> storage;
+			const std::vector<ElementControlPoints> &cps = checked_control_points(dim, bases, gbases, control_points, marked, storage);
+			check_control_points(dim, cps, bases.size(), gbases.size(), u, max_depth);
+			const std::vector<Eigen::MatrixXd> d = displacements(dim, cps, bases, gbases, u);
+			if (marked)
+				require_collapse(*marked, d);
+
+			const int n_elem = static_cast<int>(cps.size());
 			std::vector<validity::StaticResult> results(n_elem);
 			maybe_parallel_for(n_elem, [&](int start, int end, int /*thread_id*/) {
 				for (int e = start; e < end; ++e)
 				{
-					const DegenerateCorner &c = m.corners[e];
-					results[e] = validity::static_check_bernstein(
-						dim, local_pts, m.rest_lo.middleRows(e * n_per, n_per), m.rest_hi.middleRows(e * n_per, n_per), d.middleRows(e * n_per, n_per),
-						c.vertex, static_cast<unsigned>(c.near_nodes.size()), max_depth, max_iter);
+					const ElementControlPoints &cp = cps[e];
+					const Eigen::MatrixXd &nodes = control_point_nodes(dim, cp.order);
+					const auto [vertex, zero_order] = known_zero(marked, e);
+					results[e] = cp.bernstein
+									 ? validity::static_check_bernstein(dim, cp.order, nodes, cp.rest, cp.rest_hi, d[e], threshold, vertex, zero_order, max_depth, max_iter)
+									 : validity::static_check(dim, cp.order, nodes, cp.rest, d[e], threshold, max_depth, max_iter);
 				}
 			});
 			return results;
 		}
 
-		/// The continuous check of every element of a DegenerateMesh over the
-		/// step @p u1 -> @p u2 (widened as in max_time_step), in parallel.
-		std::vector<validity::ContinuousResult> degenerate_continuous_checks(
-			const DegenerateMesh &m,
+		/// The continuous check of every element over the step @p u1 -> @p u2,
+		/// in parallel, on the element's own control points as static_checks.
+		std::vector<validity::ContinuousResult> continuous_checks(
 			const int dim,
-			const size_t n_bases,
-			const size_t n_gbases,
+			const std::vector<basis::ElementBases> &bases,
+			const std::vector<basis::ElementBases> &gbases,
 			const Eigen::VectorXd &u1,
 			const Eigen::VectorXd &u2,
 			const double precision,
 			const double threshold,
 			const unsigned max_depth,
-			const unsigned max_iter)
+			const unsigned max_iter,
+			const std::vector<ElementControlPoints> *control_points,
+			const DegenerateMesh *degenerate)
 		{
-			check_degenerate_mesh(m, dim, n_bases, n_gbases, u1, threshold, max_depth);
+			const DegenerateMesh *marked = degenerate && !degenerate->empty() ? degenerate : nullptr;
+			if (marked)
+				check_degenerate_mesh(*marked, dim, threshold);
+			std::vector<ElementControlPoints> storage;
+			const std::vector<ElementControlPoints> &cps = checked_control_points(dim, bases, gbases, control_points, marked, storage);
+			const bool evaluated = check_control_points(dim, cps, bases.size(), gbases.size(), u1, max_depth);
 			if (u2.size() != u1.size())
-				log_and_throw_error("Degenerate checks: the step's endpoints have {} and {} entries", u1.size(), u2.size());
-			const Eigen::MatrixXd d1_pt = degenerate_displacement(m, u1);
-			const Eigen::MatrixXd d2_pt = degenerate_displacement(m, u2);
-			require_collapse(m, d1_pt);
-			require_collapse(m, d2_pt);
-			const auto [d1_lo, d1_hi] = fatten(d1_pt, 1);
-			const auto [d2_lo, d2_hi] = fatten(d2_pt, 2);
-			const Eigen::MatrixXd &local_pts = control_point_nodes(dim, 3);
-			const int n_per = m.n_per;
-			const int n_elem = static_cast<int>(m.corners.size());
+				log_and_throw_error("Continuous Jacobian check: the step's endpoints have {} and {} entries", u1.size(), u2.size());
+			if (evaluated)
+			{
+				static std::once_flag warned;
+				std::call_once(warned, [] {
+					logger().warn("Continuous Jacobian check: the displacement is evaluated at the control points rather than "
+								  "read from the solver's vector (geometry of higher order than the displacement, or a basis "
+								  "neither nodal nor Bernstein), so the certificate does not strictly cover the rounding of the step");
+				});
+			}
+			const std::vector<Eigen::MatrixXd> d1 = displacements(dim, cps, bases, gbases, u1);
+			const std::vector<Eigen::MatrixXd> d2 = displacements(dim, cps, bases, gbases, u2);
+			if (marked)
+			{
+				require_collapse(*marked, d1);
+				require_collapse(*marked, d2);
+			}
+
+			const int n_elem = static_cast<int>(cps.size());
 			std::vector<validity::ContinuousResult> results(n_elem);
 			maybe_parallel_for(n_elem, [&](int start, int end, int /*thread_id*/) {
 				for (int e = start; e < end; ++e)
 				{
-					const auto rows = [&](const Eigen::MatrixXd &x) { return Eigen::MatrixXd(x.middleRows(e * n_per, n_per)); };
-					const DegenerateCorner &c = m.corners[e];
-					results[e] = validity::continuous_check_bernstein(
-						dim, local_pts, rows(m.rest_lo), rows(m.rest_hi), rows(d1_lo), rows(d1_hi), rows(d2_lo), rows(d2_hi),
-						c.vertex, static_cast<unsigned>(c.near_nodes.size()), precision, max_depth, max_iter);
+					const ElementControlPoints &cp = cps[e];
+					const Eigen::MatrixXd &nodes = control_point_nodes(dim, cp.order);
+					// Erratum (hocgv-miso fix.pdf), steps 2-3, on the solver's own vector:
+					// u2 = u1 + T dx was computed with one rounding (step_along in
+					// polysolve), so one representable value on each side contains the
+					// exact endpoint, and one more on both endpoints covers any correctly
+					// rounded point in between, which is what the solver takes once the
+					// step is capped. The rest goes in as the control points hold it:
+					// Bernstein coefficients as an enclosure, Lagrange values as
+					// eval_geom_mapping computed them (exact at the geometry's own nodes,
+					// rounded at the other control points).
+					const auto [d1_lo, d1_hi] = fatten(d1[e], 1);
+					const auto [d2_lo, d2_hi] = fatten(d2[e], 2);
+					const auto [vertex, zero_order] = known_zero(marked, e);
+					results[e] = cp.bernstein
+									 ? validity::continuous_check_bernstein(dim, cp.order, nodes, cp.rest, cp.rest_hi, d1_lo, d1_hi, d2_lo, d2_hi, threshold, vertex, zero_order, precision, max_depth, max_iter)
+									 : validity::continuous_check(dim, cp.order, nodes, cp.rest, d1_lo, d1_hi, d2_lo, d2_hi, threshold, precision, max_depth, max_iter);
 				}
 			});
 			return results;
@@ -723,14 +848,12 @@ namespace polyfem::utils
 		const Eigen::VectorXd &u,
 		const unsigned max_depth,
 		const unsigned max_iter,
-		const Eigen::MatrixXd *rest,
+		const std::vector<ElementControlPoints> *control_points,
 		const DegenerateMesh *degenerate)
 	{
 		std::vector<int> invalidList;
 #ifdef POLYFEM_WITH_MISO
-		const auto results = degenerate && !degenerate->empty()
-								 ? degenerate_static_checks(*degenerate, dim, bases.size(), gbases.size(), u, 0., max_depth, max_iter)
-								 : static_checks(dim, bases, gbases, u, 0., max_depth, max_iter, rest);
+		const auto results = static_checks(dim, bases, gbases, u, 0., max_depth, max_iter, control_points, degenerate);
 		int gave_up = 0;
 		for (int e = 0; e < (int)results.size(); ++e)
 		{
@@ -755,13 +878,11 @@ namespace polyfem::utils
 		const double threshold,
 		const unsigned max_depth,
 		const unsigned max_iter,
-		const Eigen::MatrixXd *rest,
+		const std::vector<ElementControlPoints> *control_points,
 		const DegenerateMesh *degenerate)
 	{
 #ifdef POLYFEM_WITH_MISO
-		const auto results = degenerate && !degenerate->empty()
-								 ? degenerate_static_checks(*degenerate, dim, bases.size(), gbases.size(), u, threshold, max_depth, max_iter)
-								 : static_checks(dim, bases, gbases, u, threshold, max_depth, max_iter, rest);
+		const auto results = static_checks(dim, bases, gbases, u, threshold, max_depth, max_iter, control_points, degenerate);
 		for (int e = 0; e < (int)results.size(); ++e)
 		{
 			if (!results[e].invalid)
@@ -782,21 +903,27 @@ namespace polyfem::utils
 #endif
 	}
 
-	StaticJacobianStatus check_cubic_tet_static(
+	StaticJacobianStatus check_element_static(
 		const Eigen::MatrixXd &rest, const Eigen::MatrixXd &displacement,
 		const double threshold, const unsigned max_iter)
 	{
 #ifdef POLYFEM_WITH_MISO
-		if (rest.rows() != 20 || rest.cols() != 3 || displacement.rows() != 20 || displacement.cols() != 3)
-			log_and_throw_error("check_cubic_tet_static: 20 x 3 rest and displacement matrices expected, got {} x {} and {} x {}", rest.rows(), rest.cols(), displacement.rows(), displacement.cols());
+		const int dim = rest.cols();
+		int order = 0;
+		if (dim == 2 || dim == 3)
+			for (int p = 1; p <= 4 && order == 0; ++p)
+				if (control_point_nodes(dim, p).rows() == rest.rows())
+					order = p;
+		if (order == 0 || displacement.rows() != rest.rows() || displacement.cols() != dim)
+			log_and_throw_error("check_element_static: the {} x {} rest and {} x {} displacement matrices are not the nodes of a triangle or tetrahedron of order 1 to 4", rest.rows(), rest.cols(), displacement.rows(), displacement.cols());
 		const validity::StaticResult result = validity::static_check(
-			3, 3, control_point_nodes(3, 3), rest, displacement, threshold, conservative_default_max_depth, max_iter);
+			dim, order, control_point_nodes(dim, order), rest, displacement, threshold, conservative_default_max_depth, max_iter);
 		const StaticJacobianStatus status = result.gave_up ? StaticJacobianStatus::Inconclusive
 											: result.invalid ? StaticJacobianStatus::Invalid
 															 : StaticJacobianStatus::Valid;
 		return status;
 #else
-		log_and_throw_error("Enable the Miso library to allow the cubic tetrahedron static check!");
+		log_and_throw_error("Enable the Miso library to allow the static element check!");
 #endif
 	}
 
@@ -810,58 +937,11 @@ namespace polyfem::utils
 		double threshold,
 		const unsigned max_depth,
 		const unsigned max_iter,
-		const Eigen::MatrixXd *rest,
+		const std::vector<ElementControlPoints> *control_points,
 		const DegenerateMesh *degenerate)
 	{
 #ifdef POLYFEM_WITH_MISO
-		const bool marked = degenerate && !degenerate->empty();
-		const int order = marked ? 3 : control_point_order(bases, gbases);
-		std::vector<validity::ContinuousResult> results;
-		if (marked)
-			results = degenerate_continuous_checks(*degenerate, dim, bases.size(), gbases.size(), u1, u2, precision, threshold, max_depth, max_iter);
-		else
-		{
-			check_supported(dim, order);
-			check_max_depth(max_depth);
-			const Eigen::MatrixXd &local_pts = control_point_nodes(dim, order);
-			const int n_per = local_pts.rows();
-			const int n_elem = static_cast<int>(bases.size());
-			// As in is_valid(): rest and displacement separately.
-			const Eigen::MatrixXd rest_here = rest ? Eigen::MatrixXd() : rest_nodes(dim, bases, gbases);
-			const Eigen::MatrixXd &r = rest ? *rest : rest_here;
-			bool exact = true;
-			const Eigen::MatrixXd d1_pt = displacement_nodes(dim, bases, gbases, u1, &exact);
-			const Eigen::MatrixXd d2_pt = displacement_nodes(dim, bases, gbases, u2);
-			if (!exact)
-			{
-				static std::once_flag warned;
-				std::call_once(warned, [] {
-					logger().warn("Continuous Jacobian check: the displacement is evaluated at the control points rather than "
-								  "read from the solver's vector (geometry of higher order than the displacement, or a "
-								  "non-conforming basis), so the certificate does not strictly cover the rounding of the step");
-				});
-			}
-
-			// Erratum (hocgv-miso fix.pdf), steps 2-3, on the solver's own vector:
-			// u2 = u1 + T dx was computed with one rounding (step_along in
-			// polysolve), so one representable value on each side contains the
-			// exact endpoint, and one more on both endpoints covers any correctly
-			// rounded point in between, which is what the solver takes once the
-			// step is capped. The rest positions are exact data for the problem.
-			const auto [d1_lo, d1_hi] = fatten(d1_pt, 1);
-			const auto [d2_lo, d2_hi] = fatten(d2_pt, 2);
-
-			results.resize(n_elem);
-			maybe_parallel_for(n_elem, [&](int start, int end, int /*thread_id*/) {
-				for (int e = start; e < end; ++e)
-				{
-					const auto rows = [&](const Eigen::MatrixXd &m) { return Eigen::MatrixXd(m.middleRows(e * n_per, n_per)); };
-					results[e] = validity::continuous_check(
-						dim, order, local_pts, rows(r), rows(d1_lo), rows(d1_hi), rows(d2_lo), rows(d2_hi),
-						threshold, precision, max_depth, max_iter);
-				}
-			});
-		}
+		const std::vector<validity::ContinuousResult> results = continuous_checks(dim, bases, gbases, u1, u2, precision, threshold, max_depth, max_iter, control_points, degenerate);
 		const int n_elem = static_cast<int>(results.size());
 
 		double step = 1.0;

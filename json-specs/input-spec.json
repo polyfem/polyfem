@@ -1745,7 +1745,7 @@
         "pointer": "/solver/advanced/degenerate_edges",
         "type": "string",
         "default": "",
-        "doc": "File of directed edges, one pair of zero-based input mesh point rows per line: an element corner and the control point next to it on an incident edge, collapsed onto it. Requires check_inversion = \"Conservative\" and cubic Bernstein elements (one collapsed control point per corner for triangles, one or two for tetrahedra; the collapse must hold throughout the simulation). The check then declares the zero of det J at each collapsed corner to their search, which certifies det J > 0 on the rest of the element (jacobian_threshold must be 0). The energy is then integrated without corner points (use_corner_quadrature is false), since det J is 0 at a collapsed corner."
+        "doc": "File of directed edges, one pair of zero-based input mesh point rows per line: an element corner and the control point next to it on an incident edge, collapsed onto it. Requires check_inversion = \"Conservative\" and Bernstein elements of one order, at least 2 (one collapsed control point per corner for triangles, one or two for tetrahedra; the collapse must hold throughout the simulation). The check then declares the zero of det J at each collapsed corner to their search, which certifies det J > 0 on the rest of the element (jacobian_threshold must be 0). The energy is then integrated without corner points (use_corner_quadrature is false), since det J is 0 at a collapsed corner."
     },
     {
         "pointer": "/solver/advanced/conservative_max_iter",

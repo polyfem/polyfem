@@ -1,45 +1,68 @@
 #include <polyfem/autogen/auto_p_bases.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 
-#include <array>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
+/// Reads from standard input the Jacobian threshold, the iteration limit, the dimension (2 or
+/// 3) and the node count of one simplex element (3, 6, 10 or 15 for a triangle, 4, 10, 20 or 35
+/// for a tetrahedron: the order follows), then one line per node: its lattice coordinates
+/// (the reference coordinates times the order, integers) followed by its rest position, its
+/// displacement at an accepted step and at the rejected one. Runs the static check on both
+/// steps and confirms the transition from a valid to an invalid element.
 int main()
 {
 	using polyfem::utils::StaticJacobianStatus;
 
 	double threshold;
 	unsigned max_iter;
-	if (!(std::cin >> threshold >> max_iter) || !std::isfinite(threshold) || max_iter == 0)
+	int dim, n_nodes;
+	if (!(std::cin >> threshold >> max_iter >> dim >> n_nodes) || !std::isfinite(threshold) || max_iter == 0 || (dim != 2 && dim != 3))
 	{
-		std::cerr << "Expected a finite Jacobian threshold and a positive iteration limit.\n";
+		std::cerr << "Expected a finite Jacobian threshold, a positive iteration limit, the dimension 2 or 3 and the node count.\n";
 		return 2;
 	}
 
 	Eigen::MatrixXd points;
-	polyfem::autogen::p_nodes_3d(3, points);
-	Eigen::MatrixXd rest(20, 3), accepted(20, 3), rejected(20, 3);
-	std::array<bool, 20> seen{};
-	for (int i = 0; i < 20; ++i)
+	int order = 0;
+	for (int p = 1; p <= 4 && order == 0; ++p)
 	{
-		Eigen::RowVector3i lattice;
-		if (!(std::cin >> lattice(0) >> lattice(1) >> lattice(2)))
-		{
-			std::cerr << "Missing cubic tetrahedron node.\n";
-			return 2;
-		}
+		if (dim == 3)
+			polyfem::autogen::p_nodes_3d(p, points);
+		else
+			polyfem::autogen::p_nodes_2d(p, points);
+		if (points.rows() == n_nodes)
+			order = p;
+	}
+	if (order == 0)
+	{
+		std::cerr << "The node count " << n_nodes << " is not that of a " << dim << "D simplex of order 1 to 4.\n";
+		return 2;
+	}
+
+	Eigen::MatrixXd rest(n_nodes, dim), accepted(n_nodes, dim), rejected(n_nodes, dim);
+	std::vector<bool> seen(n_nodes, false);
+	for (int i = 0; i < n_nodes; ++i)
+	{
+		Eigen::RowVectorXi lattice(dim);
+		for (int d = 0; d < dim; ++d)
+			if (!(std::cin >> lattice(d)))
+			{
+				std::cerr << "Missing node of the order " << order << " simplex.\n";
+				return 2;
+			}
 		int row = 0;
-		while (row < points.rows() && (3 * points.row(row)).array().round().cast<int>().matrix() != lattice)
+		while (row < points.rows() && (order * points.row(row)).array().round().cast<int>().matrix() != lattice)
 			++row;
 		if (row == points.rows() || seen[row])
 		{
-			std::cerr << "Unexpected or duplicate cubic tetrahedron node.\n";
+			std::cerr << "Unexpected or duplicate node of the order " << order << " simplex.\n";
 			return 2;
 		}
 		seen[row] = true;
 		for (auto *matrix : {&rest, &accepted, &rejected})
-			for (int d = 0; d < 3; ++d)
+			for (int d = 0; d < dim; ++d)
 				if (!(std::cin >> (*matrix)(row, d)) || !std::isfinite((*matrix)(row, d)))
 				{
 					std::cerr << "Expected finite rest and displacement coordinates.\n";
@@ -48,7 +71,7 @@ int main()
 	}
 
 	const auto check = [&](const char *label, const Eigen::MatrixXd &displacement) {
-		const auto status = polyfem::utils::check_cubic_tet_static(rest, displacement, threshold, max_iter);
+		const auto status = polyfem::utils::check_element_static(rest, displacement, threshold, max_iter);
 		std::cout << label << ": ";
 		if (status == StaticJacobianStatus::Valid)
 			std::cout << "valid\n";

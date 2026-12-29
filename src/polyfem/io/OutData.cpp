@@ -3030,7 +3030,10 @@ namespace polyfem::io
 		// the solver: zero at the marked corner is allowed, inversion is not.
 		if (degenerate && !degenerate->empty())
 		{
-			const int n_nodes = *std::max_element(degenerate->dofs.begin(), degenerate->dofs.end()) + 1;
+			int n_nodes = 0;
+			for (const auto &cp : degenerate->control_points)
+				for (const int node : cp.nodes)
+					n_nodes = std::max(n_nodes, node + 1);
 			const Eigen::VectorXd zero = Eigen::VectorXd::Zero(n_nodes * degenerate->dim);
 			const auto [valid, id] = utils::is_valid(
 				degenerate->dim, {}, gbases, zero, 0, utils::conservative_default_max_depth, utils::conservative_default_max_iter, nullptr, degenerate);

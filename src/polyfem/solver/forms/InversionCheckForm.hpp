@@ -64,7 +64,9 @@ namespace polyfem::solver
 		const unsigned max_depth_;
 		const unsigned max_iter_;
 
-		Eigen::MatrixXd rest_nodes_;
+		/// The control points of every element (utils::element_control_points), computed once:
+		/// the checks read the displacement from the solver's vector at their nodes.
+		std::vector<utils::ElementControlPoints> control_points_;
 		std::shared_ptr<const utils::DegenerateMesh> degenerate_;
 		mutable bool rest_validated_ = false;
 

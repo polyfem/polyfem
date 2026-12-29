@@ -19,7 +19,7 @@ namespace polyfem::solver
 		: n_bases_(n_bases), bases_(bases), geom_bases_(geom_bases), is_volume_(is_volume),
 		  jacobian_threshold_(jacobian_threshold), max_depth_(max_depth), max_iter_(max_iter)
 	{
-		rest_nodes_ = utils::rest_nodes(dim(), bases_, geom_bases_);
+		control_points_ = utils::element_control_points(dim(), bases_, geom_bases_);
 	}
 
 	void InversionCheckForm::set_degenerate(std::shared_ptr<const utils::DegenerateMesh> degenerate)
@@ -34,7 +34,7 @@ namespace polyfem::solver
 			return;
 		const auto [isvalid, id] = is_valid(
 			dim(), bases_, geom_bases_, Eigen::VectorXd::Zero(n_bases_ * dim()),
-			jacobian_threshold_, max_depth_, max_iter_, &rest_nodes_, degenerate_.get());
+			jacobian_threshold_, max_depth_, max_iter_, &control_points_, degenerate_.get());
 		if (!isvalid)
 			log_and_throw_error("Initial state has inverted elements (element {})!", id);
 		rest_validated_ = true;
@@ -53,7 +53,7 @@ namespace polyfem::solver
 		{
 			POLYFEM_SCOPED_TIMER("Transient Jacobian Check", check_time);
 			std::tie(step, id, invalid_step) = max_time_step(
-				dim(), bases_, geom_bases_, x0, x1, precision, jacobian_threshold_, max_depth_, max_iter_, &rest_nodes_, degenerate_.get());
+				dim(), bases_, geom_bases_, x0, x1, precision, jacobian_threshold_, max_depth_, max_iter_, &control_points_, degenerate_.get());
 		}
 		check_time_ += check_time;
 		++check_calls_;
@@ -75,7 +75,7 @@ namespace polyfem::solver
 		// Whole configurations (the augmented Lagrangian solver's projections).
 		validate_rest();
 		const auto [isvalid, id] = is_valid(
-			dim(), bases_, geom_bases_, x1, jacobian_threshold_, max_depth_, max_iter_, &rest_nodes_, degenerate_.get());
+			dim(), bases_, geom_bases_, x1, jacobian_threshold_, max_depth_, max_iter_, &control_points_, degenerate_.get());
 		return isvalid;
 	}
 
