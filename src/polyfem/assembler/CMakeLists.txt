@@ -84,6 +84,8 @@ set(SOURCES
 	ViscousDamping.hpp
 	AMIPSEnergy.cpp
 	AMIPSEnergy.hpp
+	JensenIsometricEnergy.cpp
+	JensenIsometricEnergy.hpp
 	IsochoricNeoHookean.cpp
 	IsochoricNeoHookean.hpp
 	PressureAssembler.cpp

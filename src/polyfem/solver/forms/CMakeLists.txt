@@ -2,6 +2,10 @@ set(SOURCES
 	Form.hpp
 	StackedForm.hpp
 	StackedForm.cpp
+	BernsteinValidityForm.hpp
+	BernsteinValidityForm.cpp
+	BernsteinIsometricForm.hpp
+	BernsteinIsometricForm.cpp
 	BodyForm.hpp
 	BodyForm.cpp
 	ElasticForm.hpp

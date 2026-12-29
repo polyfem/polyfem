@@ -23,6 +23,10 @@ namespace polyfem
 						ScopedThreadLimit limit(n_threads);
 						func(t * size / n_threads,
 							 (t + 1) == n_threads ? size : (t + 1) * size / n_threads, t);
+#ifdef EIGEN_USE_MKL_ALL
+						// MKL keeps buffers per thread; on Windows they outlive the thread unless released here
+						mkl_thread_free_buffers();
+#endif
 					});
 				}
 				std::for_each(threads.begin(), threads.end(), [](std::thread &x) { x.join(); });

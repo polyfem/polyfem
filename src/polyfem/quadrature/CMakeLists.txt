@@ -1,4 +1,6 @@
 set(QUAD_SOURCES
+	ConicalProductQuadrature.cpp
+	ConicalProductQuadrature.hpp
 	HexQuadrature.cpp
 	HexQuadrature.hpp
 	LineQuadrature.cpp
