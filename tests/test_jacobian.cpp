@@ -31,16 +31,18 @@ using namespace polyfem::autogen;
 
 namespace
 {
-	/// Deformed control points (rest + displacement) at the nodes of order
-	/// max(displacement, geometry), as the checks see them.
-	Eigen::MatrixXd deformed_nodes(const int dim, const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Eigen::VectorXd &u)
+	/// The displacement of every element's control points (control_point_displacement),
+	/// stacked: one block of rows per element, as the checks see them.
+	Eigen::MatrixXd stacked_displacement(const int dim, const std::vector<ElementControlPoints> &control_points, const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Eigen::VectorXd &u)
 	{
-		return rest_nodes(dim, bases, gbases) + displacement_nodes(dim, bases, gbases, u);
-	}
-
-	Eigen::MatrixXd deformed_nodes(const int dim, const basis::ElementBases &basis, const basis::ElementBases &gbasis, const Eigen::VectorXd &u)
-	{
-		return deformed_nodes(dim, std::vector<basis::ElementBases>{basis}, std::vector<basis::ElementBases>{gbasis}, u);
+		Eigen::MatrixXd result(0, dim);
+		for (size_t e = 0; e < control_points.size(); ++e)
+		{
+			const Eigen::MatrixXd d = control_point_displacement(dim, control_points[e], bases[e], gbases[e], u);
+			result.conservativeResize(result.rows() + d.rows(), dim);
+			result.bottomRows(d.rows()) = d;
+		}
+		return result;
 	}
 } // namespace
 namespace
@@ -325,14 +327,18 @@ TEST_CASE("jacobian-fattening-covers-taken-step", "[jacobian]")
 			const int ndof = debug.n_bases * dim;
 			const Eigen::VectorXd zero = Eigen::VectorXd::Zero(ndof);
 
-			const Eigen::MatrixXd rest = rest_nodes(dim, bases, gbases);
+			const std::vector<ElementControlPoints> control_points = element_control_points(dim, bases, gbases);
 
 			// Rest position of each node, to build cancelling displacements.
 			Eigen::VectorXd rest_dof = zero;
-			const int n_per = rest.rows() / bases.size();
 			for (int e = 0; e < (int)bases.size(); ++e)
-				for (int k = 0; k < n_per; ++k)
-					rest_dof.segment(bases[e].bases[k].global()[0].index * dim, dim) = rest.row(e * n_per + k).transpose();
+			{
+				// Same-order conforming elements: each displacement the check
+				// receives is an entry of the solver's vector, not computed.
+				REQUIRE(!control_points[e].nodes.empty());
+				for (int k = 0; k < (int)control_points[e].nodes.size(); ++k)
+					rest_dof.segment(control_points[e].nodes[k] * dim, dim) = control_points[e].rest.row(k).transpose();
+			}
 
 			long covered = 0, missed_unfattened = 0, total = 0;
 			for (int trial = 0; trial < 20; ++trial)
@@ -355,13 +361,9 @@ TEST_CASE("jacobian-fattening-covers-taken-step", "[jacobian]")
 				const double s = polysolve::product_rounded_down(T, t);
 				const Eigen::VectorXd xs = polysolve::step_along(x0, s, dx);
 
-				// Same-order conforming elements: each displacement the check
-				// receives is an entry of the solver's vector, not computed.
-				bool exact = false;
-				const Eigen::MatrixXd cp0 = displacement_nodes(dim, bases, gbases, x0, &exact);
-				REQUIRE(exact);
-				const Eigen::MatrixXd cp1 = displacement_nodes(dim, bases, gbases, x1);
-				const Eigen::MatrixXd cps = displacement_nodes(dim, bases, gbases, xs);
+				const Eigen::MatrixXd cp0 = stacked_displacement(dim, control_points, bases, gbases, x0);
+				const Eigen::MatrixXd cp1 = stacked_displacement(dim, control_points, bases, gbases, x1);
+				const Eigen::MatrixXd cps = stacked_displacement(dim, control_points, bases, gbases, xs);
 				const auto [lo0, hi0] = fatten(cp0, 1);
 				const auto [lo1, hi1] = fatten(cp1, 2);
 
@@ -520,8 +522,10 @@ TEST_CASE("jacobian-is-valid-thread-independent", "[jacobian]")
 
 namespace
 {
-	/// One Lagrange simplex of this order with nodes @p nodes (polyfem node order).
-	polyfem::basis::ElementBases make_lagrange_simplex_basis(const int dim, const int order, const Eigen::MatrixXd &nodes, const int global_offset = 0)
+	/// One simplex element of this order with control points @p nodes (polyfem node
+	/// order, one row per node, global index = offset + local index): Lagrange values
+	/// or, with @p bernstein, Bernstein coefficients.
+	polyfem::basis::ElementBases make_simplex_basis(const int dim, const int order, const Eigen::MatrixXd &nodes, const bool bernstein, const int global_offset = 0)
 	{
 		polyfem::basis::ElementBases element;
 		element.bases.resize(nodes.rows());
@@ -529,20 +533,25 @@ namespace
 		{
 			polyfem::RowVectorNd node = nodes.row(i);
 			element.bases[i].init(order, global_offset + i, i, node);
-			element.bases[i].set_basis([dim, order, i](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) {
+			element.bases[i].set_basis([dim, order, i, bernstein](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) {
 				if (dim == 2)
-					polyfem::autogen::p_basis_value_2d(false, order, i, uv, val);
+					polyfem::autogen::p_basis_value_2d(bernstein, order, i, uv, val);
 				else
-					polyfem::autogen::p_basis_value_3d(false, order, i, uv, val);
+					polyfem::autogen::p_basis_value_3d(bernstein, order, i, uv, val);
 			});
-			element.bases[i].set_grad([dim, order, i](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) {
+			element.bases[i].set_grad([dim, order, i, bernstein](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) {
 				if (dim == 2)
-					polyfem::autogen::p_grad_basis_value_2d(false, order, i, uv, val);
+					polyfem::autogen::p_grad_basis_value_2d(bernstein, order, i, uv, val);
 				else
-					polyfem::autogen::p_grad_basis_value_3d(false, order, i, uv, val);
+					polyfem::autogen::p_grad_basis_value_3d(bernstein, order, i, uv, val);
 			});
 		}
 		return element;
+	}
+
+	polyfem::basis::ElementBases make_lagrange_simplex_basis(const int dim, const int order, const Eigen::MatrixXd &nodes, const int global_offset = 0)
+	{
+		return make_simplex_basis(dim, order, nodes, false, global_offset);
 	}
 
 	polyfem::basis::ElementBases make_linear_simplex_basis(
@@ -572,50 +581,40 @@ namespace
 
 namespace
 {
-	// One cubic Bernstein simplex with control points @p cp (polyfem node order).
-	polyfem::basis::ElementBases bernstein_p3_basis(const Eigen::MatrixXd &cp)
+	// One Bernstein simplex of this order with control points @p cp (polyfem node order).
+	polyfem::basis::ElementBases bernstein_simplex_basis(const int order, const Eigen::MatrixXd &cp)
 	{
-		const int dim = cp.cols();
-		const int n = dim == 3 ? 20 : 10;
-		polyfem::basis::ElementBases result;
-		result.bases.resize(n);
-		for (int i = 0; i < n; ++i)
-		{
-			result.bases[i].init(3, i, i, cp.row(i));
-			result.bases[i].set_basis([i, dim](const Eigen::MatrixXd &uv, Eigen::MatrixXd &v) {
-				if (dim == 3)
-					polyfem::autogen::p_basis_value_3d(true, 3, i, uv, v);
-				else
-					polyfem::autogen::p_basis_value_2d(true, 3, i, uv, v);
-			});
-			result.bases[i].set_grad([i, dim](const Eigen::MatrixXd &uv, Eigen::MatrixXd &v) {
-				if (dim == 3)
-					polyfem::autogen::p_grad_basis_value_3d(true, 3, i, uv, v);
-				else
-					polyfem::autogen::p_grad_basis_value_2d(true, 3, i, uv, v);
-			});
-		}
-		return result;
+		return make_simplex_basis(cp.cols(), order, cp, true);
 	}
 
-	Eigen::MatrixXd p3_nodes(const int dim)
+	// The displacement vector @p u of n nodes in dim dimensions as one row per node.
+	Eigen::MatrixXd as_rows(const Eigen::VectorXd &u, const int n, const int dim)
+	{
+		Eigen::MatrixXd rows(n, dim);
+		for (int i = 0; i < n; ++i)
+			rows.row(i) = u.segment(i * dim, dim).transpose();
+		return rows;
+	}
+
+	// The reference nodes of a simplex of this order (polyfem node order).
+	Eigen::MatrixXd simplex_nodes(const int dim, const int order)
 	{
 		Eigen::MatrixXd x;
 		if (dim == 3)
-			polyfem::autogen::p_nodes_3d(3, x);
+			polyfem::autogen::p_nodes_3d(order, x);
 		else
-			polyfem::autogen::p_nodes_2d(3, x);
+			polyfem::autogen::p_nodes_2d(order, x);
 		return x;
 	}
 
-	// Index of the P3 node at v + (w - v) / 3, with v, w vertex indices.
-	int near_node(const int dim, const int v, const int w)
+	// Index of the node of this order at v + (w - v) / order, with v, w vertex indices.
+	int near_node(const int dim, const int order, const int v, const int w)
 	{
-		const Eigen::MatrixXd x = p3_nodes(dim);
+		const Eigen::MatrixXd x = simplex_nodes(dim, order);
 		Eigen::MatrixXd ref = Eigen::MatrixXd::Zero(dim + 1, dim);
 		for (int k = 1; k <= dim; ++k)
 			ref(k, k - 1) = 1;
-		const Eigen::RowVectorXd q = ref.row(v) + (ref.row(w) - ref.row(v)) / 3.;
+		const Eigen::RowVectorXd q = ref.row(v) + (ref.row(w) - ref.row(v)) / order;
 		for (int i = 0; i < x.rows(); ++i)
 			if ((x.row(i) - q).cwiseAbs().maxCoeff() < 1e-12)
 				return i;
@@ -639,113 +638,132 @@ namespace
 
 TEST_CASE("degenerate edges remap input ids and validate directed edges", "[jacobian][degenerate]")
 {
-	const Eigen::MatrixXd cp = p3_nodes(3);
-	const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
-	Eigen::VectorXi mapping(20);
-	for (int i = 0; i < 20; ++i)
-		mapping[i] = 19 - i;
-	const TempFile file("polyfem_degenerate_edges_test.txt");
-	file.write("19 15\n19 10\n19 15\n");
-	const auto corners = read_degenerate_edges(file.path.string(), mapping, bs);
-	REQUIRE(corners.size() == 1);
-	CHECK(corners[0].vertex == 0);
-	CHECK(corners[0].near_nodes == std::vector<int>{4, 9});
-	for (const std::string bad : {"-1 3\n", "0 40\n", "19 18\n", "19 15 extra\n", "15 19\n"})
+	// A tetrahedron of order 3 (20 nodes) and of order 2 (10 nodes), the input
+	// ids reversed: the edges name vertex 0 and the control points next to it
+	// on the edges to vertices 1 and 2 (local nodes 4 and 9 at order 3, 4 and 6
+	// at order 2).
+	for (const int order : {3, 2})
 	{
-		file.write(bad);
-		CHECK_THROWS(read_degenerate_edges(file.path.string(), mapping, bs));
+		CAPTURE(order);
+		const Eigen::MatrixXd cp = simplex_nodes(3, order);
+		const int n = cp.rows();
+		const std::vector<polyfem::basis::ElementBases> bs{bernstein_simplex_basis(order, cp)};
+		Eigen::VectorXi mapping(n);
+		for (int i = 0; i < n; ++i)
+			mapping[i] = n - 1 - i;
+		const int near1 = near_node(3, order, 0, 1), near2 = near_node(3, order, 0, 2);
+		const auto edge = [&](const int a, const int b) { return std::to_string(n - 1 - a) + " " + std::to_string(n - 1 - b) + "\n"; };
+		const TempFile file("polyfem_degenerate_edges_test.txt");
+		file.write(edge(0, near1) + edge(0, near2) + edge(0, near1));
+		const auto corners = read_degenerate_edges(file.path.string(), mapping, 3, bs);
+		REQUIRE(corners.size() == 1);
+		CHECK(corners[0].vertex == 0);
+		CHECK(corners[0].near_nodes == std::vector<int>{near1, near2});
+		// an invalid id, an id past the mesh, an edge between two control points,
+		// a third entry, the reversed direction
+		const std::string e01 = edge(0, near1);
+		for (const std::string &bad : {std::string("-1 3\n"), std::string("0 40\n"), edge(near1, near2), e01.substr(0, e01.size() - 1) + " extra\n", edge(near1, 0)})
+		{
+			file.write(bad);
+			CHECK_THROWS(read_degenerate_edges(file.path.string(), mapping, 3, bs));
+		}
 	}
 }
 
-TEST_CASE("degenerate corners are allowed at every vertex and order", "[jacobian][degenerate]")
+TEST_CASE("degenerate corners are allowed at every vertex, zero order and element order", "[jacobian][degenerate]")
 {
 	for (const int dim : {2, 3})
-		for (int vertex = 0; vertex <= dim; ++vertex)
-			for (int order = 1; order <= (dim == 3 ? 2 : 1); ++order)
-			{
-				CAPTURE(dim, vertex, order);
-				Eigen::MatrixXd cp = p3_nodes(dim);
-				std::vector<DegenerateCorner> corners(1);
-				corners[0].vertex = vertex;
-				for (int w = 0; w <= dim && (int)corners[0].near_nodes.size() < order; ++w)
+		for (const int element_order : {2, 3})
+			for (int vertex = 0; vertex <= dim; ++vertex)
+				for (int order = 1; order <= (dim == 3 ? 2 : 1); ++order)
 				{
-					if (w == vertex)
-						continue;
-					const int node = near_node(dim, vertex, w);
-					cp.row(node) = cp.row(vertex);
-					corners[0].near_nodes.push_back(node);
+					CAPTURE(dim, element_order, vertex, order);
+					Eigen::MatrixXd cp = simplex_nodes(dim, element_order);
+					std::vector<DegenerateCorner> corners(1);
+					corners[0].vertex = vertex;
+					for (int w = 0; w <= dim && (int)corners[0].near_nodes.size() < order; ++w)
+					{
+						if (w == vertex)
+							continue;
+						const int node = near_node(dim, element_order, vertex, w);
+						cp.row(node) = cp.row(vertex);
+						corners[0].near_nodes.push_back(node);
+					}
+					const std::vector<polyfem::basis::ElementBases> bs{bernstein_simplex_basis(element_order, cp)};
+					const Eigen::VectorXd zero = Eigen::VectorXd::Zero(cp.size());
+					const DegenerateMesh unmarked = make_degenerate_mesh(dim, bs, bs, {});
+					const DegenerateMesh marked = make_degenerate_mesh(dim, bs, bs, corners);
+					CHECK(marked.order == element_order);
+					CHECK(marked.corners[0].vertex == vertex);
+					CHECK((marked.control_points[0].rest.row(corners[0].near_nodes[0]).array() == marked.control_points[0].rest.row(vertex).array()).all());
+					// Unmarked, det J = 0 at the corner is an inversion: not certified.
+					// Marked, the zero there is known and the rest of the element is
+					// certified; a translation keeps it so.
+					{
+						const auto [valid, id] = is_valid(dim, bs, bs, zero, 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &unmarked);
+						CHECK_FALSE(valid);
+						CHECK(id == 0);
+					}
+					CHECK(std::get<0>(is_valid(dim, bs, bs, zero, 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked)));
+					CHECK(count_invalid(dim, bs, bs, zero, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked).empty());
+					const Eigen::VectorXd translation = Eigen::VectorXd::Constant(cp.size(), 0.125);
+					const auto [t, id, inv_t] = max_time_step(dim, bs, bs, zero, translation, 1e-3, 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked);
+					CHECK(t == 1);
+					CHECK(id == -1);
+					// The checks compare det J with 0 only: at the corner it is 0.
+					CHECK_THROWS(is_valid(dim, bs, bs, zero, 1e-3, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked));
 				}
-				const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
-				const Eigen::VectorXd zero = Eigen::VectorXd::Zero(cp.size());
-				const DegenerateMesh unmarked = make_degenerate_mesh(dim, bs, bs, {});
-				const DegenerateMesh marked = make_degenerate_mesh(dim, bs, bs, corners);
-				CHECK(marked.corners[0].vertex == vertex);
-				CHECK((marked.rest_lo.row(corners[0].near_nodes[0]).array() == marked.rest_lo.row(vertex).array()).all());
-				// Unmarked, det J = 0 at the corner is an inversion: not certified.
-				// Marked, the zero there is known and the rest of the element is
-				// certified; a translation keeps it so.
-				{
-					const auto [valid, id] = is_valid(dim, bs, bs, zero, 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &unmarked);
-					CHECK_FALSE(valid);
-					CHECK(id == 0);
-				}
-				CHECK(std::get<0>(is_valid(dim, bs, bs, zero, 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked)));
-				CHECK(count_invalid(dim, bs, bs, zero, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked).empty());
-				const Eigen::VectorXd translation = Eigen::VectorXd::Constant(cp.size(), 0.125);
-				const auto [t, id, inv_t] = max_time_step(dim, bs, bs, zero, translation, 1e-3, 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked);
-				CHECK(t == 1);
-				CHECK(id == -1);
-				// The checks compare det J with 0 only: at the corner it is 0.
-				CHECK_THROWS(is_valid(dim, bs, bs, zero, 1e-3, conservative_default_max_depth, conservative_default_max_iter, nullptr, &marked));
-			}
 }
 
 TEST_CASE("initial flipped element check supports declared collapsed corners", "[jacobian][degenerate]")
 {
 	for (const int dim : {2, 3})
-	{
-		Eigen::MatrixXd cp = p3_nodes(dim);
-		Eigen::MatrixXi cells(1, dim + 1);
-		for (int i = 0; i <= dim; ++i)
-			cells(0, i) = i;
-		auto mesh = mesh::Mesh::create(mesh::MeshData(cp.topRows(dim + 1), cells));
-		const int near = near_node(dim, 0, 1);
-		cp.row(near) = cp.row(0);
-		std::vector<DegenerateCorner> corners(1);
-		corners[0].vertex = 0;
-		corners[0].near_nodes = {near};
+		for (const int order : {2, 3})
+		{
+			CAPTURE(dim, order);
+			Eigen::MatrixXd cp = simplex_nodes(dim, order);
+			Eigen::MatrixXi cells(1, dim + 1);
+			for (int i = 0; i <= dim; ++i)
+				cells(0, i) = i;
+			auto mesh = mesh::Mesh::create(mesh::MeshData(cp.topRows(dim + 1), cells));
+			const int near = near_node(dim, order, 0, 1);
+			cp.row(near) = cp.row(0);
+			std::vector<DegenerateCorner> corners(1);
+			corners[0].vertex = 0;
+			corners[0].near_nodes = {near};
 
-		// A collapsed corner fails the plain check (det J is 0 there); with the
-		// metadata the degenerate check accepts it.
-		{
-			auto bs = std::vector<basis::ElementBases>{bernstein_p3_basis(cp)};
-			bs[0].has_parameterization = true;
-			bs[0].set_quadrature([dim](quadrature::Quadrature &q) {
-				q.points = p3_nodes(dim).topRows(dim + 1);
-				q.weights = Eigen::VectorXd::Ones(dim + 1);
-			});
-			const auto marked = make_degenerate_mesh(dim, bs, bs, corners);
-			io::OutStatsData stats;
-			CHECK_NOTHROW(stats.count_flipped_elements(*mesh, bs, &marked));
-			CHECK_THROWS(stats.count_flipped_elements(*mesh, bs));
+			// A collapsed corner fails the plain check (det J is 0 there); with the
+			// metadata the degenerate check accepts it.
+			{
+				auto bs = std::vector<basis::ElementBases>{bernstein_simplex_basis(order, cp)};
+				bs[0].has_parameterization = true;
+				bs[0].set_quadrature([dim](quadrature::Quadrature &q) {
+					q.points = simplex_nodes(dim, 1);
+					q.weights = Eigen::VectorXd::Ones(dim + 1);
+				});
+				const auto marked = make_degenerate_mesh(dim, bs, bs, corners);
+				io::OutStatsData stats;
+				CHECK_NOTHROW(stats.count_flipped_elements(*mesh, bs, &marked));
+				CHECK_THROWS(stats.count_flipped_elements(*mesh, bs));
+			}
+			// Rest declarations are trusted and canonicalized, not re-verified.
+			{
+				cp = simplex_nodes(dim, order);
+				const std::vector<basis::ElementBases> bs{bernstein_simplex_basis(order, cp)};
+				const auto marked = make_degenerate_mesh(dim, bs, bs, corners);
+				CHECK((marked.control_points[0].rest.row(near).array() == marked.control_points[0].rest.row(0).array()).all());
+				CHECK((marked.control_points[0].rest_hi.row(near).array() == marked.control_points[0].rest_hi.row(0).array()).all());
+			}
 		}
-		// Rest declarations are trusted and canonicalized, not re-verified.
-		{
-			cp = p3_nodes(dim);
-			const std::vector<basis::ElementBases> bs{bernstein_p3_basis(cp)};
-			const auto marked = make_degenerate_mesh(dim, bs, bs, corners);
-			CHECK((marked.rest_lo.row(near).array() == marked.rest_lo.row(0).array()).all());
-			CHECK((marked.rest_hi.row(near).array() == marked.rest_hi.row(0).array()).all());
-		}
-	}
 }
 
 TEST_CASE("degenerate checks detect inversion and require the collapse", "[jacobian][degenerate]")
 {
-	Eigen::MatrixXd cp = p3_nodes(3);
+	// A tetrahedron of order 3 with two control points collapsed onto vertex 0.
+	Eigen::MatrixXd cp = simplex_nodes(3, 3);
 	cp.row(4) = cp.row(0);
 	cp.row(9) = cp.row(0);
-	const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(cp)};
+	const std::vector<polyfem::basis::ElementBases> bs{bernstein_simplex_basis(3, cp)};
 	const Eigen::VectorXd zero = Eigen::VectorXd::Zero(60);
 	std::vector<DegenerateCorner> corners(1);
 	corners[0].vertex = 0;
@@ -782,57 +800,55 @@ TEST_CASE("degenerate checks detect inversion and require the collapse", "[jacob
 
 TEST_CASE("degenerate checks convert Lagrange and lower-order geometry exactly", "[jacobian][degenerate]")
 {
-	// Curved cubic Lagrange geometry with a Bernstein displacement.
-	const Eigen::MatrixXd uv = p3_nodes(3);
+	// Curved Lagrange geometry of order 3 with a Bernstein displacement of order 3.
+	const Eigen::MatrixXd uv = simplex_nodes(3, 3);
 	Eigen::MatrixXd x = uv;
 	x.col(0).array() += 0.25 * uv.col(0).array() * uv.col(1).array();
-	auto geometry = bernstein_p3_basis(x);
-	for (int i = 0; i < 20; ++i)
-	{
-		geometry.bases[i].set_basis([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { polyfem::autogen::p_basis_value_3d(false, 3, i, p, v); });
-		geometry.bases[i].set_grad([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { polyfem::autogen::p_grad_basis_value_3d(false, 3, i, p, v); });
-	}
-	const std::vector<polyfem::basis::ElementBases> gbs{geometry};
-	const std::vector<polyfem::basis::ElementBases> bs{bernstein_p3_basis(uv)};
+	const std::vector<polyfem::basis::ElementBases> gbs{make_lagrange_simplex_basis(3, 3, x)};
+	const std::vector<polyfem::basis::ElementBases> bs{bernstein_simplex_basis(3, uv)};
 	const DegenerateMesh m = make_degenerate_mesh(3, bs, gbs, {});
 	// The converted coefficients enclose the exact ones: the map is
-	// x + 0.25 x y e_0 on the nodes, whose cubic Bernstein coefficients are
+	// x + 0.25 x y e_0 on the nodes, whose Bernstein coefficients of order 3 are
 	// those of the Lagrange interpolant; the enclosures are tight.
+	const ElementControlPoints &cp = m.control_points[0];
 	for (int i = 0; i < 20; ++i)
 		for (int c = 0; c < 3; ++c)
-			CHECK(m.rest_hi(i, c) - m.rest_lo(i, c) < 1e-12);
+			CHECK(cp.rest_hi(i, c) - cp.rest(i, c) < 1e-12);
 	// The degenerate check certifies the map from these enclosures.
 	CHECK(std::get<0>(is_valid(3, bs, gbs, Eigen::VectorXd::Zero(60), 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &m)));
 
-	// Linear geometry: its Bernstein coefficients are degree-elevated.
-	const std::vector<polyfem::basis::ElementBases> linear{make_linear_simplex_basis(3)};
-	const DegenerateMesh ml = make_degenerate_mesh(3, bs, linear, {});
-	for (int i = 0; i < 20; ++i)
-		for (int d = 0; d < 3; ++d)
-		{
-			CHECK(ml.rest_lo(i, d) <= uv(i, d));
-			CHECK(ml.rest_hi(i, d) >= uv(i, d));
-			CHECK(ml.rest_hi(i, d) - ml.rest_lo(i, d) < 1e-14);
-		}
+	// Lower-order geometry: its Bernstein coefficients are degree-elevated to the
+	// displacement's order; the identity map's are the nodes themselves.
+	for (const int q : {1, 2})
+	{
+		CAPTURE(q);
+		const std::vector<polyfem::basis::ElementBases> lower{make_lagrange_simplex_basis(3, q, simplex_nodes(3, q))};
+		const DegenerateMesh ml = make_degenerate_mesh(3, bs, lower, {});
+		for (int i = 0; i < 20; ++i)
+			for (int c = 0; c < 3; ++c)
+			{
+				CHECK(ml.control_points[0].rest(i, c) <= uv(i, c));
+				CHECK(ml.control_points[0].rest_hi(i, c) >= uv(i, c));
+				CHECK(ml.control_points[0].rest_hi(i, c) - ml.control_points[0].rest(i, c) < 1e-14);
+			}
+	}
+	// Geometry above the displacement's order is refused.
+	const std::vector<polyfem::basis::ElementBases> p2{bernstein_simplex_basis(2, simplex_nodes(3, 2))};
+	CHECK_THROWS(make_degenerate_mesh(3, p2, gbs, {}));
 }
 
 
 TEST_CASE("trusted Lagrange collapse uses one coefficient enclosure", "[jacobian][degenerate][trusted-collapse]")
 {
-	const auto uv = p3_nodes(3);
-	auto geometry = bernstein_p3_basis(uv);
-	for (int i = 0; i < 20; ++i)
-	{
-		geometry.bases[i].set_basis([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { p_basis_value_3d(false, 3, i, p, v); });
-		geometry.bases[i].set_grad([i](const Eigen::MatrixXd &p, Eigen::MatrixXd &v) { p_grad_basis_value_3d(false, 3, i, p, v); });
-	}
-	const std::vector<basis::ElementBases> bs{bernstein_p3_basis(uv)}, gbs{geometry};
+	// A tetrahedron of order 3: Lagrange geometry, Bernstein displacement.
+	const auto uv = simplex_nodes(3, 3);
+	const std::vector<basis::ElementBases> bs{bernstein_simplex_basis(3, uv)}, gbs{make_lagrange_simplex_basis(3, 3, uv)};
 	std::vector<DegenerateCorner> corners(1);
 	corners[0].vertex = 0;
 	corners[0].near_nodes = {4, 9};
 	const auto m = make_degenerate_mesh(3, bs, gbs, corners);
-	CHECK((m.rest_lo.row(4).array() == m.rest_lo.row(0).array()).all());
-	CHECK((m.rest_hi.row(9).array() == m.rest_hi.row(0).array()).all());
+	CHECK((m.control_points[0].rest.row(4).array() == m.control_points[0].rest.row(0).array()).all());
+	CHECK((m.control_points[0].rest_hi.row(9).array() == m.control_points[0].rest_hi.row(0).array()).all());
 	// The declared collapse is what the check certifies: valid at rest, and a
 	// displacement that separates a collapsed control point from its corner,
 	// however slightly, is refused.
@@ -841,6 +857,147 @@ TEST_CASE("trusted Lagrange collapse uses one coefficient enclosure", "[jacobian
 	Eigen::VectorXd separated = zero;
 	separated[12] = 1e-12;
 	CHECK_THROWS(is_valid(3, bs, gbs, separated, 0, conservative_default_max_depth, conservative_default_max_iter, nullptr, &m));
+}
+
+// A Bernstein displacement basis on the plain path (no degenerate mesh): the
+// element's control points are its Bernstein coefficients, the geometry
+// converted to them, and the checks agree with the same element given in
+// Lagrange form.
+TEST_CASE("bernstein and lagrange forms of one element agree", "[jacobian][bernstein]")
+{
+	std::mt19937 gen(7);
+	std::uniform_real_distribution<double> dist(-1, 1);
+	for (const int dim : {2, 3})
+		for (const int order : {2, 3})
+		{
+			CAPTURE(dim, order);
+			const Eigen::MatrixXd uv = simplex_nodes(dim, order);
+			const int n = uv.rows();
+			// a curved Lagrange geometry, shared by both forms
+			Eigen::MatrixXd x = uv;
+			x.col(0).array() += 0.2 * uv.col(0).array() * uv.col(1).array();
+			const std::vector<basis::ElementBases> gbs{make_lagrange_simplex_basis(dim, order, x)};
+			const std::vector<basis::ElementBases> lagrange{make_lagrange_simplex_basis(dim, order, x)};
+			const std::vector<basis::ElementBases> bernstein{bernstein_simplex_basis(order, x)};
+
+			// Bernstein coefficients as they are, Lagrange values at the nodes
+			const std::vector<ElementControlPoints> cp_b = element_control_points(dim, bernstein, gbs);
+			const std::vector<ElementControlPoints> cp_l = element_control_points(dim, lagrange, gbs);
+			REQUIRE(cp_b.size() == 1);
+			CHECK(cp_b[0].bernstein);
+			CHECK(cp_b[0].order == order);
+			REQUIRE((int)cp_b[0].nodes.size() == n);
+			for (int i = 0; i < n; ++i)
+				CHECK(cp_b[0].nodes[i] == i);
+			CHECK_FALSE(cp_l[0].bernstein);
+			CHECK(cp_l[0].order == order);
+			REQUIRE((int)cp_l[0].nodes.size() == n);
+			// the geometry's Bernstein coefficients enclose the Lagrange interpolant's
+			for (int i = 0; i < n; ++i)
+				for (int c = 0; c < dim; ++c)
+					CHECK(cp_b[0].rest_hi(i, c) - cp_b[0].rest(i, c) < 1e-12);
+
+			// One displacement field in both forms: Bernstein coefficients b, and
+			// its values at the nodes for the Lagrange element.
+			Eigen::VectorXd u_b(n * dim);
+			for (Eigen::Index i = 0; i < u_b.size(); ++i)
+				u_b(i) = 0.02 * dist(gen);
+			Eigen::VectorXd u_l = Eigen::VectorXd::Zero(n * dim);
+			for (int i = 0; i < n; ++i)
+			{
+				Eigen::MatrixXd val;
+				if (dim == 3)
+					p_basis_value_3d(true, order, i, uv, val);
+				else
+					p_basis_value_2d(true, order, i, uv, val);
+				for (int k = 0; k < n; ++k)
+					u_l.segment(k * dim, dim) += val(k) * u_b.segment(i * dim, dim);
+			}
+			CHECK(control_point_displacement(dim, cp_b[0], bernstein[0], gbs[0], u_b) == as_rows(u_b, n, dim));
+
+			// same verdicts: valid at rest and under the small displacement
+			CHECK(std::get<0>(is_valid(dim, bernstein, gbs, Eigen::VectorXd::Zero(n * dim), 0, conservative_default_max_depth, conservative_default_max_iter, &cp_b)));
+			CHECK(std::get<0>(is_valid(dim, bernstein, gbs, u_b, 0, conservative_default_max_depth, conservative_default_max_iter, &cp_b)));
+			CHECK(std::get<0>(is_valid(dim, lagrange, gbs, u_l, 0, conservative_default_max_depth, conservative_default_max_iter, &cp_l)));
+			// the reflection of the first coordinate, x0 -> -x0, in each form's own
+			// coefficients (the Bernstein ones are the geometry's, to the rounding of
+			// its enclosure): det J changes sign at t = 1/2 over the whole element
+			Eigen::VectorXd flip_b = Eigen::VectorXd::Zero(n * dim), flip_l = flip_b;
+			for (int i = 0; i < n; ++i)
+			{
+				flip_b[i * dim] = -2 * cp_b[0].rest(i, 0);
+				flip_l[i * dim] = -2 * x(i, 0);
+			}
+			CHECK_FALSE(std::get<0>(is_valid(dim, bernstein, gbs, flip_b, 0, conservative_default_max_depth, conservative_default_max_iter, &cp_b)));
+			CHECK_FALSE(std::get<0>(is_valid(dim, lagrange, gbs, flip_l, 0, conservative_default_max_depth, conservative_default_max_iter, &cp_l)));
+			const auto [t_b, id_b, inv_b] = max_time_step(dim, bernstein, gbs, u_b, flip_b, 1e-3, 0, conservative_default_max_depth, conservative_default_max_iter, &cp_b);
+			const auto [t_l, id_l, inv_l] = max_time_step(dim, lagrange, gbs, u_l, flip_l, 1e-3, 0, conservative_default_max_depth, conservative_default_max_iter, &cp_l);
+			CAPTURE(t_b, t_l, inv_b, inv_l);
+			CHECK(id_b == 0);
+			CHECK(id_l == 0);
+			CHECK(t_b < 1);
+			CHECK(t_l < 1);
+			CHECK(std::abs(t_b - t_l) < 2e-3);
+			CHECK(std::abs(inv_b - inv_l) < 2e-3);
+			const auto [t2_b, id2_b, inv2_b] = max_time_step(dim, bernstein, gbs, Eigen::VectorXd::Zero(n * dim), u_b, 1e-3, 0, conservative_default_max_depth, conservative_default_max_iter, &cp_b);
+			CHECK(t2_b == 1);
+			CHECK(id2_b == -1);
+
+			// the static check of one element of this dimension and order (the tool)
+			const Eigen::MatrixXd d_l = control_point_displacement(dim, cp_l[0], lagrange[0], gbs[0], u_l);
+			CHECK(check_element_static(cp_l[0].rest, d_l, 0, conservative_default_max_iter) == StaticJacobianStatus::Valid);
+			CHECK(check_element_static(cp_l[0].rest, as_rows(flip_l, n, dim), 0, conservative_default_max_iter) == StaticJacobianStatus::Invalid);
+		}
+}
+
+// Geometry of lower order than a Bernstein displacement on the plain path: the
+// geometry's coefficients are degree-elevated to the displacement's order.
+TEST_CASE("bernstein displacement on linear geometry", "[jacobian][bernstein]")
+{
+	for (const int dim : {2, 3})
+	{
+		CAPTURE(dim);
+		const Eigen::MatrixXd uv = simplex_nodes(dim, 3);
+		const int n = uv.rows();
+		const std::vector<basis::ElementBases> gbs{make_linear_simplex_basis(dim)};
+		const std::vector<basis::ElementBases> bs{bernstein_simplex_basis(3, uv)};
+		const std::vector<ElementControlPoints> cps = element_control_points(dim, bs, gbs);
+		REQUIRE(cps.size() == 1);
+		const ElementControlPoints &cp = cps[0];
+		CHECK(cp.bernstein);
+		CHECK(cp.order == 3);
+		CHECK((int)cp.nodes.size() == n);
+		// the identity's coefficients of order 3 are the nodes
+		for (int i = 0; i < n; ++i)
+			for (int c = 0; c < dim; ++c)
+			{
+				CHECK(cp.rest(i, c) <= uv(i, c));
+				CHECK(cp.rest_hi(i, c) >= uv(i, c));
+				CHECK(cp.rest_hi(i, c) - cp.rest(i, c) < 1e-14);
+			}
+		const Eigen::VectorXd zero = Eigen::VectorXd::Zero(n * dim);
+		CHECK(std::get<0>(is_valid(dim, bs, gbs, zero, 0, conservative_default_max_depth, conservative_default_max_iter, &cps)));
+		CHECK(std::get<0>(is_valid(dim, bs, gbs, zero)));
+		Eigen::VectorXd flip = zero;
+		for (int i = 0; i < n; ++i)
+			flip[i * dim] = -2 * uv(i, 0);
+		CHECK_FALSE(std::get<0>(is_valid(dim, bs, gbs, flip, 0, conservative_default_max_depth, conservative_default_max_iter, &cps)));
+		const auto [t, id, inv_t] = max_time_step(dim, bs, gbs, zero, flip, 1e-3, 0, conservative_default_max_depth, conservative_default_max_iter, &cps);
+		CAPTURE(t, inv_t);
+		CHECK(id == 0);
+		CHECK(t <= 0.5);
+		CHECK(t >= 0.5 - 2e-3);
+		CHECK(inv_t >= 0.5);
+		// geometry above the displacement's order is not a Bernstein element:
+		// the Lagrange path evaluates the displacement at the geometry's nodes
+		const std::vector<basis::ElementBases> p2{bernstein_simplex_basis(2, simplex_nodes(dim, 2))};
+		const std::vector<basis::ElementBases> g3{make_lagrange_simplex_basis(dim, 3, uv)};
+		const ElementControlPoints mixed = element_control_points(dim, p2[0], g3[0]);
+		CHECK_FALSE(mixed.bernstein);
+		CHECK(mixed.order == 3);
+		CHECK(mixed.nodes.empty());
+		CHECK(std::get<0>(is_valid(dim, p2, g3, Eigen::VectorXd::Zero(p2[0].bases.size() * dim))));
+	}
 }
 
 // The checks cover order 4 on both simplices (the API, apart from the quadrature
