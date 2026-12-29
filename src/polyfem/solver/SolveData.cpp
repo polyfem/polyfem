@@ -236,8 +236,7 @@ namespace polyfem::solver
 		if (check_inversion == ElementInversionCheck::Conservative)
 		{
 			inversion_check_form = std::make_shared<InversionCheckForm>(
-				n_bases, bases, geom_bases, is_volume, jacobian_threshold,
-				utils::conservative_default_max_depth, conservative_max_iter);
+				n_bases, bases, geom_bases, is_volume, jacobian_threshold, conservative_max_iter);
 			forms.push_back(inversion_check_form);
 		}
 

@@ -22,13 +22,13 @@ namespace polyfem::solver
 	{
 	public:
 		/// @param jacobian_threshold det J an element must keep (0 forbids only inversion)
-		/// @param max_depth,max_iter the search's caps; an element past them counts as invalid
+		/// @param max_iter the search's iteration cap (its depth cap is
+		///        utils::conservative_default_max_depth); an element past a cap counts as invalid
 		InversionCheckForm(const int n_bases,
 						   const std::vector<basis::ElementBases> &bases,
 						   const std::vector<basis::ElementBases> &geom_bases,
 						   const bool is_volume,
 						   const double jacobian_threshold,
-						   const unsigned max_depth,
 						   const unsigned max_iter);
 
 		std::string name() const override { return "inversion_check"; }
@@ -61,7 +61,6 @@ namespace polyfem::solver
 		const std::vector<basis::ElementBases> &geom_bases_;
 		const bool is_volume_;
 		const double jacobian_threshold_;
-		const unsigned max_depth_;
 		const unsigned max_iter_;
 
 		/// The control points of every element (utils::element_control_points), computed once:

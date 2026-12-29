@@ -1,4 +1,3 @@
-#include <polyfem/autogen/auto_p_bases.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 
 #include <cmath>
@@ -24,22 +23,16 @@ int main()
 		return 2;
 	}
 
-	Eigen::MatrixXd points;
 	int order = 0;
 	for (int p = 1; p <= 4 && order == 0; ++p)
-	{
-		if (dim == 3)
-			polyfem::autogen::p_nodes_3d(p, points);
-		else
-			polyfem::autogen::p_nodes_2d(p, points);
-		if (points.rows() == n_nodes)
+		if (polyfem::utils::control_point_nodes(dim, p).rows() == n_nodes)
 			order = p;
-	}
 	if (order == 0)
 	{
 		std::cerr << "The node count " << n_nodes << " is not that of a " << dim << "D simplex of order 1 to 4.\n";
 		return 2;
 	}
+	const Eigen::MatrixXd &points = polyfem::utils::control_point_nodes(dim, order);
 
 	Eigen::MatrixXd rest(n_nodes, dim), accepted(n_nodes, dim), rejected(n_nodes, dim);
 	std::vector<bool> seen(n_nodes, false);
@@ -71,7 +64,7 @@ int main()
 	}
 
 	const auto check = [&](const char *label, const Eigen::MatrixXd &displacement) {
-		const auto status = polyfem::utils::check_element_static(rest, displacement, threshold, max_iter);
+		const auto status = polyfem::utils::check_element_static(order, rest, displacement, threshold, max_iter);
 		std::cout << label << ": ";
 		if (status == StaticJacobianStatus::Valid)
 			std::cout << "valid\n";

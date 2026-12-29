@@ -8,6 +8,12 @@
 
 namespace polyfem::utils
 {
+	/// @brief The reference nodes of a triangle (@p dim 2) or tetrahedron (@p dim 3)
+	/// of @p order 1 to 4, in polyfem's node order (autogen::p_nodes_*d), computed
+	/// once; throws for any other element, the only ones the conservative checks
+	/// cover.
+	const Eigen::MatrixXd &control_point_nodes(const int dim, const int order);
+
 	/// @brief One element's control points, as the conservative checks see
 	/// them: the nodes of order max(displacement, geometry). Lagrange control
 	/// points carry the geometry's positions at those nodes; for a Bernstein
@@ -177,16 +183,17 @@ namespace polyfem::utils
 
 	/// @brief The static check of is_valid() on one simplex element of any
 	/// supported dimension and order (for tools).
+	/// @param order The element's order, 1 to 4.
 	/// @param rest Rest positions of the Lagrange nodes, in the order of
-	///        autogen::p_nodes_*d(order), one row per node: the dimension is the
-	///        number of columns, the order the one with that many nodes.
+	///        control_point_nodes(dim, order), one row per node: the dimension is
+	///        the number of columns.
 	/// @param displacement Displacements of the same nodes.
 	/// @param threshold As in is_valid().
 	/// @param max_iter Iteration cap of the search, see conservative_default_max_iter;
 	///        the depth cap is conservative_default_max_depth.
 	/// @return The status (Inconclusive when the search gave up).
 	StaticJacobianStatus check_element_static(
-		const Eigen::MatrixXd &rest, const Eigen::MatrixXd &displacement,
+		const int order, const Eigen::MatrixXd &rest, const Eigen::MatrixXd &displacement,
 		double threshold, unsigned max_iter);
 
 	/// @brief [lo, hi] with each entry of @p x widened by @p n representable

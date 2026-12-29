@@ -23,10 +23,6 @@ namespace polyfem::validity
 	/// The largest depth miso accepts (vertex coordinates stay exact in doubles).
 	constexpr unsigned largest_max_depth = 52;
 
-	/// Whether the checks cover elements of this dimension and order: triangles (dim 2)
-	/// and tetrahedra (dim 3) of order 1 to 4.
-	bool supported(int dim, int order);
-
 	/// The static check of one configuration.
 	struct StaticResult
 	{
@@ -38,18 +34,33 @@ namespace polyfem::validity
 		bool gave_up = false;
 		/// The cap that stopped it was the iteration cap (max_iterations).
 		bool iteration_cap = false;
-		/// Boxes the search looked at.
-		unsigned boxes = 0;
 	};
 
-	/// Certify det J > threshold over the whole element with control points rest + disp
-	/// (polyfem node order, one row per node, as local_nodes = autogen::p_nodes_*d(order)),
-	/// the sum formed in interval arithmetic. max_iterations caps the boxes the search pops
-	/// (0: no cap); a search that reaches it gives up (gave_up, iteration_cap).
+	/// The rest control points of an element: enclosures [lo, hi] of their coordinates at the
+	/// nodes of autogen::p_nodes_*d(order) (polyfem's node order, one row per node, one column per
+	/// coordinate), Lagrange values unless `bernstein`, Bernstein coefficients then; and the known
+	/// zero of det J declared for them, if any: det J vanishes to order zero_order > 0 at the local
+	/// node `vertex`, a vertex of the simplex, because zero_order edge control points next to it
+	/// coincide with it, a trusted identity of the Bernstein coefficients given here (so it needs
+	/// `bernstein`). The searches then certify det J > 0 on the rest of the element (miso's
+	/// degenerateAt: the vertex is never sampled) and the threshold must be 0. zero_order 0 (vertex
+	/// ignored) is no known zero: det J is compared with the threshold on the whole element.
+	struct ControlPoints
+	{
+		const Eigen::MatrixXd &lo;
+		const Eigen::MatrixXd &hi;
+		bool bernstein = false;
+		int vertex = -1;
+		unsigned zero_order = 0;
+	};
+
+	/// Certify det J > threshold over the whole element with control points rest + disp (disp one
+	/// row per node, as rest), the sum formed in interval arithmetic. max_iterations caps the boxes
+	/// the search pops (0: no cap); a search that reaches it gives up (gave_up, iteration_cap).
 	StaticResult static_check(
 		int dim, int order,
 		const Eigen::MatrixXd &local_nodes,
-		const Eigen::MatrixXd &rest,
+		const ControlPoints &rest,
 		const Eigen::MatrixXd &disp,
 		double threshold,
 		unsigned max_depth = default_max_depth,
@@ -69,8 +80,6 @@ namespace polyfem::validity
 		bool unresolved = false;
 		/// The cap that stopped it was the iteration cap (max_iterations).
 		bool iteration_cap = false;
-		/// Boxes the search looked at.
-		unsigned boxes = 0;
 	};
 
 	/// Control points rest + d0 at t = 0 and rest + d1 at t = 1, the displacements given as
@@ -84,57 +93,22 @@ namespace polyfem::validity
 	ContinuousResult continuous_check(
 		int dim, int order,
 		const Eigen::MatrixXd &local_nodes,
-		const Eigen::MatrixXd &rest,
+		const ControlPoints &rest,
 		const Eigen::MatrixXd &disp0_lo, const Eigen::MatrixXd &disp0_hi,
 		const Eigen::MatrixXd &disp1_lo, const Eigen::MatrixXd &disp1_hi,
 		double threshold,
 		double gap,
 		unsigned max_depth = default_max_depth,
 		unsigned max_iterations = 0);
-
-	/// The checks of an element given by Bernstein coefficients (polyfem's node order of its
-	/// order, local_nodes = autogen::p_nodes_*d(order)), as polyfem::utils holds them for a
-	/// Bernstein displacement basis and for a DegenerateMesh: coefficients in [rest_lo, rest_hi]
-	/// plus the displacement, the sums formed in interval arithmetic. An element with a known
-	/// zero (zero_order > 0) has det J vanishing to order zero_order at its local node `vertex`, a
-	/// vertex of the simplex: zero_order edge control points next to that vertex coincide with it
-	/// (a trusted identity of the coefficients given here); the search certifies det J > 0 on the
-	/// rest of the element (miso's degenerateAt: the vertex is never sampled), and the threshold
-	/// must be 0. zero_order 0 (vertex ignored): no known zero, the same search as static_check /
-	/// continuous_check on these control points, det J compared with threshold.
-	///@{
-	StaticResult static_check_bernstein(
-		int dim, int order,
-		const Eigen::MatrixXd &local_nodes,
-		const Eigen::MatrixXd &rest_lo, const Eigen::MatrixXd &rest_hi,
-		const Eigen::MatrixXd &disp,
-		double threshold,
-		int vertex, unsigned zero_order,
-		unsigned max_depth = default_max_depth,
-		unsigned max_iterations = 0);
-
-	/// The displacements at t = 0 and t = 1 as boxes, as in continuous_check.
-	ContinuousResult continuous_check_bernstein(
-		int dim, int order,
-		const Eigen::MatrixXd &local_nodes,
-		const Eigen::MatrixXd &rest_lo, const Eigen::MatrixXd &rest_hi,
-		const Eigen::MatrixXd &disp0_lo, const Eigen::MatrixXd &disp0_hi,
-		const Eigen::MatrixXd &disp1_lo, const Eigen::MatrixXd &disp1_hi,
-		double threshold,
-		int vertex, unsigned zero_order,
-		double gap,
-		unsigned max_depth = default_max_depth,
-		unsigned max_iterations = 0);
-	///@}
 
 	/// Bernstein coefficients of order target_order (at least `order`), as enclosures [lo, hi],
-	/// of the map of order `order` whose coefficients are in [coeffs_lo, coeffs_hi] (polyfem node
-	/// order of that order, local_nodes): Lagrange values unless `bernstein`, converted exactly
-	/// up to rounding and degree-elevated to target_order. Rows of the result follow polyfem's
-	/// node order of target_order (local_nodes_target).
+	/// of the map of order `order` with control points coeffs (the known zero unused): Lagrange
+	/// values unless coeffs.bernstein, converted exactly up to rounding and degree-elevated to
+	/// target_order. Rows of the result follow polyfem's node order of target_order
+	/// (local_nodes_target).
 	std::pair<Eigen::MatrixXd, Eigen::MatrixXd> bernstein_enclosure(
-		int dim, int order, int target_order, bool bernstein,
+		int dim, int order, int target_order,
 		const Eigen::MatrixXd &local_nodes,
 		const Eigen::MatrixXd &local_nodes_target,
-		const Eigen::MatrixXd &coeffs_lo, const Eigen::MatrixXd &coeffs_hi);
+		const ControlPoints &coeffs);
 } // namespace polyfem::validity

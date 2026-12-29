@@ -137,7 +137,7 @@ namespace polyfem::varform
 		{
 			solve_data_.inversion_check_form = std::make_shared<solver::InversionCheckForm>(
 				space_.n_bases, *space_.bases, space_.geometry_basis_list(), mesh_->is_volume(),
-				args["solver"]["advanced"]["jacobian_threshold"].get<double>(), utils::conservative_default_max_depth,
+				args["solver"]["advanced"]["jacobian_threshold"].get<double>(),
 				args["solver"]["advanced"]["conservative_max_iter"].get<unsigned>());
 			// A linear solve takes no step the form could check: certify the rest state now.
 			solve_data_.inversion_check_form->validate_rest();

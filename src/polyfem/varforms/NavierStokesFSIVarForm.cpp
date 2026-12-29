@@ -25,7 +25,6 @@
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/BoundarySampler.hpp>
-#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/varforms/NonlinearElasticVarForm.hpp>
 
 #include <igl/Timer.h>
@@ -916,7 +915,7 @@ namespace polyfem::varform
 			// The mesh displacement is checked as NonlinearElasticVarForm checks its displacement.
 			const auto inversion_check_form = std::make_shared<solver::InversionCheckForm>(
 				mesh_displacement_space_.n_bases, *mesh_displacement_space_.bases, space_.geometry_basis_list(), mesh_->is_volume(),
-				args["solver"]["advanced"]["jacobian_threshold"].get<double>(), utils::conservative_default_max_depth,
+				args["solver"]["advanced"]["jacobian_threshold"].get<double>(),
 				args["solver"]["advanced"]["conservative_max_iter"].get<unsigned>());
 			auxiliary_form_->add(mesh_block, inversion_check_form);
 		}
