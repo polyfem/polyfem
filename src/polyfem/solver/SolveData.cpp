@@ -215,9 +215,8 @@ namespace polyfem::solver
 
 		if (assembler.name() == "JensenAMIPS" || assembler.name() == "JensenIsometric")
 		{
-			// These materials have their own elastic form, which also limits the line search step.
-			if (check_inversion != ElementInversionCheck::Discrete)
-				log_and_throw_error("{} supports only \"Discrete\" for solver/advanced/check_inversion", assembler.name());
+			// These materials have their own elastic form, which also limits the line search step;
+			// the conservative check below, when enabled, caps it further.
 			if (assembler.name() == "JensenIsometric")
 				elastic_form = std::make_shared<BernsteinIsometricForm>(
 					n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, bernstein_params);
