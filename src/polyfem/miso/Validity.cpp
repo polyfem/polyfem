@@ -22,9 +22,7 @@
 #include <miso2/Relaunch.hpp>
 #include <miso2/miso2.hpp>
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <span>
 #include <utility>
 #include <vector>
@@ -37,21 +35,6 @@ namespace polyfem::validity
 {
 	namespace
 	{
-		/// Binary digits after the point of the dyadic x (0 for an integer), or more than 52 if x
-		/// is not dyadic: the depth of the bisections that placed a vertex of miso's boxes. The
-		/// same as utils' fractional_bits (Jacobian.cpp), which this file cannot include: the
-		/// interface compiles against Eigen and miso alone.
-		int fractional_bits(double x)
-		{
-			int bits = 0;
-			while (x != std::floor(x) && bits <= 52)
-			{
-				x *= 2;
-				++bits;
-			}
-			return bits;
-		}
-
 		using miso2::Interval;
 
 
@@ -104,16 +87,6 @@ namespace polyfem::validity
 			if (!(nodes.array() == first.array()).all())
 				throw std::invalid_argument("validity: the node coordinates of a " + element_name(Dim, Deg) + " differ from an earlier call");
 			return ordering;
-		}
-
-		/// The first Dim entries of a miso witness as a row vector.
-		template <unsigned Dim>
-		Eigen::RowVectorXd point(const std::array<double, miso2::maxDimension> &w)
-		{
-			Eigen::RowVectorXd p(Dim);
-			for (unsigned c = 0; c < Dim; ++c)
-				p(c) = w[c];
-			return p;
 		}
 
 		/// A simplex element of dimension Dim and order Deg, and the problems formulated on it. Every
@@ -226,40 +199,16 @@ namespace polyfem::validity
 				return miso2::jacobianDeterminant(miso2::lerp(sum(rest, map<B>(ordering, v[1])), sum(rest, map<B>(ordering, v[2]))));
 			}
 
-			/// A point x in the coordinates of frame `frame` of solve's answer s (Region::frame, 0
-			/// the domain's), in the domain's: a frame of the precision relaunch maps its reference
-			/// simplex onto a box of its parent, vertex to vertex (miso's FrameRecord), so x's
-			/// barycentric coordinates weight that box's vertices.
-			template <typename Regions>
-			static std::array<double, Dim> in_domain(const Regions &s, unsigned frame, std::array<double, Dim> x)
-			{
-				while (frame != 0)
-				{
-					const auto &f = s.frames[frame - 1];
-					std::array<double, Dim> y{};
-					double last = 1;
-					for (unsigned c = 0; c < Dim; ++c)
-						last -= x[c];
-					for (unsigned c = 0; c <= Dim; ++c)
-						for (unsigned k = 0; k < Dim; ++k)
-							y[k] += (c < Dim ? x[c] : last) * double(f.simplex[0].v[c][k]);
-					x = y;
-					frame = f.parent;
-				}
-				return x;
-			}
-
 			/// Is there a point with det J <= threshold? solve with findOne through miso's build
 			/// entry on det (a build's arguments -> det J, or degenerateAt(det J, ...) for a known
-			/// zero at corner `excluded` of the simplex, -1 for none) and its inputs: the first
-			/// vertex found with det J <= threshold is the witness; rejecting every box certifies
-			/// the element; the depth cap (per frame of the precision relaunch), the memory cap
-			/// (Parameters::maxMemory, 1 GiB of regions and stack, so a det J flat at the threshold
-			/// over a region cannot grow without bound) and the iteration cap
-			/// (Parameters::maxIterations, the boxes popped) make it give up, which counts as
-			/// invalid.
+			/// zero at a corner of the simplex) and its inputs: a vertex found with det J <=
+			/// threshold decides invalid; rejecting every box certifies the element; the depth cap
+			/// (per frame of the precision relaunch), the memory cap (Parameters::maxMemory, 1 GiB
+			/// of regions and stack, so a det J flat at the threshold over a region cannot grow
+			/// without bound) and the iteration cap (Parameters::maxIterations, the boxes popped)
+			/// make it give up, which counts as invalid.
 			template <typename Det, typename Inputs>
-			static StaticResult static_search(const Det &det, const Inputs &inputs, const double threshold, const unsigned max_depth, const unsigned max_iterations, const int excluded)
+			static StaticResult static_search(const Det &det, const Inputs &inputs, const double threshold, const unsigned max_depth, const unsigned max_iterations)
 			{
 				const auto build = [&det](const auto &...a) { return miso2::leaves(det(a...)); };
 				const auto h = std::get<1>(std::apply(build, inputs)); // the handle of det J, for the comparison
@@ -273,46 +222,12 @@ namespace polyfem::validity
 				if (s.found)
 				{
 					r.invalid = true;
-					r.witness = point<Dim>(s.witness);
 					return r;
 				}
 				if (!s.unresolved)
 					return r; // every box rejected: det J > threshold throughout
-				// Given up: ambiguous counts as invalid; point at the newest vertex of the deepest
-				// box left undecided: the vertex with the most fractional bits, the last midpoint the
-				// bisections placed (never a corner of the element once the box was bisected), at the
-				// depth the quadrature then refines to around it; never the known zero (det J is 0
-				// there by construction).
-				r.invalid = r.gave_up = true;
+				r.invalid = r.gave_up = true; // given up: ambiguous counts as invalid
 				r.iteration_cap = s.iterationCapReached;
-				if (s.regions.empty())
-					return r;
-				const auto *deepest = &s.regions.front();
-				for (const auto &region : s.regions)
-					if (region.depth > deepest->depth)
-						deepest = &region;
-				int best = -1;
-				for (unsigned c = 0; c <= Dim; ++c)
-				{
-					std::array<double, Dim> x;
-					for (unsigned k = 0; k < Dim; ++k)
-						x[k] = deepest->simplex[0].v[c][k];
-					x = in_domain(s, deepest->frame, x);
-					double total = 0;
-					int bits = 0;
-					for (unsigned k = 0; k < Dim; ++k)
-					{
-						total += x[k];
-						bits = std::max(bits, fractional_bits(x[k]));
-					}
-					const bool known_zero = excluded >= 0 && (excluded == int(Dim) ? total == 0 : x[excluded] == 1);
-					if (known_zero || bits <= best)
-						continue;
-					best = bits;
-					r.witness.resize(Dim);
-					for (unsigned k = 0; k < Dim; ++k)
-						r.witness(k) = x[k];
-				}
 				return r;
 			}
 
@@ -320,7 +235,7 @@ namespace polyfem::validity
 			{
 				const auto &ordering = node_order<Dim, Deg>(nodes);
 				const auto det = [&ordering](const auto &...a) { return static_det(ordering, a...); };
-				return static_search(det, inputs(values(rest, rest), values(disp, disp)), threshold, max_depth, max_iterations, -1);
+				return static_search(det, inputs(values(rest, rest), values(disp, disp)), threshold, max_depth, max_iterations);
 			}
 
 			/// The corner of the known zero of det J declared by a DegenerateMesh element
@@ -349,7 +264,7 @@ namespace polyfem::validity
 				const auto det = [&ordering, corner, order](const auto &...a) {
 					return miso2::degenerateAt(static_det<miso2::Basis::Bernstein>(ordering, a...), 0, corner, order);
 				};
-				return static_search(det, inputs(values(lo, hi), values(disp, disp)), 0., max_depth, max_iterations, order > 0 ? int(corner) : -1);
+				return static_search(det, inputs(values(lo, hi), values(disp, disp)), 0., max_depth, max_iterations);
 			}
 
 			/// The first t with det J <= threshold: minimize t through miso's build entry on det (a
@@ -382,8 +297,6 @@ namespace polyfem::validity
 				r.unresolved = res.unresolved;
 				r.iteration_cap = res.iterationCapReached;
 				r.boxes = res.boxes;
-				if (std::isfinite(res.upper))
-					r.witness = point<Dim>(res.witness); // the other factors only: the simplex point
 				return r;
 			}
 

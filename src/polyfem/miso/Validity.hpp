@@ -37,11 +37,6 @@ namespace polyfem::validity
 		bool gave_up = false;
 		/// The cap that stopped it was the iteration cap (max_iterations).
 		bool iteration_cap = false;
-		/// Reference coordinates of a vertex where det J <= threshold is certified, or,
-		/// when the search gave up, the newest vertex (never the known zero) of the deepest
-		/// box a shallow search leaves undecided; empty when valid, or when nothing is known
-		/// (order 1: a constant det J).
-		Eigen::RowVectorXd witness;
 		/// Boxes the search looked at.
 		unsigned boxes = 0;
 	};
@@ -73,8 +68,6 @@ namespace polyfem::validity
 		bool unresolved = false;
 		/// The cap that stopped it was the iteration cap (max_iterations).
 		bool iteration_cap = false;
-		/// Reference coordinates of the vertex where upper is certified; empty if none.
-		Eigen::RowVectorXd witness;
 		/// Boxes the search looked at.
 		unsigned boxes = 0;
 	};
@@ -106,7 +99,7 @@ namespace polyfem::validity
 	/// edge control points next to that vertex coincide with it (a trusted identity of the
 	/// coefficients given here), so det J vanishes there to order `order`, and the search
 	/// certifies det J > 0 on the rest of the element (miso's degenerateAt: the vertex is never
-	/// sampled, never a witness). order 0 (vertex ignored): no known zero, the same search as
+	/// sampled). order 0 (vertex ignored): no known zero, the same search as
 	/// static_check / continuous_check on these control points.
 	///@{
 	StaticResult static_check_bernstein(
