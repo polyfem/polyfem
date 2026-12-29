@@ -879,3 +879,25 @@ TEST_CASE("growth_law_stress_output", "[growth][growth_stress]")
 		}
 	}
 }
+
+TEST_CASE("growth_solver_info", "[growth][growth_law]")
+{
+	// Every nonlinear subsolve, the augmented Lagrangian ones included, reports the solver that ran.
+	// Pushing x=1 further than the first layer of cells inverts them, so the solve starts with those.
+	const std::string mesh = write_cube_mesh(scratch_dir(), 2);
+	json args = cube_args(mesh, /*lambda=*/0.4, 469.0, 1, 1.0, "t");
+	args["boundary_conditions"]["dirichlet_boundary"].erase(4); // y=1 stays free
+
+	const GrowthRun r = run_growth(args);
+	int n_al = 0;
+	for (const json &entry : test::VarFormTestAccess::solver_info(*r.vf))
+	{
+		if (entry["type"] != "al" && entry["type"] != "rc")
+			continue;
+		n_al += entry["type"] == "al";
+		CAPTURE(entry.dump());
+		CHECK(entry["info"].value("iterations", -1) >= 0);
+		CHECK(entry["info"].contains("status"));
+	}
+	CHECK(n_al > 0);
+}

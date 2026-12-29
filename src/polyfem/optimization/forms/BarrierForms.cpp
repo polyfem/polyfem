@@ -138,13 +138,12 @@ namespace polyfem::solver
 
 	void CollisionBarrierForm::build_collision_set(const Eigen::MatrixXd &displaced_surface)
 	{
-		static Eigen::MatrixXd cached_displaced_surface;
-		if (cached_displaced_surface.size() == displaced_surface.size() && cached_displaced_surface == displaced_surface)
+		if (cached_displaced_surface_.size() == displaced_surface.size() && cached_displaced_surface_ == displaced_surface)
 			return;
 
 		collision_set.build(collision_mesh_, displaced_surface, dhat_, dmin_, ipc::create_broad_phase(broad_phase_method_).get());
 
-		cached_displaced_surface = displaced_surface;
+		cached_displaced_surface_ = displaced_surface;
 	}
 
 	Eigen::VectorXd CollisionBarrierForm::get_updated_mesh_nodes(const Eigen::VectorXd &x) const
@@ -370,13 +369,12 @@ namespace polyfem::solver
 
 	void DeformedCollisionBarrierForm::build_collision_set(const Eigen::MatrixXd &displaced_surface)
 	{
-		static Eigen::MatrixXd cached_displaced_surface;
-		if (cached_displaced_surface.size() == displaced_surface.size() && cached_displaced_surface == displaced_surface)
+		if (cached_displaced_surface_.size() == displaced_surface.size() && cached_displaced_surface_ == displaced_surface)
 			return;
 
 		collision_set.build(collision_mesh_, displaced_surface, dhat_, 0, ipc::create_broad_phase(broad_phase_method_).get());
 
-		cached_displaced_surface = displaced_surface;
+		cached_displaced_surface_ = displaced_surface;
 	}
 
 	Eigen::VectorXd DeformedCollisionBarrierForm::get_updated_mesh_nodes(const Eigen::VectorXd &x) const

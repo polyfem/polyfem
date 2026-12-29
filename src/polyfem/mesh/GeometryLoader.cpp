@@ -77,7 +77,7 @@ namespace polyfem::mesh
 		const bool non_conforming) const
 	{
 		if (!is_param_valid(j_mesh, "mesh"))
-			log_and_throw_error("Mesh {} is mising a \"mesh\" field!", j_mesh);
+			log_and_throw_error("Mesh {} is mising a \"mesh\" field!", j_mesh.dump());
 
 		if (j_mesh["extract"].get<std::string>() != "volume")
 			log_and_throw_error("Only volumetric elements are implemented for FEM meshes!");
@@ -336,7 +336,7 @@ namespace polyfem::mesh
 				continue;
 
 			if (geometry["type"] != "mesh" && geometry["type"] != "mesh_array")
-				log_and_throw_error("Invalid geometry type \"{}\" for FEM mesh!", geometry["type"]);
+				log_and_throw_error("Invalid geometry type {} for FEM mesh!", geometry["type"].dump());
 
 			const std::unique_ptr<Mesh> tmp_mesh = load_fem_entry(geometry, non_conforming);
 
@@ -392,7 +392,7 @@ namespace polyfem::mesh
 		const int dim) const
 	{
 		if (!is_param_valid(j_mesh, "mesh"))
-			log_and_throw_error("Mesh obstacle {} is mising a \"mesh\" field!", j_mesh);
+			log_and_throw_error("Mesh obstacle {} is mising a \"mesh\" field!", j_mesh.dump());
 
 		SurfaceMesh result = MeshLoader(resources_).load_surface(j_mesh["mesh"].get<std::string>(), /*keep_volume=*/true);
 		auto &vertices = result.vertices;
@@ -703,7 +703,7 @@ namespace polyfem::mesh
 			}
 			else
 			{
-				log_and_throw_error("Invalid geometry type \"{}\" for obstacle!", geometry["type"]);
+				log_and_throw_error("Invalid geometry type {} for obstacle!", geometry["type"].dump());
 			}
 		}
 
