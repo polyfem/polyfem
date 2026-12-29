@@ -10,6 +10,7 @@
 #include <algorithms/solve.hpp>
 #include <algorithms/minimize.hpp>
 #include <algorithms/batch-minimize.hpp>
+#include <tight/Rounding.hpp>
 using namespace miso;
 #endif
 
@@ -128,69 +129,70 @@ namespace polyfem::utils
 	{
 		std::vector<int> invalidList;
 #ifdef POLYFEM_WITH_MISO
-		RealInterval::init();
-		const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
-		const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
-		const Eigen::MatrixXd cp = extract_nodes(dim, bases, gbases, u, order);
-		const int n_elem = static_cast<int>(bases.size());
+		// The interval arithmetic needs upward rounding; the caller's mode comes back at the end.
+		tight::roundUpward([&] {
+			const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
+			const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
+			const Eigen::MatrixXd cp = extract_nodes(dim, bases, gbases, u, order);
+			const int n_elem = static_cast<int>(bases.size());
 
-		auto run_solve = [&](auto problem, int e) {
-			Parameters params;
-			params.constraintEpsilon.assign(1, 0.0);
-			params.maxIter = max_iter;
-			params.findOne = true;
-			Info info;
-			auto sols = solve(std::move(problem), params, &info);
-			if (!info.success())
-				logger().warn("Jacobian solve gave up at element {} after {} iterations", e, info.numIterations);
-			return !sols.empty();
-		};
+			auto run_solve = [&](auto problem, int e) {
+				Parameters params;
+				params.constraintEpsilon.assign(1, 0.0);
+				params.maxIter = max_iter;
+				params.findOne = true;
+				Info info;
+				auto sols = solve(std::move(problem), params, &info);
+				if (!info.success())
+					logger().warn("Jacobian solve gave up at element {} after {} iterations", e, info.numIterations);
+				return !sols.empty();
+			};
 
-		for (int e = 0; e < n_elem; ++e)
-		{
-			const int o = e * n_per;
-			bool invalid = false;
-			if (dim == 2)
+			for (int e = 0; e < n_elem; ++e)
 			{
-				switch (order)
+				const int o = e * n_per;
+				bool invalid = false;
+				if (dim == 2)
 				{
-				case 1:
-					invalid = JacEval_P1Tri(rv<3>(cp, o, 0, tri1_perm), rv<3>(cp, o, 1, tri1_perm)) <= 0;
-					break;
-				case 2:
-					invalid = run_solve(make_p2tri_val(cp, o), e);
-					break;
-				case 3:
-					invalid = run_solve(make_p3tri_val(cp, o), e);
-					break;
-				case 4:
-					invalid = run_solve(make_p4tri_val(cp, o), e);
-					break;
-				default:
-					throw std::invalid_argument("Order not supported");
+					switch (order)
+					{
+					case 1:
+						invalid = JacEval_P1Tri(rv<3>(cp, o, 0, tri1_perm), rv<3>(cp, o, 1, tri1_perm)) <= 0;
+						break;
+					case 2:
+						invalid = run_solve(make_p2tri_val(cp, o), e);
+						break;
+					case 3:
+						invalid = run_solve(make_p3tri_val(cp, o), e);
+						break;
+					case 4:
+						invalid = run_solve(make_p4tri_val(cp, o), e);
+						break;
+					default:
+						throw std::invalid_argument("Order not supported");
+					}
 				}
-			}
-			else
-			{
-				switch (order)
+				else
 				{
-				case 1:
-					invalid = JacEval_P1Tet(rv<4>(cp, o, 0, tet1_perm), rv<4>(cp, o, 1, tet1_perm), rv<4>(cp, o, 2, tet1_perm)) <= 0;
-					break;
-				case 2:
-					invalid = run_solve(make_p2tet_val(cp, o), e);
-					break;
-				case 3:
-					invalid = run_solve(make_p3tet_val(cp, o), e);
-					break;
-				default:
-					throw std::invalid_argument("Order not supported");
+					switch (order)
+					{
+					case 1:
+						invalid = JacEval_P1Tet(rv<4>(cp, o, 0, tet1_perm), rv<4>(cp, o, 1, tet1_perm), rv<4>(cp, o, 2, tet1_perm)) <= 0;
+						break;
+					case 2:
+						invalid = run_solve(make_p2tet_val(cp, o), e);
+						break;
+					case 3:
+						invalid = run_solve(make_p3tet_val(cp, o), e);
+						break;
+					default:
+						throw std::invalid_argument("Order not supported");
+					}
 				}
+				if (invalid)
+					invalidList.push_back(e);
 			}
-			if (invalid)
-				invalidList.push_back(e);
-		}
-		RealInterval::deinit();
+		});
 #else
 		log_and_throw_error("Enable Bezier or Miso library to allow robust Jacobian check!");
 #endif
@@ -207,76 +209,76 @@ namespace polyfem::utils
 		const unsigned max_iter)
 	{
 #ifdef POLYFEM_WITH_MISO
-		RealInterval::init();
-		const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
-		const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
-		const Eigen::MatrixXd cp = extract_nodes(dim, bases, gbases, u, order);
-		const int n_elem = static_cast<int>(bases.size());
+		// The interval arithmetic needs upward rounding; the caller's mode comes back at the end.
+		return tight::roundUpward([&]() -> std::tuple<bool, int, Tree> {
+			const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
+			const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
+			const Eigen::MatrixXd cp = extract_nodes(dim, bases, gbases, u, order);
+			const int n_elem = static_cast<int>(bases.size());
 
-		auto run_solve = [threshold, max_iter](auto problem, int e) {
-			Parameters params;
-			params.constraintEpsilon.assign(1, threshold);
-			params.maxIter = max_iter;
-			params.findOne = true;
-			Info info;
-			auto sols = solve(std::move(problem), params, &info);
-			if (!info.success())
-			{
-				logger().warn("Jacobian solve gave up at element {} after {} iterations", e, info.numIterations);
-				return true; // ambiguous counts as invalid
-			}
-			return !sols.empty();
-		};
-
-		for (int e = 0; e < n_elem; ++e)
-		{
-			const int o = e * n_per;
-			bool invalid = false;
-			if (dim == 2)
-			{
-				switch (order)
+			auto run_solve = [threshold, max_iter](auto problem, int e) {
+				Parameters params;
+				params.constraintEpsilon.assign(1, threshold);
+				params.maxIter = max_iter;
+				params.findOne = true;
+				Info info;
+				auto sols = solve(std::move(problem), params, &info);
+				if (!info.success())
 				{
-				case 1:
-					invalid = JacEval_P1Tri(rv<3>(cp, o, 0, tri1_perm), rv<3>(cp, o, 1, tri1_perm)) <= 0;
-					break;
-				case 2:
-					invalid = run_solve(make_p2tri_val(cp, o), e);
-					break;
-				case 3:
-					invalid = run_solve(make_p3tri_val(cp, o), e);
-					break;
-				case 4:
-					invalid = run_solve(make_p4tri_val(cp, o), e);
-					break;
-				default:
-					throw std::invalid_argument("Order not supported");
+					logger().warn("Jacobian solve gave up at element {} after {} iterations", e, info.numIterations);
+					return true; // ambiguous counts as invalid
+				}
+				return !sols.empty();
+			};
+
+			for (int e = 0; e < n_elem; ++e)
+			{
+				const int o = e * n_per;
+				bool invalid = false;
+				if (dim == 2)
+				{
+					switch (order)
+					{
+					case 1:
+						invalid = JacEval_P1Tri(rv<3>(cp, o, 0, tri1_perm), rv<3>(cp, o, 1, tri1_perm)) <= 0;
+						break;
+					case 2:
+						invalid = run_solve(make_p2tri_val(cp, o), e);
+						break;
+					case 3:
+						invalid = run_solve(make_p3tri_val(cp, o), e);
+						break;
+					case 4:
+						invalid = run_solve(make_p4tri_val(cp, o), e);
+						break;
+					default:
+						throw std::invalid_argument("Order not supported");
+					}
+				}
+				else
+				{
+					switch (order)
+					{
+					case 1:
+						invalid = JacEval_P1Tet(rv<4>(cp, o, 0, tet1_perm), rv<4>(cp, o, 1, tet1_perm), rv<4>(cp, o, 2, tet1_perm)) <= 0;
+						break;
+					case 2:
+						invalid = run_solve(make_p2tet_val(cp, o), e);
+						break;
+					case 3:
+						invalid = run_solve(make_p3tet_val(cp, o), e);
+						break;
+					default:
+						throw std::invalid_argument("Order not supported");
+					}
+				}
+				if (invalid)
+				{
+					return {false, e, Tree{}};
 				}
 			}
-			else
-			{
-				switch (order)
-				{
-				case 1:
-					invalid = JacEval_P1Tet(rv<4>(cp, o, 0, tet1_perm), rv<4>(cp, o, 1, tet1_perm), rv<4>(cp, o, 2, tet1_perm)) <= 0;
-					break;
-				case 2:
-					invalid = run_solve(make_p2tet_val(cp, o), e);
-					break;
-				case 3:
-					invalid = run_solve(make_p3tet_val(cp, o), e);
-					break;
-				default:
-					throw std::invalid_argument("Order not supported");
-				}
-			}
-			if (invalid)
-			{
-				RealInterval::deinit();
-				return {false, e, Tree{}};
-			}
-		}
-		RealInterval::deinit();
-		return {true, -1, Tree{}};
+			return {true, -1, Tree{}};
+		});
 #else
 		log_and_throw_error("Enable Bezier or Miso library to allow robust Jacobian check!");
 		return {false, -1, Tree{}};
@@ -294,96 +296,96 @@ namespace polyfem::utils
 		const unsigned max_iter)
 	{
 #ifdef POLYFEM_WITH_MISO
-		RealInterval::init();
-		const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
-		const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
-		const Eigen::MatrixXd cp1 = extract_nodes(dim, bases, gbases, u1, order);
-		const Eigen::MatrixXd cp2 = extract_nodes(dim, bases, gbases, u2, order);
-		const int n_elem = static_cast<int>(bases.size());
+		// The interval arithmetic needs upward rounding; the caller's mode comes back at the end.
+		return tight::roundUpward([&]() -> std::tuple<double, int, double, Tree> {
+			const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
+			const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
+			const Eigen::MatrixXd cp1 = extract_nodes(dim, bases, gbases, u1, order);
+			const Eigen::MatrixXd cp2 = extract_nodes(dim, bases, gbases, u2, order);
+			const int n_elem = static_cast<int>(bases.size());
 
-		double step = 1.0;
-		int invalid_id = -1;
-		double invalid_step = 1.0;
-		Tree tree;
+			double step = 1.0;
+			int invalid_id = -1;
+			double invalid_step = 1.0;
+			Tree tree;
 
-		// Spatial split: 2^dim children (ignore time subdivisions)
-		const unsigned n_children = (dim == 2) ? 4u : 8u;
+			// Spatial split: 2^dim children (ignore time subdivisions)
+			const unsigned n_children = (dim == 2) ? 4u : 8u;
 
-		// Build a vector of all per-element problems (same type for all elements) and
-		// run a single batch_minimize over the entire mesh.
-		auto run_batch = [&](auto factory) {
-			using ProblemType = decltype(factory(0));
-			std::vector<ProblemType> problems;
-			problems.reserve(n_elem);
-			for (int e = 0; e < n_elem; ++e)
-				problems.push_back(factory(e * n_per));
+			// Build a vector of all per-element problems (same type for all elements) and
+			// run a single batch_minimize over the entire mesh.
+			auto run_batch = [&](auto factory) {
+				using ProblemType = decltype(factory(0));
+				std::vector<ProblemType> problems;
+				problems.reserve(n_elem);
+				for (int e = 0; e < n_elem; ++e)
+					problems.push_back(factory(e * n_per));
 
-			Parameters params;
-			params.targetPrecision = precision;
-			params.constraintEpsilon.assign(1, threshold);
-			params.maxIter = max_iter;
-			params.requiredMinimum = 0.;
-			params.minBoxWidth = 0.;
-			Info info;
-			auto result = batch_minimize(std::move(problems), params, &info);
-			const double t_lo = lower(result);
-			if (!info.success())
+				Parameters params;
+				params.targetPrecision = precision;
+				params.constraintEpsilon.assign(1, threshold);
+				params.maxIter = max_iter;
+				params.requiredMinimum = 0.;
+				params.minBoxWidth = 0.;
+				Info info;
+				auto result = batch_minimize(std::move(problems), params, &info);
+				const double t_lo = lower(result);
+				if (!info.success())
+				{
+					if (t_lo <= 0)
+						logger().error("Jacobian batch_minimize gave up with step size 0 after {} iterations", info.numIterations);
+					else
+						logger().warn("Jacobian batch_minimize gave up after {} iterations (step={})", info.numIterations, t_lo);
+				}
+				if (t_lo < step)
+				{
+					step = t_lo;
+					invalid_id = info.pathToFeasibleId ? static_cast<int>(*info.pathToFeasibleId) : -1;
+					invalid_step = upper(result);
+					tree = Tree{};
+					build_tree(tree, info.pathToFeasible, n_children);
+				}
+			};
+
+			if (dim == 2)
 			{
-				if (t_lo <= 0)
-					logger().error("Jacobian batch_minimize gave up with step size 0 after {} iterations", info.numIterations);
-				else
-					logger().warn("Jacobian batch_minimize gave up after {} iterations (step={})", info.numIterations, t_lo);
+				switch (order)
+				{
+				case 1:
+					run_batch([&](int o) { return make_p1tri_cgv(cp1, cp2, o); });
+					break;
+				case 2:
+					run_batch([&](int o) { return make_p2tri_cgv(cp1, cp2, o); });
+					break;
+				case 3:
+					run_batch([&](int o) { return make_p3tri_cgv(cp1, cp2, o); });
+					break;
+				case 4:
+					run_batch([&](int o) { return make_p4tri_cgv(cp1, cp2, o); });
+					break;
+				default:
+					throw std::invalid_argument("Order not supported");
+				}
 			}
-			if (t_lo < step)
+			else
 			{
-				step = t_lo;
-				invalid_id = info.pathToFeasibleId ? static_cast<int>(*info.pathToFeasibleId) : -1;
-				invalid_step = upper(result);
-				tree = Tree{};
-				build_tree(tree, info.pathToFeasible, n_children);
+				switch (order)
+				{
+				case 1:
+					run_batch([&](int o) { return make_p1tet_cgv(cp1, cp2, o); });
+					break;
+				case 2:
+					run_batch([&](int o) { return make_p2tet_cgv(cp1, cp2, o); });
+					break;
+				case 3:
+					run_batch([&](int o) { return make_p3tet_cgv(cp1, cp2, o); });
+					break;
+				default:
+					throw std::invalid_argument("Order not supported");
+				}
 			}
-		};
-
-		if (dim == 2)
-		{
-			switch (order)
-			{
-			case 1:
-				run_batch([&](int o) { return make_p1tri_cgv(cp1, cp2, o); });
-				break;
-			case 2:
-				run_batch([&](int o) { return make_p2tri_cgv(cp1, cp2, o); });
-				break;
-			case 3:
-				run_batch([&](int o) { return make_p3tri_cgv(cp1, cp2, o); });
-				break;
-			case 4:
-				run_batch([&](int o) { return make_p4tri_cgv(cp1, cp2, o); });
-				break;
-			default:
-				throw std::invalid_argument("Order not supported");
-			}
-		}
-		else
-		{
-			switch (order)
-			{
-			case 1:
-				run_batch([&](int o) { return make_p1tet_cgv(cp1, cp2, o); });
-				break;
-			case 2:
-				run_batch([&](int o) { return make_p2tet_cgv(cp1, cp2, o); });
-				break;
-			case 3:
-				run_batch([&](int o) { return make_p3tet_cgv(cp1, cp2, o); });
-				break;
-			default:
-				throw std::invalid_argument("Order not supported");
-			}
-		}
-
-		RealInterval::deinit();
-		return {step, invalid_id, invalid_step, tree};
+			return {step, invalid_id, invalid_step, tree};
+		});
 #else
 		log_and_throw_error("Enable Bezier or Miso library to allow robust Jacobian check!");
 		return {1.0, -1, 1.0, Tree{}};
