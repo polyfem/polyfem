@@ -882,6 +882,20 @@ TEST_CASE("collision pairs select the bodies that collide", "[collision_proxy]")
 	// Without body IDs the pairs mean nothing.
 	CHECK_THROWS_WITH(colliding(false, "[[1, 2]]"), Catch::Matchers::ContainsSubstring("collision_body_ids"));
 
+	// C without its edges: free points, which collide, but cannot have body IDs.
+	{
+		std::ofstream obj(dir / "proxy.obj"), ids(dir / "ids.txt");
+		for (int i = 0; i < 12; ++i)
+			obj << "v " << V(i, 0) << " " << V(i, 1) << " 0\n";
+		for (int i = 0; i < 8; ++i)
+		{
+			obj << "l " << i + 1 << " " << (i % 4 == 3 ? i - 2 : i + 2) << "\n";
+			ids << i / 4 + 1 << "\n";
+		}
+	}
+	CHECK(colliding(false, "") == Pairs{"AA", "AB", "AC", "BB", "BC", "CC"});
+	CHECK_THROWS_WITH(colliding(true, "[[1, 2]]"), Catch::Matchers::ContainsSubstring("Vertex 8 of the collision mesh is in no edge"));
+
 	std::error_code ec; // files a reader left open cannot be removed on Windows
 	fs::remove_all(dir, ec);
 }

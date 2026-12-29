@@ -465,6 +465,14 @@ namespace polyfem::varform
 					collision_body_ids = mesh::load_collision_proxy_collision_body_ids(
 						resources, collision_mesh_args["collision_body_ids"].get<std::string>(),
 						primitives, collision_vertices.rows());
+
+					// Only faces have IDs: a free edge or point next to them would never collide with a body.
+					for (const Eigen::VectorXi &vertices : {Eigen::VectorXi(collision_edges.reshaped()), collision_codim_vids})
+						for (const int v : vertices)
+							if (collision_body_ids[v].empty())
+								log_and_throw_error(
+									"Vertex {} of the collision mesh is in no {}, so contact/collision_mesh/collision_body_ids gives it no body ID",
+									v, primitives.cols() == 2 ? "edge" : "face");
 				}
 			}
 			else if (collision_mesh_args.contains("tessellation_type")

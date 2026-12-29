@@ -1388,7 +1388,7 @@
         "pointer": "/contact/collision_mesh/collision_body_ids",
         "type": "string",
         "default": "",
-        "doc": "Path to a text file with the collision body IDs of the collision mesh: line i lists the integer IDs of face i (edge i in 2D), one or more, separated by spaces. There must be exactly one line per face. A vertex has the IDs of all its faces. When set, two bodies collide only if contact/collision_pairs lists them."
+        "doc": "Path to a text file with the collision body IDs of the collision mesh: line i lists the integer IDs of face i (edge i in 2D), one or more, separated by spaces. There must be exactly one line per face. A vertex has the IDs of all its faces, and must be in at least one: free edges and points are not allowed. When set, two bodies collide only if contact/collision_pairs lists them."
     },
     {
         "pointer": "/contact/periodic",
