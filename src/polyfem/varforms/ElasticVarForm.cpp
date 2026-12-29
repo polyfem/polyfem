@@ -234,8 +234,7 @@ namespace polyfem::varform
 
 		degenerate_mesh_.reset();
 		const std::string degenerate_file = args["solver"]["advanced"].value("degenerate_edges", std::string());
-		const std::string check_inversion = args["solver"]["advanced"]["check_inversion"];
-		if ((check_inversion == "ConservativeStatic" || check_inversion == "ConservativeContinuous") && !degenerate_file.empty())
+		if (args["solver"]["advanced"]["check_inversion"] == "Conservative" && !degenerate_file.empty())
 		{
 			if (args["space"].value("basis_type", std::string("Lagrange")) != "Bernstein")
 				log_and_throw_error("Degenerate edge metadata requires space.basis_type = Bernstein");

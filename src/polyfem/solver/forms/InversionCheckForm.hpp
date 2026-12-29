@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Form.hpp"
-#include "ElasticForm.hpp" // ElementInversionCheck
 
 #include <polyfem/basis/ElementBases.hpp>
 #include <polyfem/utils/Jacobian.hpp>
@@ -14,24 +13,20 @@ namespace polyfem::solver
 	/// @brief The conservative inversion check of solver/advanced/check_inversion,
 	/// as a form with no energy: the single validity check of every material.
 	///
-	/// - ConservativeStatic: is_step_acceptable() certifies the configuration the
-	///   line search is about to accept (MiSo static check). A rejection leaves the
-	///   objective unchanged, so the line search backtracks along the same
-	///   direction (rejection_kept_problem()).
-	/// - ConservativeContinuous: max_step_size() certifies the whole segment and
-	///   caps the step short of the first inversion.
-	///
-	/// Both also check whole configurations through is_step_collision_free(), which
-	/// the augmented Lagrangian solver calls on its projections.
+	/// max_step_size() certifies the whole segment between two configurations
+	/// (utils::max_time_step) and caps the step short of the first inversion.
+	/// Whole configurations are checked through is_step_collision_free(), which
+	/// the augmented Lagrangian solver calls on its projections, and the rest
+	/// state once, before the first check.
 	class InversionCheckForm : public Form
 	{
 	public:
-		/// @param check ConservativeStatic or ConservativeContinuous
+		/// @param jacobian_threshold det J an element must keep (0 forbids only inversion)
+		/// @param max_depth,max_iter the search's caps; an element past them counts as invalid
 		InversionCheckForm(const int n_bases,
 						   const std::vector<basis::ElementBases> &bases,
 						   const std::vector<basis::ElementBases> &geom_bases,
 						   const bool is_volume,
-						   const ElementInversionCheck check,
 						   const double jacobian_threshold,
 						   const unsigned max_depth,
 						   const unsigned max_iter);
@@ -42,12 +37,8 @@ namespace polyfem::solver
 		/// degenerate solvers; call before the first solve.
 		void set_degenerate(std::shared_ptr<const utils::DegenerateMesh> degenerate);
 
-		ElementInversionCheck check() const { return check_; }
-
-		bool is_step_acceptable(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 		bool is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
-		bool rejection_kept_problem() override;
 
 		/// Logs what the check cost over the solve.
 		void finish() override;
@@ -68,7 +59,6 @@ namespace polyfem::solver
 		const std::vector<basis::ElementBases> &bases_;
 		const std::vector<basis::ElementBases> &geom_bases_;
 		const bool is_volume_;
-		const ElementInversionCheck check_;
 		const double jacobian_threshold_;
 		const unsigned max_depth_;
 		const unsigned max_iter_;
@@ -76,10 +66,9 @@ namespace polyfem::solver
 		Eigen::MatrixXd rest_nodes_;
 		std::shared_ptr<const utils::DegenerateMesh> degenerate_;
 		mutable bool rest_validated_ = false;
-		mutable bool kept_ = false; ///< see rejection_kept_problem()
 
 		mutable double check_time_ = 0;
 		mutable long check_calls_ = 0;
-		mutable long rejections_ = 0; ///< static: rejected steps; continuous: capped steps
+		mutable long capped_ = 0; ///< steps the check shortened
 	};
 } // namespace polyfem::solver

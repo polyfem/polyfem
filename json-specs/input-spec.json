@@ -1731,10 +1731,9 @@
         "default": "Discrete",
         "options": [
             "Discrete",
-            "ConservativeStatic",
-            "ConservativeContinuous"
+            "Conservative"
         ],
-        "doc": "How to keep elements from inverting. \"Discrete\" performs no geometric check: inversion is only noticed when the energy sampled at the quadrature points turns non-finite, so inversion between sample points is missed. \"ConservativeStatic\" certifies that each step the line search accepts is inversion-free over the whole element and rejects it otherwise, so the line search backtracks. \"ConservativeContinuous\" certifies the entire segment between two configurations and caps the step accordingly, which is strictly stronger but costs more. Both conservative modes require simplicial meshes (triangles and tetrahedra of order 1 to 4) and a build with POLYFEM_WITH_MISO (miso)."
+        "doc": "How to keep elements from inverting. \"Discrete\" performs no geometric check: inversion is only noticed when the energy sampled at the quadrature points turns non-finite, so inversion between sample points is missed. \"Conservative\" certifies the entire segment between two configurations (max_time_step) and caps the step before the first inversion. It requires simplicial meshes (triangles and tetrahedra of order 1 to 4) and a build with POLYFEM_WITH_MISO (miso)."
     },
     {
         "pointer": "/solver/advanced/jacobian_threshold",
@@ -1746,7 +1745,7 @@
         "pointer": "/solver/advanced/degenerate_edges",
         "type": "string",
         "default": "",
-        "doc": "File of directed edges, one pair of zero-based input mesh point rows per line: an element corner and the control point next to it on an incident edge, collapsed onto it. Requires a conservative check_inversion and cubic Bernstein elements (one collapsed control point per corner for triangles, one or two for tetrahedra; the collapse must hold throughout the simulation). The conservative checks then declare the zero of det J at each collapsed corner to their search, which certifies det J > 0 on the rest of the element (jacobian_threshold must be 0). The energy is then integrated without corner points (use_corner_quadrature is false), since det J is 0 at a collapsed corner."
+        "doc": "File of directed edges, one pair of zero-based input mesh point rows per line: an element corner and the control point next to it on an incident edge, collapsed onto it. Requires check_inversion = \"Conservative\" and cubic Bernstein elements (one collapsed control point per corner for triangles, one or two for tetrahedra; the collapse must hold throughout the simulation). The check then declares the zero of det J at each collapsed corner to their search, which certifies det J > 0 on the rest of the element (jacobian_threshold must be 0). The energy is then integrated without corner points (use_corner_quadrature is false), since det J is 0 at a collapsed corner."
     },
     {
         "pointer": "/solver/advanced/conservative_max_iter",

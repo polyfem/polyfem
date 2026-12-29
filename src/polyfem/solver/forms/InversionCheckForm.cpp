@@ -13,15 +13,12 @@ namespace polyfem::solver
 										   const std::vector<basis::ElementBases> &bases,
 										   const std::vector<basis::ElementBases> &geom_bases,
 										   const bool is_volume,
-										   const ElementInversionCheck check,
 										   const double jacobian_threshold,
 										   const unsigned max_depth,
 										   const unsigned max_iter)
-		: n_bases_(n_bases), bases_(bases), geom_bases_(geom_bases), is_volume_(is_volume), check_(check),
+		: n_bases_(n_bases), bases_(bases), geom_bases_(geom_bases), is_volume_(is_volume),
 		  jacobian_threshold_(jacobian_threshold), max_depth_(max_depth), max_iter_(max_iter)
 	{
-		if (!is_conservative(check_))
-			log_and_throw_error("InversionCheckForm needs a conservative check, not \"Discrete\"");
 		rest_nodes_ = utils::rest_nodes(dim(), bases_, geom_bases_);
 	}
 
@@ -43,37 +40,8 @@ namespace polyfem::solver
 		rest_validated_ = true;
 	}
 
-	bool InversionCheckForm::is_step_acceptable(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const
-	{
-		// Runs only on steps that already passed the line search's descent criteria.
-		if (check_ != ElementInversionCheck::ConservativeStatic)
-			return true;
-		validate_rest();
-
-		double check_time = 0;
-		bool isvalid = false;
-		int id = -1;
-		{
-			POLYFEM_SCOPED_TIMER("Static Jacobian Check", check_time);
-			std::tie(isvalid, id) = is_valid(
-				dim(), bases_, geom_bases_, x1, jacobian_threshold_, max_depth_, max_iter_, &rest_nodes_, degenerate_.get());
-		}
-		check_time_ += check_time;
-		++check_calls_;
-		if (isvalid)
-			return true;
-
-		// Also when the check could not decide (id < 0): stay on the safe side.
-		++rejections_;
-		kept_ = true;
-		logger().debug("Static Jacobian check rejected step at element {}; backtracking", id);
-		return false;
-	}
-
 	double InversionCheckForm::max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const
 	{
-		if (check_ != ElementInversionCheck::ConservativeContinuous)
-			return 1;
 		validate_rest();
 
 		// The largest gap allowed between the certified step and the first
@@ -90,7 +58,7 @@ namespace polyfem::solver
 		check_time_ += check_time;
 		++check_calls_;
 		if (step < 1)
-			++rejections_;
+			++capped_;
 
 		logger().log(step == 0 ? spdlog::level::err : (step == 1. ? spdlog::level::trace : spdlog::level::debug),
 					 "Jacobian max step size: {} at element {}, invalid step size: {}, runtime {} sec",
@@ -111,13 +79,6 @@ namespace polyfem::solver
 		return isvalid;
 	}
 
-	bool InversionCheckForm::rejection_kept_problem()
-	{
-		const bool r = kept_;
-		kept_ = false;
-		return r;
-	}
-
 	Eigen::VectorXd InversionCheckForm::value_per_element_unweighted(const Eigen::VectorXd &x) const
 	{
 		return Eigen::VectorXd::Zero(bases_.size());
@@ -127,13 +88,9 @@ namespace polyfem::solver
 	{
 		if (check_calls_ > 0)
 			logger().debug(
-				"Inversion check ({}): {} calls, {} {}, {:.3f}s total ({:.3f} ms/call)",
-				check_ == ElementInversionCheck::ConservativeStatic ? "static" : "continuous",
-				check_calls_, rejections_,
-				check_ == ElementInversionCheck::ConservativeStatic ? "rejected steps" : "capped steps",
-				check_time_, 1e3 * check_time_ / check_calls_);
+				"Inversion check: {} calls, {} capped steps, {:.3f}s total ({:.3f} ms/call)",
+				check_calls_, capped_, check_time_, 1e3 * check_time_ / check_calls_);
 		check_time_ = 0;
-		check_calls_ = rejections_ = 0;
-		kept_ = false;
+		check_calls_ = capped_ = 0;
 	}
 } // namespace polyfem::solver
