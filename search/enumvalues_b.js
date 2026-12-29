@@ -1,7 +1,7 @@
 var searchData=
 [
-  ['neumann_0',['Neumann',['../namespacepolyfem_1_1assembler.html#a1ccda60ef94536dd9d0dbe5127807de8ab8537a769dbc90cb1762215441212152',1,'polyfem::assembler']]],
-  ['none_1',['NONE',['../namespacepolyfem_1_1assembler.html#a566884380ca026c357915e5613b19667ab50339a10e1de285ac99d4c3990b8693',1,'polyfem::assembler']]],
-  ['normalalignedneumann_2',['NormalAlignedNeumann',['../namespacepolyfem_1_1assembler.html#a1ccda60ef94536dd9d0dbe5127807de8a8eb79103d4a5f785aeec2bbde2e95d75',1,'polyfem::assembler']]],
-  ['numberofspaces_3',['NumberOfSpaces',['../classpolyfem_1_1assembler_1_1_navier_stokes_f_s_i_assembler_data.html#a1dfc3d11cfabf0f5e5065114f78559e3ad78630db4f843b7cf0e8b016a8a03c96',1,'polyfem::assembler::NavierStokesFSIAssemblerData']]]
+  ['macrostrain_0',['MacroStrain',['../namespacepolyfem_1_1solver.html#a1c9e86081b90c3ab43c4d722f65d3c59a9dd66ef403d0478b7300b75f64b62370',1,'polyfem::solver']]],
+  ['meshdisplacement_1',['MeshDisplacement',['../classpolyfem_1_1assembler_1_1_navier_stokes_f_s_i_assembler_data.html#a1dfc3d11cfabf0f5e5065114f78559e3a80f8a37517c4ffb2aa87246da118a1da',1,'polyfem::assembler::NavierStokesFSIAssemblerData']]],
+  ['multi_5fsingular_5fboundary_5fcube_2',['MULTI_SINGULAR_BOUNDARY_CUBE',['../namespacepolyfem_1_1mesh.html#a52d29c294eac8e3515c8c721ac4879c2a16296527365f66f9abb8e41bd6e83c2d',1,'polyfem::mesh']]],
+  ['multi_5fsingular_5finterior_5fcube_3',['MULTI_SINGULAR_INTERIOR_CUBE',['../namespacepolyfem_1_1mesh.html#a52d29c294eac8e3515c8c721ac4879c2a31e4ef24e79a7f6f42adc39e066d9521',1,'polyfem::mesh']]]
 ];

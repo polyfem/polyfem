@@ -3,6 +3,8 @@ var dir_45751013e7de66cb9317c15709b40c18 =
     [ "svd", "dir_43f17fd2e64d753c69e233e9058ba86a.html", "dir_43f17fd2e64d753c69e233e9058ba86a" ],
     [ "autodiff.h", "autodiff_8h.html", "autodiff_8h" ],
     [ "AutodiffTypes.hpp", "_autodiff_types_8hpp.html", "_autodiff_types_8hpp" ],
+    [ "BernsteinDet.cpp", "_bernstein_det_8cpp.html", "_bernstein_det_8cpp" ],
+    [ "BernsteinDet.hpp", "_bernstein_det_8hpp.html", "_bernstein_det_8hpp" ],
     [ "Bessel.hpp", "_bessel_8hpp.html", null ],
     [ "BoundarySampler.cpp", "_boundary_sampler_8cpp.html", null ],
     [ "BoundarySampler.hpp", "_boundary_sampler_8hpp.html", "_boundary_sampler_8hpp" ],

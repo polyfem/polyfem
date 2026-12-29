@@ -37,6 +37,8 @@ var namespacepolyfem_1_1solver =
     [ "BarrierContactForm", "classpolyfem_1_1solver_1_1_barrier_contact_form.html", "classpolyfem_1_1solver_1_1_barrier_contact_form" ],
     [ "BarycenterTargetForm", "classpolyfem_1_1solver_1_1_barycenter_target_form.html", "classpolyfem_1_1solver_1_1_barycenter_target_form" ],
     [ "BCLagrangianForm", "classpolyfem_1_1solver_1_1_b_c_lagrangian_form.html", "classpolyfem_1_1solver_1_1_b_c_lagrangian_form" ],
+    [ "BernsteinIsometricForm", "classpolyfem_1_1solver_1_1_bernstein_isometric_form.html", "classpolyfem_1_1solver_1_1_bernstein_isometric_form" ],
+    [ "BernsteinValidityForm", "classpolyfem_1_1solver_1_1_bernstein_validity_form.html", "classpolyfem_1_1solver_1_1_bernstein_validity_form" ],
     [ "BodyForceDerivative", "classpolyfem_1_1solver_1_1_body_force_derivative.html", null ],
     [ "BodyForm", "classpolyfem_1_1solver_1_1_body_form.html", "classpolyfem_1_1solver_1_1_body_form" ],
     [ "BoundarySmoothingForm", "classpolyfem_1_1solver_1_1_boundary_smoothing_form.html", "classpolyfem_1_1solver_1_1_boundary_smoothing_form" ],

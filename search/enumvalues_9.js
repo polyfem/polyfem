@@ -1,4 +1,4 @@
 var searchData=
 [
-  ['lameparameter_0',['LameParameter',['../namespacepolyfem_1_1solver.html#a1c9e86081b90c3ab43c4d722f65d3c59af85a0e688bf256d124f6dc011c7cb51e',1,'polyfem::solver']]]
+  ['jensen_0',['Jensen',['../classpolyfem_1_1solver_1_1_bernstein_validity_form.html#a92393c14ec3cd0f3a5985f1613e56105a7e0e7ac2a199e8e2ecb30499a3b2153c',1,'polyfem::solver::BernsteinValidityForm']]]
 ];

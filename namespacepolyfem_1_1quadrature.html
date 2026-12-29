@@ -120,7 +120,8 @@ $(document).ready(function(){initNavTree('namespacepolyfem_1_1quadrature.html','
 
 <div class="header">
   <div class="summary">
-<a href="#nested-classes">Classes</a>  </div>
+<a href="#nested-classes">Classes</a> &#124;
+<a href="#func-members">Functions</a>  </div>
   <div class="headertitle"><div class="title">polyfem::quadrature Namespace Reference</div></div>
 </div><!--header-->
 <div class="contents">
@@ -147,7 +148,69 @@ Classes</h2></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">class &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1quadrature_1_1_tri_quadrature.html">TriQuadrature</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="func-members" name="func-members"></a>
+Functions</h2></td></tr>
+<tr class="memitem:a6687ca0550f2181ee42129e91ca10e5c" id="r_a6687ca0550f2181ee42129e91ca10e5c"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1quadrature.html#a6687ca0550f2181ee42129e91ca10e5c">conical_product_quadrature</a> (const int dim, const int order, <a class="el" href="classpolyfem_1_1quadrature_1_1_quadrature.html">Quadrature</a> &amp;quad)</td></tr>
+<tr class="memdesc:a6687ca0550f2181ee42129e91ca10e5c"><td class="mdescLeft">&#160;</td><td class="mdescRight">Stroud's conical product rule on the reference triangle or tetrahedron (vertices the origin and the unit vectors), of any order.  <br /></td></tr>
+<tr class="separator:a6687ca0550f2181ee42129e91ca10e5c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
+<h2 class="groupheader">Function Documentation</h2>
+<a id="a6687ca0550f2181ee42129e91ca10e5c" name="a6687ca0550f2181ee42129e91ca10e5c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6687ca0550f2181ee42129e91ca10e5c">&#9670;&#160;</a></span>conical_product_quadrature()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void polyfem::quadrature::conical_product_quadrature </td>
+          <td>(</td>
+          <td class="paramtype">const int&#160;</td>
+          <td class="paramname"><em>dim</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const int&#160;</td>
+          <td class="paramname"><em>order</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="classpolyfem_1_1quadrature_1_1_quadrature.html">Quadrature</a> &amp;&#160;</td>
+          <td class="paramname"><em>quad</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Stroud's conical product rule on the reference triangle or tetrahedron (vertices the origin and the unit vectors), of any order. </p>
+<p>Gauss-Jacobi rules in collapsed coordinates, ceil((order + 1) / 2) points per direction: exact for polynomials of total degree &lt;= order, with positive weights (summing to the simplex's volume) and interior points. It uses more points than the rules of <a class="el" href="classpolyfem_1_1quadrature_1_1_tri_quadrature.html">TriQuadrature</a> and <a class="el" href="classpolyfem_1_1quadrature_1_1_tet_quadrature.html">TetQuadrature</a>; use it for the orders they lack or where their weights are not all positive. </p><dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramdir">[in]</td><td class="paramname">dim</td><td>2 or 3 </td></tr>
+    <tr><td class="paramdir">[in]</td><td class="paramname">order</td><td>degree of exactness </td></tr>
+    <tr><td class="paramdir">[out]</td><td class="paramname">quad</td><td>points (one per row) and weights </td></tr>
+  </table>
+  </dd>
+</dl>
+
+<p class="definition">Definition at line <a class="el" href="_conical_product_quadrature_8cpp_source.html#l00037">37</a> of file <a class="el" href="_conical_product_quadrature_8cpp_source.html">ConicalProductQuadrature.cpp</a>.</p>
+
+<p class="reference">References <a class="el" href="_quadrature_8hpp_source.html#l00011">polyfem::quadrature::Quadrature::points</a>, <a class="el" href="_quadrature_8hpp_source.html#l00012">polyfem::quadrature::Quadrature::weights</a>, and <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_bernstein_validity_form_8cpp_source.html#l00154">polyfem::solver::BernsteinValidityForm::BernsteinValidityForm()</a>.</p>
+<div class="dynheader">
+Here is the caller graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1quadrature_a6687ca0550f2181ee42129e91ca10e5c_icgraph.svg" width="524" height="56"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
+</div>
+
+</div>
+</div>
 </div><!-- contents -->
 </div><!-- doc-content -->
 <!-- HTML footer for doxygen 1.9.1-->

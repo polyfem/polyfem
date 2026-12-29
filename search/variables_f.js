@@ -11,7 +11,7 @@ var searchData=
   ['only_5fsymmetric_8',['only_symmetric',['../classpolyfem_1_1solver_1_1_n_l_homo_problem.html#ac4ddbee323b4546c5f9a837f16f92a6c',1,'polyfem::solver::NLHomoProblem']]],
   ['options_5f_9',['options_',['../classpolyfem_1_1solver_1_1_inflated_periodic_shape_variable_to_simulation.html#aadad28b139ac421ac3ee3ed1274d0649',1,'polyfem::solver::InflatedPeriodicShapeVariableToSimulation']]],
   ['order_10',['order',['../classp__bases_1_1_lagrange.html#a04e32b1aa59b0068c7c054f975371809',1,'p_bases.Lagrange.order'],['../classpyramid__bases_1_1_pyramid.html#aafa8c66de2b360294def11a9b0698e8b',1,'pyramid_bases.Pyramid.order'],['../classq__bases_1_1_lagrange.html#a8931b44255e71403315ddeda3999db00',1,'q_bases.Lagrange.order']]],
-  ['order_5f_11',['order_',['../classpolyfem_1_1basis_1_1_basis.html#a32467ddcd1ce6839401f099644fcc92a',1,'polyfem::basis::Basis']]],
+  ['order_5f_11',['order_',['../classpolyfem_1_1solver_1_1_bernstein_validity_form.html#a20be596fd06231b5aa4dfbb3549b006d',1,'polyfem::solver::BernsteinValidityForm::order_'],['../classpolyfem_1_1basis_1_1_basis.html#a32467ddcd1ce6839401f099644fcc92a',1,'polyfem::basis::Basis::order_']]],
   ['ordern_12',['orderN',['../namespaceq__bases.html#aefd408e88c0ce2b95ed824841f6cb539',1,'q_bases']]],
   ['orders_13',['orders',['../namespaceq__bases.html#ab2f254a6c65a88e651f3163c68327535',1,'q_bases.orders'],['../namespacepyramid__bases.html#a907ad1c9c1e6e4ca4b0db769d81aab80',1,'pyramid_bases.orders'],['../namespacep__bases.html#ad691f98e6470a6293e467b0bee8685e0',1,'p_bases.orders']]],
   ['orders_5f_14',['orders_',['../classpolyfem_1_1mesh_1_1_mesh.html#a126480d889cb05c7a5f87dce1cec6179',1,'polyfem::mesh::Mesh']]],

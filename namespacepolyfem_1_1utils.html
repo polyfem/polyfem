@@ -201,6 +201,9 @@ Classes</h2></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">class &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1utils_1_1_selection.html">Selection</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">class &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1utils_1_1_simplex_bernstein.html">SimplexBernstein</a></td></tr>
+<tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">Bernstein basis of one degree on the reference simplex, used to write det J of a polynomial element map in Bernstein form.  <a href="classpolyfem_1_1utils_1_1_simplex_bernstein.html#details">More...</a><br /></td></tr>
+<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">class &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1utils_1_1_sparse_matrix_cache.html">SparseMatrixCache</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">class &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classpolyfem_1_1utils_1_1_specified_selection.html">SpecifiedSelection</a></td></tr>
@@ -222,6 +225,18 @@ Classes</h2></td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="func-members" name="func-members"></a>
 Functions</h2></td></tr>
+<tr class="memitem:a6e4286bcbc13ec484e2381d08cfe91e3" id="r_a6e4286bcbc13ec484e2381d08cfe91e3"><td class="memItemLeft" align="right" valign="top">Eigen::MatrixXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#a6e4286bcbc13ec484e2381d08cfe91e3">cofactor</a> (const Eigen::MatrixXd &amp;<a class="el" href="_navier_stokes_f_s_i_8cpp.html#a229fe836529a54bc8a7d390148d7a488">J</a>)</td></tr>
+<tr class="memdesc:a6e4286bcbc13ec484e2381d08cfe91e3"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cofactor matrix of a 2x2 or 3x3 matrix: d det(J) / dJ.  <br /></td></tr>
+<tr class="separator:a6e4286bcbc13ec484e2381d08cfe91e3"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a702259dca97f82f5c9bbad30b03269df" id="r_a702259dca97f82f5c9bbad30b03269df"><td class="memItemLeft" align="right" valign="top">std::vector&lt; Eigen::MatrixXd &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#a702259dca97f82f5c9bbad30b03269df">det_second_derivatives</a> (const Eigen::MatrixXd &amp;<a class="el" href="_navier_stokes_f_s_i_8cpp.html#a229fe836529a54bc8a7d390148d7a488">J</a>)</td></tr>
+<tr class="memdesc:a702259dca97f82f5c9bbad30b03269df"><td class="mdescLeft">&#160;</td><td class="mdescRight">Second derivatives of det at J: entry (a * dim + b) is the dim x dim matrix M with M(d, e) = d^2 det / dJ(a, d) dJ(b, e).  <br /></td></tr>
+<tr class="separator:a702259dca97f82f5c9bbad30b03269df"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a91c2cd98874898bd28f93df3f38ebf2d" id="r_a91c2cd98874898bd28f93df3f38ebf2d"><td class="memItemLeft" align="right" valign="top">Eigen::VectorXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#a91c2cd98874898bd28f93df3f38ebf2d">det_polynomial</a> (const Eigen::MatrixXd &amp;<a class="el" href="_navier_stokes_f_s_i_8cpp.html#a229fe836529a54bc8a7d390148d7a488">J</a>, const Eigen::MatrixXd &amp;D)</td></tr>
+<tr class="memdesc:a91c2cd98874898bd28f93df3f38ebf2d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Coefficients c[0..dim] of det(J + t D) = sum_k c_k t^k.  <br /></td></tr>
+<tr class="separator:a91c2cd98874898bd28f93df3f38ebf2d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a47bc6ae004cda678b4e58bc7f839bfdf" id="r_a47bc6ae004cda678b4e58bc7f839bfdf"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#a47bc6ae004cda678b4e58bc7f839bfdf">smallest_root_in_unit_interval</a> (const double *c, const int degree)</td></tr>
+<tr class="memdesc:a47bc6ae004cda678b4e58bc7f839bfdf"><td class="mdescLeft">&#160;</td><td class="mdescRight">Smallest t in (0, 1] with p(t) = 0 for p(t) = sum_k c[k] t^k of degree at most 3, given p(0) &gt; 0.  <br /></td></tr>
+<tr class="separator:a47bc6ae004cda678b4e58bc7f839bfdf"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a201ed6eeb7146b230fcada0fe13fd7ed" id="r_a201ed6eeb7146b230fcada0fe13fd7ed"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#a201ed6eeb7146b230fcada0fe13fd7ed">python_gil_held</a> ()</td></tr>
 <tr class="memdesc:a201ed6eeb7146b230fcada0fe13fd7ed"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the caller holds Python's interpreter lock.  <br /></td></tr>
 <tr class="separator:a201ed6eeb7146b230fcada0fe13fd7ed"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -285,6 +300,9 @@ Functions</h2></td></tr>
 <tr class="separator:ae60d5a3e782afc99c0c595421a870c1a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ab984fbb966c452b34d3a3a3ab929e34e" id="r_ab984fbb966c452b34d3a3a3ab929e34e"><td class="memItemLeft" align="right" valign="top">Eigen::MatrixXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#ab984fbb966c452b34d3a3a3ab929e34e">extract_nodes</a> (const int dim, const <a class="el" href="classpolyfem_1_1basis_1_1_element_bases.html">basis::ElementBases</a> &amp;basis, const <a class="el" href="classpolyfem_1_1basis_1_1_element_bases.html">basis::ElementBases</a> &amp;gbasis, const Eigen::VectorXd &amp;u, int order)</td></tr>
 <tr class="separator:ab984fbb966c452b34d3a3a3ab929e34e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a979f36bcd81393cd8201b3d7ff07266c" id="r_a979f36bcd81393cd8201b3d7ff07266c"><td class="memItemLeft" align="right" valign="top">Eigen::MatrixXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#a979f36bcd81393cd8201b3d7ff07266c">refined_nodes</a> (const int dim, const int i)</td></tr>
+<tr class="memdesc:a979f36bcd81393cd8201b3d7ff07266c"><td class="mdescLeft">&#160;</td><td class="mdescRight">Vertices of child <code>i</code> of the reference simplex under the regular 1:2^dim split used for quadrature refinement, in the parent's reference coordinates.  <br /></td></tr>
+<tr class="separator:a979f36bcd81393cd8201b3d7ff07266c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6b3ac3aeef82b3785b1425af8a1899b3" id="r_a6b3ac3aeef82b3785b1425af8a1899b3"><td class="memItemLeft" align="right" valign="top">Eigen::VectorXd&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#a6b3ac3aeef82b3785b1425af8a1899b3">robust_evaluate_jacobian</a> (const int order, const Eigen::MatrixXd &amp;cp, const Eigen::MatrixXd &amp;uv)</td></tr>
 <tr class="separator:a6b3ac3aeef82b3785b1425af8a1899b3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac3e6fd3fcc034d5349027efdc3a8eb4e" id="r_ac3e6fd3fcc034d5349027efdc3a8eb4e"><td class="memItemLeft" align="right" valign="top">std::vector&lt; int &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacepolyfem_1_1utils.html#ac3e6fd3fcc034d5349027efdc3a8eb4e">count_invalid</a> (const int dim, const std::vector&lt; <a class="el" href="classpolyfem_1_1basis_1_1_element_bases.html">basis::ElementBases</a> &gt; &amp;bases, const std::vector&lt; <a class="el" href="classpolyfem_1_1basis_1_1_element_bases.html">basis::ElementBases</a> &gt; &amp;gbases, const Eigen::VectorXd &amp;u, const unsigned max_iter)</td></tr>
@@ -428,7 +446,7 @@ template&lt;typename DstMat , typename SrcMat &gt; </div>
 
 <p class="definition">Definition at line <a class="el" href="_matrix_utils_8hpp_source.html#l00155">155</a> of file <a class="el" href="_matrix_utils_8hpp_source.html">MatrixUtils.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_mesh_8cpp_source.html#l00474">polyfem::mesh::Mesh::append()</a>, and <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00396">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_mesh_8cpp_source.html#l00474">polyfem::mesh::Mesh::append()</a>, and <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00419">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>.</p>
 <div class="dynheader">
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
@@ -786,6 +804,37 @@ Here is the caller graph for this function:</div>
 
 </div>
 </div>
+<a id="a6e4286bcbc13ec484e2381d08cfe91e3" name="a6e4286bcbc13ec484e2381d08cfe91e3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6e4286bcbc13ec484e2381d08cfe91e3">&#9670;&#160;</a></span>cofactor()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::MatrixXd polyfem::utils::cofactor </td>
+          <td>(</td>
+          <td class="paramtype">const Eigen::MatrixXd &amp;&#160;</td>
+          <td class="paramname"><em>J</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Cofactor matrix of a 2x2 or 3x3 matrix: d det(J) / dJ. </p>
+
+<p class="definition">Definition at line <a class="el" href="_bernstein_det_8cpp_source.html#l00106">106</a> of file <a class="el" href="_bernstein_det_8cpp_source.html">BernsteinDet.cpp</a>.</p>
+
+<p class="reference">References <a class="el" href="_navier_stokes_f_s_i_8cpp_source.html#l00060">J</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_bernstein_det_8cpp_source.html#l00161">det_polynomial()</a>.</p>
+<div class="dynheader">
+Here is the caller graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1utils_a6e4286bcbc13ec484e2381d08cfe91e3_icgraph.svg" width="656" height="56"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
+</div>
+
+</div>
+</div>
 <a id="ac3e6fd3fcc034d5349027efdc3a8eb4e" name="ac3e6fd3fcc034d5349027efdc3a8eb4e"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ac3e6fd3fcc034d5349027efdc3a8eb4e">&#9670;&#160;</a></span>count_invalid()</h2>
 
@@ -830,11 +879,11 @@ Here is the caller graph for this function:</div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00123">123</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00207">207</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_jacobian_8cpp_source.html#l00021">extract_nodes()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, and <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_evaluator_8cpp_source.html#l00493">polyfem::io::Evaluator::mark_flipped_cells()</a>, <a class="el" href="_bilaplacian_var_form_8cpp_source.html#l00762">polyfem::varform::BilaplacianVarForm::output_fields()</a>, <a class="el" href="_scalar_var_form_8cpp_source.html#l00516">polyfem::varform::ScalarVarForm::output_fields()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01447">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00296">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_evaluator_8cpp_source.html#l00493">polyfem::io::Evaluator::mark_flipped_cells()</a>, <a class="el" href="_bilaplacian_var_form_8cpp_source.html#l00762">polyfem::varform::BilaplacianVarForm::output_fields()</a>, <a class="el" href="_scalar_var_form_8cpp_source.html#l00516">polyfem::varform::ScalarVarForm::output_fields()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01480">polyfem::varform::NonlinearElasticVarForm::solve_tensor_nonlinear()</a>, and <a class="el" href="_differentiable_nonlinear_elastic_var_form_8cpp_source.html#l00298">polyfem::varform::DifferentiableNonlinearElasticVarForm::solve_tensor_nonlinear()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -927,6 +976,76 @@ Here is the caller graph for this function:</div>
 
 </div>
 </div>
+<a id="a91c2cd98874898bd28f93df3f38ebf2d" name="a91c2cd98874898bd28f93df3f38ebf2d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a91c2cd98874898bd28f93df3f38ebf2d">&#9670;&#160;</a></span>det_polynomial()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::VectorXd polyfem::utils::det_polynomial </td>
+          <td>(</td>
+          <td class="paramtype">const Eigen::MatrixXd &amp;&#160;</td>
+          <td class="paramname"><em>J</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::MatrixXd &amp;&#160;</td>
+          <td class="paramname"><em>D</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Coefficients c[0..dim] of det(J + t D) = sum_k c_k t^k. </p>
+
+<p class="definition">Definition at line <a class="el" href="_bernstein_det_8cpp_source.html#l00161">161</a> of file <a class="el" href="_bernstein_det_8cpp_source.html">BernsteinDet.cpp</a>.</p>
+
+<p class="reference">References <a class="el" href="_bernstein_det_8cpp_source.html#l00106">cofactor()</a>, and <a class="el" href="_navier_stokes_f_s_i_8cpp_source.html#l00060">J</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01526">polyfem::solver::BernsteinValidityForm::element_max_step()</a>.</p>
+<div class="dynheader">
+Here is the call graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1utils_a91c2cd98874898bd28f93df3f38ebf2d_cgraph.svg" width="372" height="56"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
+</div>
+<div class="dynheader">
+Here is the caller graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1utils_a91c2cd98874898bd28f93df3f38ebf2d_icgraph.svg" width="436" height="56"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
+</div>
+
+</div>
+</div>
+<a id="a702259dca97f82f5c9bbad30b03269df" name="a702259dca97f82f5c9bbad30b03269df"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a702259dca97f82f5c9bbad30b03269df">&#9670;&#160;</a></span>det_second_derivatives()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt; Eigen::MatrixXd &gt; polyfem::utils::det_second_derivatives </td>
+          <td>(</td>
+          <td class="paramtype">const Eigen::MatrixXd &amp;&#160;</td>
+          <td class="paramname"><em>J</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Second derivatives of det at J: entry (a * dim + b) is the dim x dim matrix M with M(d, e) = d^2 det / dJ(a, d) dJ(b, e). </p>
+
+<p class="definition">Definition at line <a class="el" href="_bernstein_det_8cpp_source.html#l00124">124</a> of file <a class="el" href="_bernstein_det_8cpp_source.html">BernsteinDet.cpp</a>.</p>
+
+<p class="reference">References <a class="el" href="_navier_stokes_f_s_i_8cpp_source.html#l00060">J</a>.</p>
+
+</div>
+</div>
 <a id="af10d78c286c83d909e3cace312c4d1ac" name="af10d78c286c83d909e3cace312c4d1ac"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#af10d78c286c83d909e3cace312c4d1ac">&#9670;&#160;</a></span>determinant()</h2>
 
@@ -947,7 +1066,7 @@ template&lt;typename T , int rows, int cols, int option, int maxRow, int maxCol&
 
 <p class="definition">Definition at line <a class="el" href="_matrix_utils_8hpp_source.html#l00022">22</a> of file <a class="el" href="_matrix_utils_8hpp_source.html">MatrixUtils.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_inversion_barrier_8cpp_source.html#l00126">polyfem::assembler::InversionBarrier::compute_output_stress()</a>, <a class="el" href="_neo_hookean_elasticity_8cpp_source.html#l00251">polyfem::assembler::NeoHookeanElasticity::compute_output_stress()</a>, <a class="el" href="_assembler_8cpp_source.html#l00034">polyfem::assembler::ElasticityAssembler::OutputStress::determinant()</a>, <a class="el" href="_isochoric_neo_hookean_8hpp_source.html#l00020">polyfem::assembler::IsochoricNeoHookean::elastic_energy()</a>, <a class="el" href="_mooney_rivlin3_param_elasticity_8hpp_source.html#l00026">polyfem::assembler::MooneyRivlin3ParamElasticity::elastic_energy()</a>, <a class="el" href="_mooney_rivlin_elasticity_8hpp_source.html#l00025">polyfem::assembler::MooneyRivlinElasticity::elastic_energy()</a>, <a class="el" href="_neo_hookean_elasticity_autodiff_8hpp_source.html#l00022">polyfem::assembler::NeoHookeanAutodiff::elastic_energy()</a>, <a class="el" href="_volume_penalty_8hpp_source.html#l00020">polyfem::assembler::VolumePenalty::elastic_energy()</a>, <a class="el" href="_a_m_i_p_s_energy_8hpp_source.html#l00034">polyfem::assembler::AMIPSEnergy::elastic_energy()</a>, <a class="el" href="_mooney_rivlin3_param_symbolic_8cpp_source.html#l00268">polyfem::assembler::MooneyRivlin3ParamSymbolic::elastic_energy()</a>, <a class="el" href="_neo_hookean_elasticity_8hpp_source.html#l00069">polyfem::assembler::NeoHookeanElasticity::elastic_energy_density()</a>, <a class="el" href="svd_8hpp_source.html#l00079">polyfem::utils::AutoFlipSVD&lt; MatrixType &gt;::flip2d()</a>, <a class="el" href="_a_m_i_p_s_energy_8cpp_source.html#l00058">polyfem::assembler::AMIPSEnergy::gradient()</a>, <a class="el" href="_a_m_i_p_s_energy_8cpp_source.html#l00091">polyfem::assembler::AMIPSEnergy::hessian()</a>, <a class="el" href="_generic_fiber_8hpp_source.html#l00040">polyfem::assembler::GenericFiber&lt; FiberModel &gt;::I4Bar_generic()</a>, <a class="el" href="_matrix_utils_8hpp_source.html#l00038">inverse()</a>, <a class="el" href="_assembler_8cpp_source.html#l00046">polyfem::assembler::ElasticityAssembler::OutputStress::tensor()</a>, and <a class="el" href="_elasticity_utils_8hpp_source.html#l00177">polyfem::third_invariant()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_inversion_barrier_8cpp_source.html#l00126">polyfem::assembler::InversionBarrier::compute_output_stress()</a>, <a class="el" href="_neo_hookean_elasticity_8cpp_source.html#l00251">polyfem::assembler::NeoHookeanElasticity::compute_output_stress()</a>, <a class="el" href="_assembler_8cpp_source.html#l00034">polyfem::assembler::ElasticityAssembler::OutputStress::determinant()</a>, <a class="el" href="_isochoric_neo_hookean_8hpp_source.html#l00020">polyfem::assembler::IsochoricNeoHookean::elastic_energy()</a>, <a class="el" href="_jensen_isometric_energy_8hpp_source.html#l00046">polyfem::assembler::JensenIsometricEnergy::elastic_energy()</a>, <a class="el" href="_mooney_rivlin3_param_elasticity_8hpp_source.html#l00026">polyfem::assembler::MooneyRivlin3ParamElasticity::elastic_energy()</a>, <a class="el" href="_mooney_rivlin_elasticity_8hpp_source.html#l00025">polyfem::assembler::MooneyRivlinElasticity::elastic_energy()</a>, <a class="el" href="_neo_hookean_elasticity_autodiff_8hpp_source.html#l00022">polyfem::assembler::NeoHookeanAutodiff::elastic_energy()</a>, <a class="el" href="_volume_penalty_8hpp_source.html#l00020">polyfem::assembler::VolumePenalty::elastic_energy()</a>, <a class="el" href="_a_m_i_p_s_energy_8hpp_source.html#l00034">polyfem::assembler::AMIPSEnergy::elastic_energy()</a>, <a class="el" href="_mooney_rivlin3_param_symbolic_8cpp_source.html#l00268">polyfem::assembler::MooneyRivlin3ParamSymbolic::elastic_energy()</a>, <a class="el" href="_neo_hookean_elasticity_8hpp_source.html#l00069">polyfem::assembler::NeoHookeanElasticity::elastic_energy_density()</a>, <a class="el" href="svd_8hpp_source.html#l00079">polyfem::utils::AutoFlipSVD&lt; MatrixType &gt;::flip2d()</a>, <a class="el" href="_a_m_i_p_s_energy_8cpp_source.html#l00070">polyfem::assembler::AMIPSEnergy::gradient()</a>, <a class="el" href="_a_m_i_p_s_energy_8cpp_source.html#l00103">polyfem::assembler::AMIPSEnergy::hessian()</a>, <a class="el" href="_generic_fiber_8hpp_source.html#l00040">polyfem::assembler::GenericFiber&lt; FiberModel &gt;::I4Bar_generic()</a>, <a class="el" href="_matrix_utils_8hpp_source.html#l00038">inverse()</a>, <a class="el" href="_assembler_8cpp_source.html#l00046">polyfem::assembler::ElasticityAssembler::OutputStress::tensor()</a>, and <a class="el" href="_elasticity_utils_8hpp_source.html#l00177">polyfem::third_invariant()</a>.</p>
 <div class="dynheader">
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
@@ -1154,7 +1273,7 @@ Here is the call graph for this function:</div>
 
 <p class="reference">References <a class="el" href="_element_assembly_values_8hpp_source.html#l00020">polyfem::assembler::ElementAssemblyValues::basis_values</a>, <a class="el" href="_element_assembly_values_8cpp_source.html#l00164">polyfem::assembler::ElementAssemblyValues::compute()</a>, <a class="el" href="auto__p__bases_8cpp_source.html#l00969">polyfem::autogen::p_nodes_2d()</a>, <a class="el" href="auto__p__bases_8cpp_source.html#l03060">polyfem::autogen::p_nodes_3d()</a>, and <a class="el" href="_assembler_8cpp_source.html#l00206">vals</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_jacobian_8cpp_source.html#l00123">count_invalid()</a>, <a class="el" href="_element_assembly_values_8cpp_source.html#l00147">polyfem::assembler::ElementAssemblyValues::eval_deformed_jacobian_determinant()</a>, <a class="el" href="_jacobian_8cpp_source.html#l00203">is_valid()</a>, and <a class="el" href="_jacobian_8cpp_source.html#l00288">max_time_step()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_jacobian_8cpp_source.html#l00207">count_invalid()</a>, <a class="el" href="_element_assembly_values_8cpp_source.html#l00147">polyfem::assembler::ElementAssemblyValues::eval_deformed_jacobian_determinant()</a>, <a class="el" href="_jacobian_8cpp_source.html#l00287">is_valid()</a>, and <a class="el" href="_jacobian_8cpp_source.html#l00372">max_time_step()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -1190,7 +1309,7 @@ Here is the caller graph for this function:</div>
 
 <p class="reference">References <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_a_m_i_p_s_form_8cpp_source.html#l00147">polyfem::solver::AMIPSForm::AMIPSForm()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00137">polyfem::solver::PeriodicMeshToMesh::apply_jacobian()</a>, <a class="el" href="_evaluator_8cpp_source.html#l00180">polyfem::io::Evaluator::average_grad_based_function()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00061">polyfem::solver::CollisionBarrierForm::CollisionBarrierForm()</a>, <a class="el" href="_smoothing_forms_8cpp_source.html#l00139">polyfem::solver::BoundarySmoothingForm::compute_partial_gradient()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00086">polyfem::solver::SpatialIntegralForm::compute_partial_gradient_step()</a>, <a class="el" href="_neo_hookean_elasticity_8cpp_source.html#l00133">polyfem::assembler::NeoHookeanElasticity::compute_stiffness_value()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00295">polyfem::solver::DeformedCollisionBarrierForm::DeformedCollisionBarrierForm()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00114">polyfem::solver::BSplineParametrization1DTo2D::eval()</a>, <a class="el" href="_periodic_contact_force_derivative_8cpp_source.html#l00014">polyfem::solver::PeriodicContactForceDerivative::force_shape_derivative()</a>, <a class="el" href="_elastic_force_derivative_8cpp_source.html#l00135">polyfem::solver::ElasticForceDerivative::force_shape_derivative()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00325">polyfem::solver::NLHomoProblem::full_to_reduced()</a>, <a class="el" href="_evaluator_8cpp_source.html#l01157">polyfem::io::Evaluator::generate_linear_field()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00127">polyfem::solver::ElasticEnergyForm::get_integral_functional()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00319">polyfem::solver::ComplianceForm::get_integral_functional()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00472">polyfem::solver::StressForm::get_integral_functional()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01081">polyfem::varform::NonlinearElasticVarForm::init_homogenization_solve()</a>, <a class="el" href="_periodic_shape_variable_to_simulation_8cpp_source.html#l00143">polyfem::solver::PeriodicShapeVariableToSimulation::inverse_eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00103">polyfem::solver::BSplineParametrization1DTo2D::inverse_eval()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00391">polyfem::solver::NLHomoProblem::macro_reduced_to_full()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01915">polyfem::varform::GrowthElasticVarForm::replace_stress_fields()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01168">polyfem::varform::NonlinearElasticVarForm::solve_homogenization_step()</a>, <a class="el" href="_inflated_periodic_shape_variable_to_simulation_8cpp_source.html#l00080">polyfem::solver::InflatedPeriodicShapeVariableToSimulation::update()</a>, and <a class="el" href="_macro_strain_lagrangian_form_8cpp_source.html#l00037">polyfem::solver::MacroStrainLagrangianForm::update_quantities()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_a_m_i_p_s_form_8cpp_source.html#l00147">polyfem::solver::AMIPSForm::AMIPSForm()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00137">polyfem::solver::PeriodicMeshToMesh::apply_jacobian()</a>, <a class="el" href="_evaluator_8cpp_source.html#l00180">polyfem::io::Evaluator::average_grad_based_function()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00061">polyfem::solver::CollisionBarrierForm::CollisionBarrierForm()</a>, <a class="el" href="_smoothing_forms_8cpp_source.html#l00139">polyfem::solver::BoundarySmoothingForm::compute_partial_gradient()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00086">polyfem::solver::SpatialIntegralForm::compute_partial_gradient_step()</a>, <a class="el" href="_neo_hookean_elasticity_8cpp_source.html#l00133">polyfem::assembler::NeoHookeanElasticity::compute_stiffness_value()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00295">polyfem::solver::DeformedCollisionBarrierForm::DeformedCollisionBarrierForm()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00114">polyfem::solver::BSplineParametrization1DTo2D::eval()</a>, <a class="el" href="_periodic_contact_force_derivative_8cpp_source.html#l00014">polyfem::solver::PeriodicContactForceDerivative::force_shape_derivative()</a>, <a class="el" href="_elastic_force_derivative_8cpp_source.html#l00135">polyfem::solver::ElasticForceDerivative::force_shape_derivative()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00325">polyfem::solver::NLHomoProblem::full_to_reduced()</a>, <a class="el" href="_evaluator_8cpp_source.html#l01157">polyfem::io::Evaluator::generate_linear_field()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00127">polyfem::solver::ElasticEnergyForm::get_integral_functional()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00319">polyfem::solver::ComplianceForm::get_integral_functional()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00472">polyfem::solver::StressForm::get_integral_functional()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01114">polyfem::varform::NonlinearElasticVarForm::init_homogenization_solve()</a>, <a class="el" href="_periodic_shape_variable_to_simulation_8cpp_source.html#l00143">polyfem::solver::PeriodicShapeVariableToSimulation::inverse_eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00103">polyfem::solver::BSplineParametrization1DTo2D::inverse_eval()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00391">polyfem::solver::NLHomoProblem::macro_reduced_to_full()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l01915">polyfem::varform::GrowthElasticVarForm::replace_stress_fields()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01201">polyfem::varform::NonlinearElasticVarForm::solve_homogenization_step()</a>, <a class="el" href="_inflated_periodic_shape_variable_to_simulation_8cpp_source.html#l00080">polyfem::solver::InflatedPeriodicShapeVariableToSimulation::update()</a>, and <a class="el" href="_macro_strain_lagrangian_form_8cpp_source.html#l00037">polyfem::solver::MacroStrainLagrangianForm::update_quantities()</a>.</p>
 <div class="dynheader">
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
@@ -1535,7 +1654,7 @@ Here is the caller graph for this function:</div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00203">203</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00287">287</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_jacobian_8cpp_source.html#l00021">extract_nodes()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, and <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>.</p>
 
@@ -1582,7 +1701,7 @@ template&lt;typename T  = json&gt; </div>
 
 <p class="definition">Definition at line <a class="el" href="_j_s_o_n_utils_8hpp_source.html#l00049">49</a> of file <a class="el" href="_j_s_o_n_utils_8hpp_source.html">JSONUtils.hpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_mat_params_8cpp_source.html#l00134">polyfem::assembler::GenericMatParams::add_multimaterial()</a>, <a class="el" href="_differentiable_var_form_8cpp_source.html#l00053">polyfem::varform::DifferentiableVarForm::boundary_conditions_ids()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00396">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>, <a class="el" href="_solve_data_8cpp_source.html#l00087">polyfem::solver::SolveData::init_forms()</a>, <a class="el" href="_opt_state_8cpp_source.html#l00569">polyfem::OptState::init_variables()</a>, <a class="el" href="_dirichlet_boundary_variable_to_simulation_8cpp_source.html#l00188">polyfem::solver::DirichletBoundaryVariableToSimulation::inverse_eval()</a>, <a class="el" href="_pressure_boundary_variable_to_simulation_8cpp_source.html#l00196">polyfem::solver::PressureBoundaryVariableToSimulation::inverse_eval()</a>, <a class="el" href="_geometry_loader_8cpp_source.html#l00318">polyfem::mesh::GeometryLoader::load_fem()</a>, <a class="el" href="_state_8cpp_source.html#l00434">polyfem::State::load_mesh()</a>, <a class="el" href="_geometry_loader_8cpp_source.html#l00499">polyfem::mesh::GeometryLoader::load_obstacles()</a>, <a class="el" href="_pressure_boundary_variable_to_simulation_8cpp_source.html#l00023">polyfem::solver::PressureBoundaryVariableToSimulation::PressureBoundaryVariableToSimulation()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l00206">polyfem::varform::GrowthElasticVarForm::read_growth_law()</a>, and <a class="el" href="_node_problem_8cpp_source.html#l00163">polyfem::problem::NodeProblem::set_parameters()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_mat_params_8cpp_source.html#l00134">polyfem::assembler::GenericMatParams::add_multimaterial()</a>, <a class="el" href="_differentiable_var_form_8cpp_source.html#l00053">polyfem::varform::DifferentiableVarForm::boundary_conditions_ids()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00419">polyfem::varform::NonlinearElasticVarForm::build_collision_mesh()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01009">polyfem::varform::NonlinearElasticVarForm::init_forms()</a>, <a class="el" href="_solve_data_8cpp_source.html#l00089">polyfem::solver::SolveData::init_forms()</a>, <a class="el" href="_opt_state_8cpp_source.html#l00569">polyfem::OptState::init_variables()</a>, <a class="el" href="_dirichlet_boundary_variable_to_simulation_8cpp_source.html#l00188">polyfem::solver::DirichletBoundaryVariableToSimulation::inverse_eval()</a>, <a class="el" href="_pressure_boundary_variable_to_simulation_8cpp_source.html#l00196">polyfem::solver::PressureBoundaryVariableToSimulation::inverse_eval()</a>, <a class="el" href="_geometry_loader_8cpp_source.html#l00318">polyfem::mesh::GeometryLoader::load_fem()</a>, <a class="el" href="_state_8cpp_source.html#l00434">polyfem::State::load_mesh()</a>, <a class="el" href="_geometry_loader_8cpp_source.html#l00499">polyfem::mesh::GeometryLoader::load_obstacles()</a>, <a class="el" href="_pressure_boundary_variable_to_simulation_8cpp_source.html#l00023">polyfem::solver::PressureBoundaryVariableToSimulation::PressureBoundaryVariableToSimulation()</a>, <a class="el" href="_growth_elastic_var_form_8cpp_source.html#l00206">polyfem::varform::GrowthElasticVarForm::read_growth_law()</a>, and <a class="el" href="_node_problem_8cpp_source.html#l00163">polyfem::problem::NodeProblem::set_parameters()</a>.</p>
 <div class="dynheader">
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
@@ -1839,7 +1958,7 @@ template&lt;typename T &gt; </div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00288">288</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00372">372</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_jacobian_8cpp_source.html#l00021">extract_nodes()</a>, <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, and <a class="el" href="_logger_8cpp_source.html#l00044">polyfem::logger()</a>.</p>
 <div class="dynheader">
@@ -1920,7 +2039,7 @@ Here is the call graph for this function:</div>
 </table>
 </div><div class="memdoc">
 
-<p class="reference">Referenced by <a class="el" href="_assembler_8cpp_source.html#l00756">polyfem::assembler::MixedNLAssembler::assemble_energy()</a>, <a class="el" href="_assembler_8cpp_source.html#l01117">polyfem::assembler::NLAssembler::assemble_energy()</a>, <a class="el" href="_assembler_8cpp_source.html#l00815">polyfem::assembler::MixedNLAssembler::assemble_energy_per_element()</a>, <a class="el" href="_assembler_8cpp_source.html#l01154">polyfem::assembler::NLAssembler::assemble_energy_per_element()</a>, <a class="el" href="_assembler_8cpp_source.html#l00880">polyfem::assembler::MixedNLAssembler::assemble_gradient()</a>, <a class="el" href="_assembler_8cpp_source.html#l00968">polyfem::assembler::MixedNLAssembler::assemble_hessian()</a>, <a class="el" href="_rhs_assembler_8cpp_source.html#l00700">polyfem::assembler::RhsAssembler::compute_energy()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00210">polyfem::assembler::PressureAssembler::compute_grad_volume()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00335">polyfem::assembler::PressureAssembler::compute_grad_volume_id()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00652">polyfem::assembler::PressureAssembler::compute_hess_volume_2d()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00465">polyfem::assembler::PressureAssembler::compute_hess_volume_3d()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00090">polyfem::assembler::PressureAssembler::compute_volume()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00044">polyfem::solver::InversionBarrierForm::first_derivative_unweighted()</a>, <a class="el" href="_elastic_force_derivative_8cpp_source.html#l00035">polyfem::solver::ElasticForceDerivative::force_material_derivative()</a>, <a class="el" href="_body_force_derivative_8cpp_source.html#l00037">polyfem::solver::BodyForceDerivative::force_shape_derivative()</a>, <a class="el" href="_inertia_force_derivative_8cpp_source.html#l00036">polyfem::solver::InertiaForceDerivative::force_shape_derivative()</a>, <a class="el" href="_elastic_force_derivative_8cpp_source.html#l00135">polyfem::solver::ElasticForceDerivative::force_shape_derivative()</a>, <a class="el" href="_assembly_vals_cache_8cpp_source.html#l00011">polyfem::assembler::AssemblyValsCache::init()</a>, <a class="el" href="_adjoint_tools_8cpp_source.html#l00207">polyfem::solver::AdjointTools::integrate_objective()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00821">polyfem::assembler::PressureAssembler::is_closed_or_boundary_fixed()</a>, <a class="el" href="_matrix_cache_8cpp_source.html#l00248">polyfem::utils::SparseMatrixCache::operator+()</a>, <a class="el" href="_matrix_cache_8cpp_source.html#l00301">polyfem::utils::SparseMatrixCache::operator+=()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00072">polyfem::solver::InversionBarrierForm::second_derivative_unweighted()</a>, <a class="el" href="_target_forms_8cpp_source.html#l00209">polyfem::solver::SDFTargetForm::solution_changed_step()</a>, <a class="el" href="_target_forms_8cpp_source.html#l00412">polyfem::solver::MeshTargetForm::solution_changed_step()</a>, <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00457">polyfem::solver::AdjointNLProblem::solve_pde()</a>, <a class="el" href="_barrier_contact_form_8cpp_source.html#l00134">polyfem::solver::BarrierContactForm::value_per_element_unweighted()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00080">polyfem::solver::NormalAdhesionForm::value_per_element_unweighted()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00020">polyfem::solver::InversionBarrierForm::value_unweighted()</a>, and <a class="el" href="_adjoint_form_8cpp_source.html#l00162">polyfem::solver::MaxStressForm::value_unweighted_step()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_assembler_8cpp_source.html#l00756">polyfem::assembler::MixedNLAssembler::assemble_energy()</a>, <a class="el" href="_assembler_8cpp_source.html#l01117">polyfem::assembler::NLAssembler::assemble_energy()</a>, <a class="el" href="_assembler_8cpp_source.html#l00815">polyfem::assembler::MixedNLAssembler::assemble_energy_per_element()</a>, <a class="el" href="_assembler_8cpp_source.html#l01154">polyfem::assembler::NLAssembler::assemble_energy_per_element()</a>, <a class="el" href="_assembler_8cpp_source.html#l00880">polyfem::assembler::MixedNLAssembler::assemble_gradient()</a>, <a class="el" href="_assembler_8cpp_source.html#l00968">polyfem::assembler::MixedNLAssembler::assemble_hessian()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01121">polyfem::solver::BernsteinValidityForm::assemble_hessian_triplets()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l00991">polyfem::solver::BernsteinValidityForm::build_hessian_pattern()</a>, <a class="el" href="_rhs_assembler_8cpp_source.html#l00700">polyfem::assembler::RhsAssembler::compute_energy()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00210">polyfem::assembler::PressureAssembler::compute_grad_volume()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00335">polyfem::assembler::PressureAssembler::compute_grad_volume_id()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00652">polyfem::assembler::PressureAssembler::compute_hess_volume_2d()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00465">polyfem::assembler::PressureAssembler::compute_hess_volume_3d()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00090">polyfem::assembler::PressureAssembler::compute_volume()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l00965">polyfem::solver::BernsteinValidityForm::first_derivative_unweighted()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00044">polyfem::solver::InversionBarrierForm::first_derivative_unweighted()</a>, <a class="el" href="_elastic_force_derivative_8cpp_source.html#l00035">polyfem::solver::ElasticForceDerivative::force_material_derivative()</a>, <a class="el" href="_body_force_derivative_8cpp_source.html#l00037">polyfem::solver::BodyForceDerivative::force_shape_derivative()</a>, <a class="el" href="_inertia_force_derivative_8cpp_source.html#l00036">polyfem::solver::InertiaForceDerivative::force_shape_derivative()</a>, <a class="el" href="_elastic_force_derivative_8cpp_source.html#l00135">polyfem::solver::ElasticForceDerivative::force_shape_derivative()</a>, <a class="el" href="_assembly_vals_cache_8cpp_source.html#l00011">polyfem::assembler::AssemblyValsCache::init()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01170">polyfem::solver::BernsteinValidityForm::init()</a>, <a class="el" href="_adjoint_tools_8cpp_source.html#l00207">polyfem::solver::AdjointTools::integrate_objective()</a>, <a class="el" href="_pressure_assembler_8cpp_source.html#l00821">polyfem::assembler::PressureAssembler::is_closed_or_boundary_fixed()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01555">polyfem::solver::BernsteinValidityForm::max_step_size()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01507">polyfem::solver::BernsteinValidityForm::min_relative_coefficient()</a>, <a class="el" href="_matrix_cache_8cpp_source.html#l00248">polyfem::utils::SparseMatrixCache::operator+()</a>, <a class="el" href="_matrix_cache_8cpp_source.html#l00301">polyfem::utils::SparseMatrixCache::operator+=()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01668">polyfem::solver::BernsteinValidityForm::post_step()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01082">polyfem::solver::BernsteinValidityForm::second_derivative_unweighted()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00072">polyfem::solver::InversionBarrierForm::second_derivative_unweighted()</a>, <a class="el" href="_target_forms_8cpp_source.html#l00209">polyfem::solver::SDFTargetForm::solution_changed_step()</a>, <a class="el" href="_target_forms_8cpp_source.html#l00412">polyfem::solver::MeshTargetForm::solution_changed_step()</a>, <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00457">polyfem::solver::AdjointNLProblem::solve_pde()</a>, <a class="el" href="_bernstein_isometric_form_8cpp_source.html#l00154">polyfem::solver::BernsteinIsometricForm::update_weights()</a>, <a class="el" href="_barrier_contact_form_8cpp_source.html#l00134">polyfem::solver::BarrierContactForm::value_per_element_unweighted()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l00954">polyfem::solver::BernsteinValidityForm::value_per_element_unweighted()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00080">polyfem::solver::NormalAdhesionForm::value_per_element_unweighted()</a>, <a class="el" href="_bernstein_validity_form_8cpp_source.html#l00939">polyfem::solver::BernsteinValidityForm::value_unweighted()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00020">polyfem::solver::InversionBarrierForm::value_unweighted()</a>, and <a class="el" href="_adjoint_form_8cpp_source.html#l00162">polyfem::solver::MaxStressForm::value_unweighted_step()</a>.</p>
 <div class="dynheader">
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
@@ -2022,6 +2141,39 @@ Here is the caller graph for this function:</div>
 <div class="dyncontent">
 <div class="center"><div class="zoom"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1utils_a201ed6eeb7146b230fcada0fe13fd7ed_icgraph.svg" width="100%" height="586"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div></div>
 </div>
+
+</div>
+</div>
+<a id="a979f36bcd81393cd8201b3d7ff07266c" name="a979f36bcd81393cd8201b3d7ff07266c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a979f36bcd81393cd8201b3d7ff07266c">&#9670;&#160;</a></span>refined_nodes()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::MatrixXd polyfem::utils::refined_nodes </td>
+          <td>(</td>
+          <td class="paramtype">const int&#160;</td>
+          <td class="paramname"><em>dim</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const int&#160;</td>
+          <td class="paramname"><em>i</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Vertices of child <code>i</code> of the reference simplex under the regular 1:2^dim split used for quadrature refinement, in the parent's reference coordinates. </p>
+<p>Rows are vertices. </p>
+
+<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00068">68</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
 
 </div>
 </div>
@@ -2306,7 +2458,7 @@ Here is the caller graph for this function:</div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00068">68</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="_jacobian_8cpp_source.html#l00152">152</a> of file <a class="el" href="_jacobian_8cpp_source.html">Jacobian.cpp</a>.</p>
 
 <p class="reference">References <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>, <a class="el" href="auto__p__bases_8cpp_source.html#l00991">polyfem::autogen::p_grad_basis_value_2d()</a>, and <a class="el" href="auto__p__bases_8cpp_source.html#l03082">polyfem::autogen::p_grad_basis_value_3d()</a>.</p>
 
@@ -2382,7 +2534,7 @@ Here is the caller graph for this function:</div>
 
 <p class="definition">Definition at line <a class="el" href="_matrix_utils_8cpp_source.html#l00265">265</a> of file <a class="el" href="_matrix_utils_8cpp_source.html">MatrixUtils.cpp</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_solve_data_8cpp_source.html#l00087">polyfem::solver::SolveData::init_forms()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_solve_data_8cpp_source.html#l00089">polyfem::solver::SolveData::init_forms()</a>.</p>
 <div class="dynheader">
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
@@ -2531,7 +2683,7 @@ Here is the caller graph for this function:</div>
 
 <p class="reference">References <a class="el" href="_logger_8cpp_source.html#l00073">polyfem::log_and_throw_error()</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_solve_data_8cpp_source.html#l00087">polyfem::solver::SolveData::init_forms()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_solve_data_8cpp_source.html#l00089">polyfem::solver::SolveData::init_forms()</a>.</p>
 <div class="dynheader">
 Here is the call graph for this function:</div>
 <div class="dyncontent">
@@ -2691,6 +2843,46 @@ Here is the call graph for this function:</div>
 Here is the caller graph for this function:</div>
 <div class="dyncontent">
 <div class="center"><div class="zoom"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1utils_a0f79faa7c3de675d3bd4ea4778cdf852_icgraph.svg" width="100%" height="394"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div></div>
+</div>
+
+</div>
+</div>
+<a id="a47bc6ae004cda678b4e58bc7f839bfdf" name="a47bc6ae004cda678b4e58bc7f839bfdf"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a47bc6ae004cda678b4e58bc7f839bfdf">&#9670;&#160;</a></span>smallest_root_in_unit_interval()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double polyfem::utils::smallest_root_in_unit_interval </td>
+          <td>(</td>
+          <td class="paramtype">const double *&#160;</td>
+          <td class="paramname"><em>c</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const int&#160;</td>
+          <td class="paramname"><em>degree</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Smallest t in (0, 1] with p(t) = 0 for p(t) = sum_k c[k] t^k of degree at most 3, given p(0) &gt; 0. </p>
+<p>Returns +inf when p &gt; 0 on [0, 1] and 0 when p(0) &lt;= 0. The value returned has p &gt; 0 on [0, t) and is the lower end of a bracket of the root, so it never overshoots it. </p>
+
+<p class="definition">Definition at line <a class="el" href="_bernstein_det_8cpp_source.html#l00179">179</a> of file <a class="el" href="_bernstein_det_8cpp_source.html">BernsteinDet.cpp</a>.</p>
+
+<p class="reference">Referenced by <a class="el" href="_bernstein_validity_form_8cpp_source.html#l01526">polyfem::solver::BernsteinValidityForm::element_max_step()</a>.</p>
+<div class="dynheader">
+Here is the caller graph for this function:</div>
+<div class="dyncontent">
+<div class="center"><iframe scrolling="no" frameborder="0" src="namespacepolyfem_1_1utils_a47bc6ae004cda678b4e58bc7f839bfdf_icgraph.svg" width="471" height="56"><p><b>This browser is not able to show SVG: try Firefox, Chrome, Safari, or Opera instead.</b></p></iframe></div>
 </div>
 
 </div>
@@ -3680,7 +3872,7 @@ Here is the caller graph for this function:</div>
 
 <p class="reference">References <a class="el" href="_spline_basis3d_8cpp_source.html#l00055">x</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00413">polyfem::solver::AdjointNLProblem::after_line_search_custom_operation()</a>, <a class="el" href="_elastic_var_form_8cpp_source.html#l01193">polyfem::varform::ElasticVarForm::append_primary_output_fields()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00137">polyfem::solver::PeriodicMeshToMesh::apply_jacobian()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00458">polyfem::solver::GCPContactForceForm::compute_adjoint_rhs_step()</a>, <a class="el" href="_surface_traction_forms_8cpp_source.html#l01003">polyfem::solver::ProxyContactForceForm::compute_adjoint_rhs_step()</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00055">polyfem::solver::NormalAdhesionForm::compute_displaced_surface()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00082">polyfem::solver::CollisionBarrierForm::compute_partial_gradient()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00320">polyfem::solver::DeformedCollisionBarrierForm::compute_partial_gradient()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00476">polyfem::solver::GCPContactForceForm::compute_partial_gradient_step()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00086">polyfem::solver::SpatialIntegralForm::compute_partial_gradient_step()</a>, <a class="el" href="_surface_traction_forms_8cpp_source.html#l01039">polyfem::solver::ProxyContactForceForm::compute_partial_gradient_step()</a>, <a class="el" href="_friction_form_8cpp_source.html#l00047">polyfem::solver::FrictionForm::compute_surface_velocities()</a>, <a class="el" href="_tangential_adhesion_form_8cpp_source.html#l00035">polyfem::solver::TangentialAdhesionForm::compute_surface_velocities()</a>, <a class="el" href="_elastic_var_form_8cpp_source.html#l00509">polyfem::varform::ElasticVarForm::elastic_output_fields()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00087">polyfem::solver::PeriodicMeshToMesh::eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00114">polyfem::solver::BSplineParametrization1DTo2D::eval()</a>, <a class="el" href="_bilaplacian_var_form_8cpp_source.html#l00224">polyfem::varform::BilaplacianVarForm::export_data()</a>, <a class="el" href="_elastic_var_form_8cpp_source.html#l01375">polyfem::varform::ElasticVarForm::export_data()</a>, <a class="el" href="_fluid_var_form_8cpp_source.html#l00250">polyfem::varform::FluidVarForm::export_data()</a>, <a class="el" href="_operator_splitting_var_form_8cpp_source.html#l00220">polyfem::varform::OperatorSplittingVarForm::export_data()</a>, <a class="el" href="_scalar_var_form_8cpp_source.html#l00433">polyfem::varform::ScalarVarForm::export_data()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00044">polyfem::solver::InversionBarrierForm::first_derivative_unweighted()</a>, <a class="el" href="_periodic_contact_force_derivative_8cpp_source.html#l00014">polyfem::solver::PeriodicContactForceDerivative::force_shape_derivative()</a>, <a class="el" href="_friction_force_derivative_8cpp_source.html#l00013">polyfem::solver::FrictionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_tangential_adhesion_force_derivative_8cpp_source.html#l00012">polyfem::solver::TangentialAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00127">polyfem::solver::ElasticEnergyForm::get_integral_functional()</a>, <a class="el" href="_interpolation_8cpp_source.html#l00156">polyfem::utils::PiecewiseCubicInterpolation::init()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01319">polyfem::varform::NonlinearElasticVarForm::init_solve_data()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00107">polyfem::solver::PeriodicMeshToMesh::inverse_eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00103">polyfem::solver::BSplineParametrization1DTo2D::inverse_eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00229">polyfem::solver::BoundedBiharmonicWeights2Dto3D::inverse_eval()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00099">polyfem::solver::CollisionBarrierForm::is_step_collision_free()</a>, <a class="el" href="_a_m_i_p_s_form_8cpp_source.html#l00188">polyfem::solver::AMIPSForm::is_step_valid()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00173">polyfem::solver::InversionBarrierForm::is_step_valid()</a>, <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00259">polyfem::solver::AdjointNLProblem::is_step_valid()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00120">polyfem::solver::CollisionBarrierForm::max_step_size()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00167">polyfem::varform::NonlinearElasticVarForm::output_fields()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00210">polyfem::solver::NLHomoProblem::reduced_to_disp_grad()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00369">polyfem::solver::NLHomoProblem::reduced_to_full()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00072">polyfem::solver::InversionBarrierForm::second_derivative_unweighted()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00091">polyfem::solver::CollisionBarrierForm::solution_changed()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00329">polyfem::solver::DeformedCollisionBarrierForm::solution_changed()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00501">polyfem::solver::GCPContactForceForm::solution_changed_step()</a>, <a class="el" href="_dirichlet_nodes_variable_to_simulation_8cpp_source.html#l00094">polyfem::solver::DirichletNodesVariableToSimulation::update()</a>, <a class="el" href="_periodic_shape_variable_to_simulation_8cpp_source.html#l00085">polyfem::solver::PeriodicShapeVariableToSimulation::update()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00076">polyfem::solver::CollisionBarrierForm::value_unweighted()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00313">polyfem::solver::DeformedCollisionBarrierForm::value_unweighted()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00020">polyfem::solver::InversionBarrierForm::value_unweighted()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00442">polyfem::solver::GCPContactForceForm::value_unweighted_step()</a>, <a class="el" href="_surface_traction_forms_8cpp_source.html#l00988">polyfem::solver::ProxyContactForceForm::value_unweighted_step()</a>, and <a class="el" href="_matrix_utils_8cpp_source.html#l00069">vector2matrix()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00413">polyfem::solver::AdjointNLProblem::after_line_search_custom_operation()</a>, <a class="el" href="_elastic_var_form_8cpp_source.html#l01193">polyfem::varform::ElasticVarForm::append_primary_output_fields()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00137">polyfem::solver::PeriodicMeshToMesh::apply_jacobian()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00458">polyfem::solver::GCPContactForceForm::compute_adjoint_rhs_step()</a>, <a class="el" href="_surface_traction_forms_8cpp_source.html#l01003">polyfem::solver::ProxyContactForceForm::compute_adjoint_rhs_step()</a>, <a class="el" href="_contact_form_8cpp_source.html#l00058">polyfem::solver::ContactForm::compute_displaced_surface()</a>, <a class="el" href="_normal_adhesion_form_8cpp_source.html#l00055">polyfem::solver::NormalAdhesionForm::compute_displaced_surface()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00082">polyfem::solver::CollisionBarrierForm::compute_partial_gradient()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00320">polyfem::solver::DeformedCollisionBarrierForm::compute_partial_gradient()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00476">polyfem::solver::GCPContactForceForm::compute_partial_gradient_step()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00086">polyfem::solver::SpatialIntegralForm::compute_partial_gradient_step()</a>, <a class="el" href="_surface_traction_forms_8cpp_source.html#l01039">polyfem::solver::ProxyContactForceForm::compute_partial_gradient_step()</a>, <a class="el" href="_friction_form_8cpp_source.html#l00047">polyfem::solver::FrictionForm::compute_surface_velocities()</a>, <a class="el" href="_tangential_adhesion_form_8cpp_source.html#l00035">polyfem::solver::TangentialAdhesionForm::compute_surface_velocities()</a>, <a class="el" href="_elastic_var_form_8cpp_source.html#l00509">polyfem::varform::ElasticVarForm::elastic_output_fields()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00087">polyfem::solver::PeriodicMeshToMesh::eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00114">polyfem::solver::BSplineParametrization1DTo2D::eval()</a>, <a class="el" href="_bilaplacian_var_form_8cpp_source.html#l00224">polyfem::varform::BilaplacianVarForm::export_data()</a>, <a class="el" href="_elastic_var_form_8cpp_source.html#l01375">polyfem::varform::ElasticVarForm::export_data()</a>, <a class="el" href="_fluid_var_form_8cpp_source.html#l00250">polyfem::varform::FluidVarForm::export_data()</a>, <a class="el" href="_operator_splitting_var_form_8cpp_source.html#l00220">polyfem::varform::OperatorSplittingVarForm::export_data()</a>, <a class="el" href="_scalar_var_form_8cpp_source.html#l00433">polyfem::varform::ScalarVarForm::export_data()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00044">polyfem::solver::InversionBarrierForm::first_derivative_unweighted()</a>, <a class="el" href="_periodic_contact_force_derivative_8cpp_source.html#l00014">polyfem::solver::PeriodicContactForceDerivative::force_shape_derivative()</a>, <a class="el" href="_friction_force_derivative_8cpp_source.html#l00013">polyfem::solver::FrictionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_tangential_adhesion_force_derivative_8cpp_source.html#l00012">polyfem::solver::TangentialAdhesionForceDerivative::force_shape_derivative()</a>, <a class="el" href="_spatial_integral_forms_8cpp_source.html#l00127">polyfem::solver::ElasticEnergyForm::get_integral_functional()</a>, <a class="el" href="_interpolation_8cpp_source.html#l00156">polyfem::utils::PiecewiseCubicInterpolation::init()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l01352">polyfem::varform::NonlinearElasticVarForm::init_solve_data()</a>, <a class="el" href="_periodic_mesh_to_mesh_8cpp_source.html#l00107">polyfem::solver::PeriodicMeshToMesh::inverse_eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00103">polyfem::solver::BSplineParametrization1DTo2D::inverse_eval()</a>, <a class="el" href="_spline_parametrizations_8cpp_source.html#l00229">polyfem::solver::BoundedBiharmonicWeights2Dto3D::inverse_eval()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00099">polyfem::solver::CollisionBarrierForm::is_step_collision_free()</a>, <a class="el" href="_a_m_i_p_s_form_8cpp_source.html#l00188">polyfem::solver::AMIPSForm::is_step_valid()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00173">polyfem::solver::InversionBarrierForm::is_step_valid()</a>, <a class="el" href="_adjoint_n_l_problem_8cpp_source.html#l00259">polyfem::solver::AdjointNLProblem::is_step_valid()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00120">polyfem::solver::CollisionBarrierForm::max_step_size()</a>, <a class="el" href="_nonlinear_elastic_var_form_8cpp_source.html#l00190">polyfem::varform::NonlinearElasticVarForm::output_fields()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00210">polyfem::solver::NLHomoProblem::reduced_to_disp_grad()</a>, <a class="el" href="_n_l_homo_problem_8cpp_source.html#l00369">polyfem::solver::NLHomoProblem::reduced_to_full()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00072">polyfem::solver::InversionBarrierForm::second_derivative_unweighted()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00091">polyfem::solver::CollisionBarrierForm::solution_changed()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00329">polyfem::solver::DeformedCollisionBarrierForm::solution_changed()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00501">polyfem::solver::GCPContactForceForm::solution_changed_step()</a>, <a class="el" href="_dirichlet_nodes_variable_to_simulation_8cpp_source.html#l00094">polyfem::solver::DirichletNodesVariableToSimulation::update()</a>, <a class="el" href="_periodic_shape_variable_to_simulation_8cpp_source.html#l00085">polyfem::solver::PeriodicShapeVariableToSimulation::update()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00076">polyfem::solver::CollisionBarrierForm::value_unweighted()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00313">polyfem::solver::DeformedCollisionBarrierForm::value_unweighted()</a>, <a class="el" href="_inversion_barrier_form_8cpp_source.html#l00020">polyfem::solver::InversionBarrierForm::value_unweighted()</a>, <a class="el" href="_barrier_forms_8cpp_source.html#l00442">polyfem::solver::GCPContactForceForm::value_unweighted_step()</a>, <a class="el" href="_surface_traction_forms_8cpp_source.html#l00988">polyfem::solver::ProxyContactForceForm::value_unweighted_step()</a>, and <a class="el" href="_matrix_utils_8cpp_source.html#l00069">vector2matrix()</a>.</p>
 
 </div>
 </div>

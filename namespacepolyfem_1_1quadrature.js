@@ -9,5 +9,6 @@ var namespacepolyfem_1_1quadrature =
     [ "QuadQuadrature", "classpolyfem_1_1quadrature_1_1_quad_quadrature.html", "classpolyfem_1_1quadrature_1_1_quad_quadrature" ],
     [ "Quadrature", "classpolyfem_1_1quadrature_1_1_quadrature.html", "classpolyfem_1_1quadrature_1_1_quadrature" ],
     [ "TetQuadrature", "classpolyfem_1_1quadrature_1_1_tet_quadrature.html", "classpolyfem_1_1quadrature_1_1_tet_quadrature" ],
-    [ "TriQuadrature", "classpolyfem_1_1quadrature_1_1_tri_quadrature.html", "classpolyfem_1_1quadrature_1_1_tri_quadrature" ]
+    [ "TriQuadrature", "classpolyfem_1_1quadrature_1_1_tri_quadrature.html", "classpolyfem_1_1quadrature_1_1_tri_quadrature" ],
+    [ "conical_product_quadrature", "namespacepolyfem_1_1quadrature.html#a6687ca0550f2181ee42129e91ca10e5c", null ]
 ];

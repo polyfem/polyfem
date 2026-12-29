@@ -17,7 +17,9 @@ var searchData=
   ['compositeform_2ehpp_14',['CompositeForm.hpp',['../_composite_form_8hpp.html',1,'']]],
   ['compositeforms_2ecpp_15',['CompositeForms.cpp',['../_composite_forms_8cpp.html',1,'']]],
   ['compositeforms_2ehpp_16',['CompositeForms.hpp',['../_composite_forms_8hpp.html',1,'']]],
-  ['contactform_2ecpp_17',['ContactForm.cpp',['../_contact_form_8cpp.html',1,'']]],
-  ['contactform_2ehpp_18',['ContactForm.hpp',['../_contact_form_8hpp.html',1,'']]],
-  ['cubichermitesplineparametrization_2ehpp_19',['CubicHermiteSplineParametrization.hpp',['../_cubic_hermite_spline_parametrization_8hpp.html',1,'']]]
+  ['conicalproductquadrature_2ecpp_17',['ConicalProductQuadrature.cpp',['../_conical_product_quadrature_8cpp.html',1,'']]],
+  ['conicalproductquadrature_2ehpp_18',['ConicalProductQuadrature.hpp',['../_conical_product_quadrature_8hpp.html',1,'']]],
+  ['contactform_2ecpp_19',['ContactForm.cpp',['../_contact_form_8cpp.html',1,'']]],
+  ['contactform_2ehpp_20',['ContactForm.hpp',['../_contact_form_8hpp.html',1,'']]],
+  ['cubichermitesplineparametrization_2ehpp_21',['CubicHermiteSplineParametrization.hpp',['../_cubic_hermite_spline_parametrization_8hpp.html',1,'']]]
 ];

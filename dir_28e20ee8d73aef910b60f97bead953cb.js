@@ -1,5 +1,7 @@
 var dir_28e20ee8d73aef910b60f97bead953cb =
 [
+    [ "ConicalProductQuadrature.cpp", "_conical_product_quadrature_8cpp.html", "_conical_product_quadrature_8cpp" ],
+    [ "ConicalProductQuadrature.hpp", "_conical_product_quadrature_8hpp.html", "_conical_product_quadrature_8hpp" ],
     [ "HexQuadrature.cpp", "_hex_quadrature_8cpp.html", null ],
     [ "HexQuadrature.hpp", "_hex_quadrature_8hpp.html", "_hex_quadrature_8hpp" ],
     [ "LineQuadrature.cpp", "_line_quadrature_8cpp.html", null ],

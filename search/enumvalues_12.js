@@ -1,6 +1,5 @@
 var searchData=
 [
-  ['velocity_0',['Velocity',['../classpolyfem_1_1assembler_1_1_navier_stokes_f_s_i_assembler_data.html#a1dfc3d11cfabf0f5e5065114f78559e3a214f707ab91a5d386ae3a0de42e7fe3d',1,'polyfem::assembler::NavierStokesFSIAssemblerData']]],
-  ['vertexsum_1',['VertexSum',['../namespacepolyfem_1_1solver.html#ad27032b2014cdcea2f5718580272f48faad22a1be59b755962010de3a6aa93458',1,'polyfem::solver']]],
-  ['volume_2',['volume',['../structpolyfem_1_1io_1_1_output_sample.html#a93a260710e5ee0178b4cad1a3e8e1996abd7a9717d29c5ddcab1bc175eda1e298',1,'polyfem::io::OutputSample::Volume'],['../namespacepolyfem_1_1solver.html#ad27032b2014cdcea2f5718580272f48fabd7a9717d29c5ddcab1bc175eda1e298',1,'polyfem::solver::Volume']]]
+  ['undefined_0',['UNDEFINED',['../namespacepolyfem_1_1mesh.html#a52d29c294eac8e3515c8c721ac4879c2a0db45d2a4141101bdfe48e3314cfbca3',1,'polyfem::mesh']]],
+  ['unknown_1',['Unknown',['../structpolyfem_1_1io_1_1_output_sample.html#a93a260710e5ee0178b4cad1a3e8e1996a88183b946cc5f0e8c96b2e66e1c74a7e',1,'polyfem::io::OutputSample']]]
 ];

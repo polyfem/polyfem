@@ -39,6 +39,8 @@ var namespacepolyfem_1_1assembler =
     [ "InversionBarrier", "classpolyfem_1_1assembler_1_1_inversion_barrier.html", "classpolyfem_1_1assembler_1_1_inversion_barrier" ],
     [ "IsochoricNeoHookean", "classpolyfem_1_1assembler_1_1_isochoric_neo_hookean.html", "classpolyfem_1_1assembler_1_1_isochoric_neo_hookean" ],
     [ "IsothermalProcess", "classpolyfem_1_1assembler_1_1_isothermal_process.html", "classpolyfem_1_1assembler_1_1_isothermal_process" ],
+    [ "JensenAMIPSEnergy", "classpolyfem_1_1assembler_1_1_jensen_a_m_i_p_s_energy.html", "classpolyfem_1_1assembler_1_1_jensen_a_m_i_p_s_energy" ],
+    [ "JensenIsometricEnergy", "classpolyfem_1_1assembler_1_1_jensen_isometric_energy.html", "classpolyfem_1_1assembler_1_1_jensen_isometric_energy" ],
     [ "LameParameters", "classpolyfem_1_1assembler_1_1_lame_parameters.html", "classpolyfem_1_1assembler_1_1_lame_parameters" ],
     [ "Laplacian", "classpolyfem_1_1assembler_1_1_laplacian.html", "classpolyfem_1_1assembler_1_1_laplacian" ],
     [ "LinearAssembler", "classpolyfem_1_1assembler_1_1_linear_assembler.html", "classpolyfem_1_1assembler_1_1_linear_assembler" ],

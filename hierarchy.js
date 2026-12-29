@@ -14,7 +14,9 @@ var hierarchy =
       [ "polyfem::assembler::ElasticityAssembler", "classpolyfem_1_1assembler_1_1_elasticity_assembler.html", [
         [ "polyfem::assembler::ElasticityNLAssembler", "classpolyfem_1_1assembler_1_1_elasticity_n_l_assembler.html", [
           [ "polyfem::assembler::GenericElastic< AMIPSEnergy >", "classpolyfem_1_1assembler_1_1_generic_elastic.html", [
-            [ "polyfem::assembler::AMIPSEnergy", "classpolyfem_1_1assembler_1_1_a_m_i_p_s_energy.html", null ]
+            [ "polyfem::assembler::AMIPSEnergy", "classpolyfem_1_1assembler_1_1_a_m_i_p_s_energy.html", [
+              [ "polyfem::assembler::JensenAMIPSEnergy", "classpolyfem_1_1assembler_1_1_jensen_a_m_i_p_s_energy.html", null ]
+            ] ]
           ] ],
           [ "polyfem::assembler::GenericElastic< ActiveFiber >", "classpolyfem_1_1assembler_1_1_generic_elastic.html", null ],
           [ "polyfem::assembler::GenericElastic< FiberModel >", "classpolyfem_1_1assembler_1_1_generic_elastic.html", [
@@ -27,6 +29,9 @@ var hierarchy =
           ] ],
           [ "polyfem::assembler::GenericElastic< IsochoricNeoHookean >", "classpolyfem_1_1assembler_1_1_generic_elastic.html", [
             [ "polyfem::assembler::IsochoricNeoHookean", "classpolyfem_1_1assembler_1_1_isochoric_neo_hookean.html", null ]
+          ] ],
+          [ "polyfem::assembler::GenericElastic< JensenIsometricEnergy >", "classpolyfem_1_1assembler_1_1_generic_elastic.html", [
+            [ "polyfem::assembler::JensenIsometricEnergy", "classpolyfem_1_1assembler_1_1_jensen_isometric_energy.html", null ]
           ] ],
           [ "polyfem::assembler::GenericElastic< MooneyRivlin3ParamElasticity >", "classpolyfem_1_1assembler_1_1_generic_elastic.html", [
             [ "polyfem::assembler::MooneyRivlin3ParamElasticity", "classpolyfem_1_1assembler_1_1_mooney_rivlin3_param_elasticity.html", null ]
@@ -146,10 +151,16 @@ var hierarchy =
     [ "polyfem::mesh::Mesh::EdgeNodes", "classpolyfem_1_1mesh_1_1_mesh_1_1_edge_nodes.html", null ],
     [ "polyfem::utils::EdgeSampler", "classpolyfem_1_1utils_1_1_edge_sampler.html", null ],
     [ "polyfem::solver::ElasticForceDerivative", "classpolyfem_1_1solver_1_1_elastic_force_derivative.html", null ],
+    [ "ElasticForm", null, [
+      [ "polyfem::solver::BernsteinValidityForm", "classpolyfem_1_1solver_1_1_bernstein_validity_form.html", [
+        [ "polyfem::solver::BernsteinIsometricForm", "classpolyfem_1_1solver_1_1_bernstein_isometric_form.html", null ]
+      ] ]
+    ] ],
     [ "polyfem::assembler::ElasticityTensor", "classpolyfem_1_1assembler_1_1_elasticity_tensor.html", null ],
     [ "polyfem::varform::ElasticVarForm::ElasticOutputState", "structpolyfem_1_1varform_1_1_elastic_var_form_1_1_elastic_output_state.html", null ],
     [ "polyfem::assembler::ElementAssemblyValues", "classpolyfem_1_1assembler_1_1_element_assembly_values.html", null ],
     [ "polyfem::basis::ElementBases", "classpolyfem_1_1basis_1_1_element_bases.html", null ],
+    [ "polyfem::solver::BernsteinValidityForm::ElementData", "structpolyfem_1_1solver_1_1_bernstein_validity_form_1_1_element_data.html", null ],
     [ "polyfem::io::EnergyCSVWriter", "classpolyfem_1_1io_1_1_energy_c_s_v_writer.html", null ],
     [ "polyfem::utils::EqualUnorderedArray< T, N >", "structpolyfem_1_1utils_1_1_equal_unordered_array.html", null ],
     [ "polyfem::io::Evaluator", "classpolyfem_1_1io_1_1_evaluator.html", null ],
@@ -308,6 +319,8 @@ var hierarchy =
     [ "polyfem::basis::LagrangeBasis3d", "classpolyfem_1_1basis_1_1_lagrange_basis3d.html", null ],
     [ "polyfem::assembler::LameParameters", "classpolyfem_1_1assembler_1_1_lame_parameters.html", null ],
     [ "polyfem::LazyCubicInterpolator", "classpolyfem_1_1_lazy_cubic_interpolator.html", null ],
+    [ "polyfem::solver::BernsteinValidityForm::Leaf", "structpolyfem_1_1solver_1_1_bernstein_validity_form_1_1_leaf.html", null ],
+    [ "polyfem::solver::BernsteinIsometricForm::LeafWeights", "structpolyfem_1_1solver_1_1_bernstein_isometric_form_1_1_leaf_weights.html", null ],
     [ "polyfem::assembler::LinearAssemblerData", "classpolyfem_1_1assembler_1_1_linear_assembler_data.html", null ],
     [ "polyfem::quadrature::LineQuadrature", "classpolyfem_1_1quadrature_1_1_line_quadrature.html", null ],
     [ "polyfem::mesh::LoadedGeometry", "classpolyfem_1_1mesh_1_1_loaded_geometry.html", null ],
@@ -359,6 +372,7 @@ var hierarchy =
     [ "polyfem::mesh::NCMesh3D::ncElem", "structpolyfem_1_1mesh_1_1_n_c_mesh3_d_1_1nc_elem.html", null ],
     [ "polyfem::mesh::NCMesh2D::ncVert", "structpolyfem_1_1mesh_1_1_n_c_mesh2_d_1_1nc_vert.html", null ],
     [ "polyfem::mesh::NCMesh3D::ncVert", "structpolyfem_1_1mesh_1_1_n_c_mesh3_d_1_1nc_vert.html", null ],
+    [ "polyfem::solver::BernsteinValidityForm::NodeEntry", "structpolyfem_1_1solver_1_1_bernstein_validity_form_1_1_node_entry.html", null ],
     [ "polyfem::problem::NodeValues", "classpolyfem_1_1problem_1_1_node_values.html", null ],
     [ "polyfem::assembler::NonLinearAssemblerData", "classpolyfem_1_1assembler_1_1_non_linear_assembler_data.html", null ],
     [ "polyfem::solver::NormalAdhesionForceDerivative", "classpolyfem_1_1solver_1_1_normal_adhesion_force_derivative.html", null ],
@@ -396,6 +410,7 @@ var hierarchy =
       [ "polyfem::solver::Scaling", "classpolyfem_1_1solver_1_1_scaling.html", null ],
       [ "polyfem::solver::SliceMap", "classpolyfem_1_1solver_1_1_slice_map.html", null ]
     ] ],
+    [ "polyfem::solver::BernsteinValidityForm::Params", "structpolyfem_1_1solver_1_1_bernstein_validity_form_1_1_params.html", null ],
     [ "polyfem::solver::PeriodicContactForceDerivative", "classpolyfem_1_1solver_1_1_periodic_contact_force_derivative.html", null ],
     [ "polyfem::mesh::Obstacle::Plane", "classpolyfem_1_1mesh_1_1_obstacle_1_1_plane.html", null ],
     [ "polyfem::mesh::PolygonMesh::Point", "structpolyfem_1_1mesh_1_1_polygon_mesh_1_1_point.html", null ],
@@ -469,6 +484,7 @@ var hierarchy =
       ] ]
     ] ],
     [ "polyfem::problem::ProblemFactory", "classpolyfem_1_1problem_1_1_problem_factory.html", null ],
+    [ "polyfem::solver::BernsteinValidityForm::ProductEntry", "structpolyfem_1_1solver_1_1_bernstein_validity_form_1_1_product_entry.html", null ],
     [ "polyfem::renderer::Program", "classpolyfem_1_1renderer_1_1_program.html", null ],
     [ "pyramid_bases.Pyramid", "classpyramid__bases_1_1_pyramid.html", null ],
     [ "polyfem::quadrature::PyramidQuadrature", "classpolyfem_1_1quadrature_1_1_pyramid_quadrature.html", null ],
@@ -507,6 +523,8 @@ var hierarchy =
       [ "polyfem::utils::SphereSelection", "classpolyfem_1_1utils_1_1_sphere_selection.html", null ],
       [ "polyfem::utils::UniformSelection", "classpolyfem_1_1utils_1_1_uniform_selection.html", null ]
     ] ],
+    [ "polyfem::solver::BernsteinValidityForm::SelfTestResult", "structpolyfem_1_1solver_1_1_bernstein_validity_form_1_1_self_test_result.html", null ],
+    [ "polyfem::utils::SimplexBernstein", "classpolyfem_1_1utils_1_1_simplex_bernstein.html", null ],
     [ "polyfem::solver::SolveData", "classpolyfem_1_1solver_1_1_solve_data.html", null ],
     [ "polyfem::mesh::SortedIds", "classpolyfem_1_1mesh_1_1_sorted_ids.html", null ],
     [ "polyfem::basis::SplineBasis2d", "classpolyfem_1_1basis_1_1_spline_basis2d.html", null ],

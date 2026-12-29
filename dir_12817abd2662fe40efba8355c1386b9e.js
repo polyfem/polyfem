@@ -47,6 +47,8 @@ var dir_12817abd2662fe40efba8355c1386b9e =
     [ "InversionBarrier.hpp", "_inversion_barrier_8hpp.html", "_inversion_barrier_8hpp" ],
     [ "IsochoricNeoHookean.cpp", "_isochoric_neo_hookean_8cpp.html", null ],
     [ "IsochoricNeoHookean.hpp", "_isochoric_neo_hookean_8hpp.html", "_isochoric_neo_hookean_8hpp" ],
+    [ "JensenIsometricEnergy.cpp", "_jensen_isometric_energy_8cpp.html", null ],
+    [ "JensenIsometricEnergy.hpp", "_jensen_isometric_energy_8hpp.html", "_jensen_isometric_energy_8hpp" ],
     [ "Laplacian.cpp", "_laplacian_8cpp.html", null ],
     [ "Laplacian.hpp", "_laplacian_8hpp.html", "_laplacian_8hpp" ],
     [ "LinearElasticity.cpp", "_linear_elasticity_8cpp.html", null ],

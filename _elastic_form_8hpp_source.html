@@ -202,35 +202,37 @@ $(document).ready(function(){initNavTree('_elastic_form_8hpp_source.html',''); i
 <div class="line"><a id="l00100" name="l00100"></a><span class="lineno">  100</span> </div>
 <div class="line"><a id="l00103" name="l00103"></a><span class="lineno">  103</span>        <span class="keywordtype">void</span> post_step(<span class="keyword">const</span> polysolve::nonlinear::PostStepData &amp;data) <span class="keyword">override</span>;</div>
 <div class="line"><a id="l00104" name="l00104"></a><span class="lineno">  104</span> </div>
-<div class="line"><a id="l00105" name="l00105"></a><span class="lineno">  105</span>    <span class="keyword">private</span>:</div>
+<div class="line"><a id="l00105" name="l00105"></a><span class="lineno">  105</span>    <span class="keyword">protected</span>:</div>
 <div class="line"><a id="l00106" name="l00106"></a><span class="lineno">  106</span>        <span class="keyword">const</span> <span class="keywordtype">int</span> n_bases_;</div>
 <div class="line"><a id="l00107" name="l00107"></a><span class="lineno">  107</span>        std::vector&lt;basis::ElementBases&gt; &amp;bases_;</div>
 <div class="line"><a id="l00108" name="l00108"></a><span class="lineno">  108</span>        <span class="keyword">const</span> std::vector&lt;basis::ElementBases&gt; &amp;geom_bases_;</div>
 <div class="line"><a id="l00109" name="l00109"></a><span class="lineno">  109</span> </div>
 <div class="line"><a id="l00110" name="l00110"></a><span class="lineno">  110</span>        <span class="keyword">const</span> assembler::Assembler &amp;assembler_; </div>
-<div class="line"><a id="l00111" name="l00111"></a><span class="lineno">  111</span>        assembler::AssemblyValsCache &amp;ass_vals_cache_;</div>
-<div class="line"><a id="l00112" name="l00112"></a><span class="lineno">  112</span>        <span class="keywordtype">double</span> t_;</div>
-<div class="line"><a id="l00113" name="l00113"></a><span class="lineno">  113</span>        <span class="keyword">const</span> <span class="keywordtype">double</span> jacobian_threshold_;</div>
-<div class="line"><a id="l00114" name="l00114"></a><span class="lineno">  114</span>        <span class="keyword">const</span> <a class="code hl_enumeration" href="namespacepolyfem_1_1solver.html#a24302b3bee666e7148a3ad8754b5675a">ElementInversionCheck</a> check_inversion_;</div>
-<div class="line"><a id="l00115" name="l00115"></a><span class="lineno">  115</span>        <span class="keyword">const</span> <span class="keywordtype">unsigned</span> conservative_max_iter_;</div>
-<div class="line"><a id="l00116" name="l00116"></a><span class="lineno">  116</span>        <span class="keyword">const</span> <span class="keywordtype">double</span> dt_;</div>
-<div class="line"><a id="l00117" name="l00117"></a><span class="lineno">  117</span>        <span class="keyword">const</span> <span class="keywordtype">bool</span> is_volume_;</div>
-<div class="line"><a id="l00118" name="l00118"></a><span class="lineno">  118</span> </div>
-<div class="line"><a id="l00119" name="l00119"></a><span class="lineno">  119</span>        <a class="code hl_typedef" href="namespacepolyfem.html#af952b2322cc7cfb3abcca5212e2f16d4">StiffnessMatrix</a> cached_stiffness_;                      </div>
-<div class="line"><a id="l00120" name="l00120"></a><span class="lineno">  120</span>        <span class="keyword">mutable</span> std::unique_ptr&lt;utils::MatrixCache&gt; mat_cache_; </div>
-<div class="line"><a id="l00121" name="l00121"></a><span class="lineno">  121</span> </div>
-<div class="line"><a id="l00123" name="l00123"></a><span class="lineno">  123</span>        <span class="keywordtype">void</span> compute_cached_stiffness();</div>
-<div class="line"><a id="l00124" name="l00124"></a><span class="lineno">  124</span> </div>
-<div class="line"><a id="l00132" name="l00132"></a><span class="lineno">  132</span>        <span class="keywordtype">void</span> commit_refinement(<span class="keyword">const</span> <span class="keywordtype">int</span> <span class="keywordtype">id</span>, utils::Tree &amp;subdivision_tree) <span class="keyword">const</span>;</div>
-<div class="line"><a id="l00133" name="l00133"></a><span class="lineno">  133</span> </div>
-<div class="line"><a id="l00134" name="l00134"></a><span class="lineno">  134</span>        Eigen::VectorXd x_prev_;</div>
+<div class="line"><a id="l00111" name="l00111"></a><span class="lineno">  111</span>        <span class="keyword">const</span> <span class="keywordtype">bool</span> is_volume_;</div>
+<div class="line"><a id="l00112" name="l00112"></a><span class="lineno">  112</span> </div>
+<div class="line"><a id="l00113" name="l00113"></a><span class="lineno">  113</span>    <span class="keyword">private</span>:</div>
+<div class="line"><a id="l00114" name="l00114"></a><span class="lineno">  114</span>        assembler::AssemblyValsCache &amp;ass_vals_cache_;</div>
+<div class="line"><a id="l00115" name="l00115"></a><span class="lineno">  115</span>        <span class="keywordtype">double</span> t_;</div>
+<div class="line"><a id="l00116" name="l00116"></a><span class="lineno">  116</span>        <span class="keyword">const</span> <span class="keywordtype">double</span> jacobian_threshold_;</div>
+<div class="line"><a id="l00117" name="l00117"></a><span class="lineno">  117</span>        <span class="keyword">const</span> <a class="code hl_enumeration" href="namespacepolyfem_1_1solver.html#a24302b3bee666e7148a3ad8754b5675a">ElementInversionCheck</a> check_inversion_;</div>
+<div class="line"><a id="l00118" name="l00118"></a><span class="lineno">  118</span>        <span class="keyword">const</span> <span class="keywordtype">unsigned</span> conservative_max_iter_;</div>
+<div class="line"><a id="l00119" name="l00119"></a><span class="lineno">  119</span>        <span class="keyword">const</span> <span class="keywordtype">double</span> dt_;</div>
+<div class="line"><a id="l00120" name="l00120"></a><span class="lineno">  120</span> </div>
+<div class="line"><a id="l00121" name="l00121"></a><span class="lineno">  121</span>        <a class="code hl_typedef" href="namespacepolyfem.html#af952b2322cc7cfb3abcca5212e2f16d4">StiffnessMatrix</a> cached_stiffness_;                      </div>
+<div class="line"><a id="l00122" name="l00122"></a><span class="lineno">  122</span>        <span class="keyword">mutable</span> std::unique_ptr&lt;utils::MatrixCache&gt; mat_cache_; </div>
+<div class="line"><a id="l00123" name="l00123"></a><span class="lineno">  123</span> </div>
+<div class="line"><a id="l00125" name="l00125"></a><span class="lineno">  125</span>        <span class="keywordtype">void</span> compute_cached_stiffness();</div>
+<div class="line"><a id="l00126" name="l00126"></a><span class="lineno">  126</span> </div>
+<div class="line"><a id="l00134" name="l00134"></a><span class="lineno">  134</span>        <span class="keywordtype">void</span> commit_refinement(<span class="keyword">const</span> <span class="keywordtype">int</span> <span class="keywordtype">id</span>, utils::Tree &amp;subdivision_tree) <span class="keyword">const</span>;</div>
 <div class="line"><a id="l00135" name="l00135"></a><span class="lineno">  135</span> </div>
-<div class="line"><a id="l00136" name="l00136"></a><span class="lineno">  136</span>        <span class="keyword">mutable</span> std::vector&lt;utils::Tree&gt; quadrature_hierarchy_;</div>
-<div class="line"><a id="l00137" name="l00137"></a><span class="lineno">  137</span>        <span class="keywordtype">int</span> quadrature_order_;</div>
-<div class="line"><a id="l00138" name="l00138"></a><span class="lineno">  138</span> </div>
-<div class="line"><a id="l00142" name="l00142"></a><span class="lineno">  142</span>        <span class="keyword">mutable</span> std::optional&lt;std::pair&lt;int, utils::Tree&gt;&gt; pending_refinement_;</div>
-<div class="line"><a id="l00143" name="l00143"></a><span class="lineno">  143</span>    };</div>
-<div class="line"><a id="l00144" name="l00144"></a><span class="lineno">  144</span>} <span class="comment">// namespace polyfem::solver</span></div>
+<div class="line"><a id="l00136" name="l00136"></a><span class="lineno">  136</span>        Eigen::VectorXd x_prev_;</div>
+<div class="line"><a id="l00137" name="l00137"></a><span class="lineno">  137</span> </div>
+<div class="line"><a id="l00138" name="l00138"></a><span class="lineno">  138</span>        <span class="keyword">mutable</span> std::vector&lt;utils::Tree&gt; quadrature_hierarchy_;</div>
+<div class="line"><a id="l00139" name="l00139"></a><span class="lineno">  139</span>        <span class="keywordtype">int</span> quadrature_order_;</div>
+<div class="line"><a id="l00140" name="l00140"></a><span class="lineno">  140</span> </div>
+<div class="line"><a id="l00144" name="l00144"></a><span class="lineno">  144</span>        <span class="keyword">mutable</span> std::optional&lt;std::pair&lt;int, utils::Tree&gt;&gt; pending_refinement_;</div>
+<div class="line"><a id="l00145" name="l00145"></a><span class="lineno">  145</span>    };</div>
+<div class="line"><a id="l00146" name="l00146"></a><span class="lineno">  146</span>} <span class="comment">// namespace polyfem::solver</span></div>
 <div class="ttc" id="a_assembler_8cpp_html_a0a5b4b9805e4eb9b8f739bf6b799c6fc"><div class="ttname"><a href="_assembler_8cpp.html#a0a5b4b9805e4eb9b8f739bf6b799c6fc">hessian</a></div><div class="ttdeci">LocalHessian hessian</div><div class="ttdef"><b>Definition</b> <a href="_assembler_8cpp_source.html#l00208">Assembler.cpp:208</a></div></div>
 <div class="ttc" id="a_assembler_8hpp_html"><div class="ttname"><a href="_assembler_8hpp.html">Assembler.hpp</a></div></div>
 <div class="ttc" id="a_assembly_vals_cache_8hpp_html"><div class="ttname"><a href="_assembly_vals_cache_8hpp.html">AssemblyValsCache.hpp</a></div></div>

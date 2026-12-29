@@ -1,6 +1,5 @@
 var searchData=
 [
-  ['space_0',['Space',['../classpolyfem_1_1assembler_1_1_navier_stokes_f_s_i_assembler_data.html#a1dfc3d11cfabf0f5e5065114f78559e3',1,'polyfem::assembler::NavierStokesFSIAssemblerData']]],
-  ['spatialintegraltype_1',['SpatialIntegralType',['../namespacepolyfem_1_1solver.html#ad27032b2014cdcea2f5718580272f48f',1,'polyfem::solver']]],
-  ['standardcelltype_2',['StandardCellType',['../namespacepolyfem_1_1mesh.html#a63966cc3b264d69466ca689522aabfbb',1,'polyfem::mesh']]]
+  ['parametertype_0',['ParameterType',['../namespacepolyfem_1_1solver.html#a1c9e86081b90c3ab43c4d722f65d3c59',1,'polyfem::solver']]],
+  ['printstage_1',['PrintStage',['../classpolyfem_1_1solver_1_1_adjoint_form.html#ad9abf38ef5d3a816ee955f57f4fe3225',1,'polyfem::solver::AdjointForm']]]
 ];

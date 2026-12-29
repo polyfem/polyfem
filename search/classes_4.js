@@ -18,12 +18,13 @@ var searchData=
   ['electrostatics_15',['Electrostatics',['../classpolyfem_1_1assembler_1_1_electrostatics.html',1,'polyfem::assembler']]],
   ['elementassemblyvalues_16',['ElementAssemblyValues',['../classpolyfem_1_1assembler_1_1_element_assembly_values.html',1,'polyfem::assembler']]],
   ['elementbases_17',['ElementBases',['../classpolyfem_1_1basis_1_1_element_bases.html',1,'polyfem::basis']]],
-  ['energycsvwriter_18',['EnergyCSVWriter',['../classpolyfem_1_1io_1_1_energy_c_s_v_writer.html',1,'polyfem::io']]],
-  ['enu2lambdamu_19',['ENu2LambdaMu',['../classpolyfem_1_1solver_1_1_e_nu2_lambda_mu.html',1,'polyfem::solver']]],
-  ['equalunorderedarray_20',['EqualUnorderedArray',['../structpolyfem_1_1utils_1_1_equal_unordered_array.html',1,'polyfem::utils']]],
-  ['espcontactform_21',['ESPContactForm',['../classpolyfem_1_1solver_1_1_e_s_p_contact_form.html',1,'polyfem::solver']]],
-  ['evaluator_22',['Evaluator',['../classpolyfem_1_1io_1_1_evaluator.html',1,'polyfem::io']]],
-  ['exponentialmap_23',['ExponentialMap',['../classpolyfem_1_1solver_1_1_exponential_map.html',1,'polyfem::solver']]],
-  ['exportoptions_24',['ExportOptions',['../structpolyfem_1_1io_1_1_out_geometry_data_1_1_export_options.html',1,'polyfem::io::OutGeometryData']]],
-  ['expressionvalue_25',['ExpressionValue',['../classpolyfem_1_1utils_1_1_expression_value.html',1,'polyfem::utils']]]
+  ['elementdata_18',['ElementData',['../structpolyfem_1_1solver_1_1_bernstein_validity_form_1_1_element_data.html',1,'polyfem::solver::BernsteinValidityForm']]],
+  ['energycsvwriter_19',['EnergyCSVWriter',['../classpolyfem_1_1io_1_1_energy_c_s_v_writer.html',1,'polyfem::io']]],
+  ['enu2lambdamu_20',['ENu2LambdaMu',['../classpolyfem_1_1solver_1_1_e_nu2_lambda_mu.html',1,'polyfem::solver']]],
+  ['equalunorderedarray_21',['EqualUnorderedArray',['../structpolyfem_1_1utils_1_1_equal_unordered_array.html',1,'polyfem::utils']]],
+  ['espcontactform_22',['ESPContactForm',['../classpolyfem_1_1solver_1_1_e_s_p_contact_form.html',1,'polyfem::solver']]],
+  ['evaluator_23',['Evaluator',['../classpolyfem_1_1io_1_1_evaluator.html',1,'polyfem::io']]],
+  ['exponentialmap_24',['ExponentialMap',['../classpolyfem_1_1solver_1_1_exponential_map.html',1,'polyfem::solver']]],
+  ['exportoptions_25',['ExportOptions',['../structpolyfem_1_1io_1_1_out_geometry_data_1_1_export_options.html',1,'polyfem::io::OutGeometryData']]],
+  ['expressionvalue_26',['ExpressionValue',['../classpolyfem_1_1utils_1_1_expression_value.html',1,'polyfem::utils']]]
 ];
