@@ -113,6 +113,12 @@ namespace polyfem::test
 			return form.snapshot_elastic_output_fields(solution, form.export_options(space), nullptr, integrator, forms, nullptr);
 		}
 
+		/// One entry per nonlinear subsolve of the last solve, as written to the output statistics.
+		static const json &solver_info(const varform::VarForm &form)
+		{
+			return form.stats.solver_info;
+		}
+
 		/// The mesh of the form, also before prepare().
 		static const mesh::Mesh &mesh(const varform::VarForm &form)
 		{

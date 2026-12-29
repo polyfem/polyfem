@@ -16,7 +16,12 @@
 #include <h5pp/h5pp.h>
 
 #include <filesystem>
+#include <fstream>
+#include <numeric>
+#include <set>
+#include <string>
 #include <system_error>
+#include <vector>
 
 #include <igl/readPLY.h>
 #include <igl/writePLY.h>
@@ -765,6 +770,132 @@ TEST_CASE("collision proxy weights are validated", "[collision_proxy]")
 	CHECK_THROWS_WITH(
 		polyfem::mesh::load_collision_proxy_displacement_map(resources, "good.hdf5", partial_map, 1, entries),
 		Catch::Matchers::ContainsSubstring("input node 2, which is not an FE node"));
+	std::error_code ec; // files a reader left open cannot be removed on Windows
+	fs::remove_all(dir, ec);
+}
+
+TEST_CASE("collision body IDs have one line per face", "[collision_proxy]")
+{
+	namespace fs = std::filesystem;
+	const fs::path dir = polyfem::test::unique_temp_path("polyfem-body-ids");
+	fs::create_directories(dir);
+	const polyfem::io::FileSystemIO resources(dir);
+	const Eigen::MatrixXi faces = (Eigen::MatrixXi(2, 3) << 0, 1, 2, 2, 1, 3).finished();
+	int count = 0;
+	const auto load = [&](const std::string &text) {
+		const std::string name = std::to_string(count++) + ".txt";
+		std::ofstream(dir / name, std::ios::binary) << text;
+		return polyfem::mesh::load_collision_proxy_collision_body_ids(resources, name, faces, /*n_vertices=*/5);
+	};
+
+	// Shared vertices have the IDs of both faces, a vertex in no face has none.
+	const std::vector<std::set<int>> expected = {{1}, {-2, 1, 3}, {-2, 1, 3}, {-2, 3}, {}};
+	CHECK(load("1\n-2 3\n") == expected);
+	CHECK(load("1\n-2 3") == expected);
+	CHECK(load(" 1 \r\n-2\t3\r\n\r\n\n") == expected);
+
+	using Catch::Matchers::ContainsSubstring;
+	CHECK_THROWS_WITH(load("1\n"), ContainsSubstring("has 1 lines, but the collision mesh has 2 faces"));
+	CHECK_THROWS_WITH(load("1\n2\n3\n"), ContainsSubstring("has 3 lines, but the collision mesh has 2 faces"));
+	CHECK_THROWS_WITH(load(""), ContainsSubstring("has 0 lines"));
+	CHECK_THROWS_WITH(load("1\n\n2\n"), ContainsSubstring("line 2: no IDs"));
+	CHECK_THROWS_WITH(load("\n1\n2\n"), ContainsSubstring("line 1: no IDs"));
+	CHECK_THROWS_WITH(load("1\n1.5\n"), ContainsSubstring("line 2: \"1.5\" is not an integer"));
+	CHECK_THROWS_WITH(load("1\n2 body\n"), ContainsSubstring("line 2: \"body\" is not an integer"));
+	CHECK_THROWS_WITH(load("99999999999\n2\n"), ContainsSubstring("line 1: \"99999999999\" is not an integer"));
+	std::error_code ec; // files a reader left open cannot be removed on Windows
+	fs::remove_all(dir, ec);
+}
+
+TEST_CASE("collision pairs select the bodies that collide", "[collision_proxy]")
+{
+	namespace fs = std::filesystem;
+	const fs::path dir = polyfem::test::unique_temp_path("polyfem-collision-pairs");
+	fs::create_directories(dir);
+
+	// Three unit squares A, B and C, each two triangles, and a proxy made of their edges.
+	Eigen::MatrixXd V(12, 2);
+	Eigen::MatrixXi F(6, 3);
+	{
+		std::ofstream obj(dir / "proxy.obj"), ids(dir / "ids.txt");
+		for (int b = 0; b < 3; ++b)
+		{
+			const int v = 4 * b;
+			const double y = 1.5 * b;
+			V.middleRows(v, 4) << 0, y, 1, y, 1, y + 1, 0, y + 1;
+			F.middleRows(2 * b, 2) << v, v + 1, v + 2, v, v + 2, v + 3;
+			for (int i = v; i < v + 4; ++i)
+				obj << "v " << V(i, 0) << " " << V(i, 1) << " 0\n";
+			for (int i = 0; i < 4; ++i)
+			{
+				obj << "l " << v + i + 1 << " " << v + (i + 1) % 4 + 1 << "\n";
+				ids << b + 1 << "\n";
+			}
+		}
+		h5pp::File map((dir / "map.hdf5").string(), h5pp::FileAccess::REPLACE);
+		std::vector<int> identity(12);
+		std::iota(identity.begin(), identity.end(), 0);
+		map.writeDataset(std::vector<double>(12, 1.0), "/weight_triplets/values");
+		map.writeDataset(identity, "/weight_triplets/rows");
+		map.writeDataset(identity, "/weight_triplets/cols");
+		map.writeAttribute(std::array<long, 2>{{12, 12}}, "/weight_triplets", "shape");
+	}
+
+	// The pairs of squares with vertices that may collide.
+	const auto colliding = [&](const bool with_ids, const std::string &pairs) {
+		polyfem::json args = {
+			{"geometry", {{{"mesh", ""}}}},
+			{"materials", {{"type", "NeoHookean"}, {"E", 1e5}, {"nu", 0.3}, {"rho", 1e3}}},
+			{"contact", {{"enabled", true}, {"dhat", 0.01}, {"collision_mesh", {{"mesh", (dir / "proxy.obj").string()}, {"linear_map", (dir / "map.hdf5").string()}}}}},
+			{"output", {{"directory", ""}, {"log", {{"level", "off"}}}}}};
+		if (with_ids)
+			args["contact"]["collision_mesh"]["collision_body_ids"] = (dir / "ids.txt").string();
+		if (!pairs.empty())
+			args["contact"]["collision_pairs"] = polyfem::json::parse(pairs);
+
+		polyfem::State state;
+		state.init(args, true);
+		state.set_mesh(V, F);
+		polyfem::test::VarFormTestAccess::prepare(*state.variational_formulation);
+		const ipc::CollisionMesh &mesh = *state.variational_formulation->output_space().collision_mesh;
+		REQUIRE(mesh.num_vertices() == 12);
+		std::set<std::string> result;
+		for (int i = 0; i < 12; ++i)
+			for (int j = i + 1; j < 12; ++j)
+			{
+				CHECK(mesh.can_collide(i, j) == mesh.can_collide(j, i));
+				if (mesh.can_collide(i, j))
+					result.insert({char('A' + i / 4), char('A' + j / 4)});
+			}
+		return result;
+	};
+	using Pairs = std::set<std::string>;
+
+	CHECK(colliding(false, "") == Pairs{"AA", "AB", "AC", "BB", "BC", "CC"});
+	CHECK(colliding(true, "[[1, 2]]") == Pairs{"AB"});
+	CHECK(colliding(true, "[[2, 1], [3, 3]]") == Pairs{"AB", "CC"});
+	CHECK(colliding(true, "[[1, 2, 3]]") == Pairs{"AB", "AC", "BC"});
+	CHECK(colliding(true, "") == Pairs{});
+	// These only warn.
+	CHECK(colliding(true, "[[1, 9], [1, 2]]") == Pairs{"AB"});
+	CHECK(colliding(true, "[[1]]") == Pairs{});
+	// Without body IDs the pairs mean nothing.
+	CHECK_THROWS_WITH(colliding(false, "[[1, 2]]"), Catch::Matchers::ContainsSubstring("collision_body_ids"));
+
+	// C without its edges: free points, which collide, but cannot have body IDs.
+	{
+		std::ofstream obj(dir / "proxy.obj"), ids(dir / "ids.txt");
+		for (int i = 0; i < 12; ++i)
+			obj << "v " << V(i, 0) << " " << V(i, 1) << " 0\n";
+		for (int i = 0; i < 8; ++i)
+		{
+			obj << "l " << i + 1 << " " << (i % 4 == 3 ? i - 2 : i + 2) << "\n";
+			ids << i / 4 + 1 << "\n";
+		}
+	}
+	CHECK(colliding(false, "") == Pairs{"AA", "AB", "AC", "BB", "BC", "CC"});
+	CHECK_THROWS_WITH(colliding(true, "[[1, 2]]"), Catch::Matchers::ContainsSubstring("Vertex 8 of the collision mesh is in no edge"));
+
 	std::error_code ec; // files a reader left open cannot be removed on Windows
 	fs::remove_all(dir, ec);
 }

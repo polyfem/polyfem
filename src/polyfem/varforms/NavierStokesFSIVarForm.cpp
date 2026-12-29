@@ -1037,7 +1037,7 @@ namespace polyfem::varform
 						x.segment(solid_displacement_offset(), solid_displacement_ndof()));
 			});
 		al_solver.post_subsolve = [&](const double weight) {
-			stats.solver_info.push_back({{"type", weight > 0 ? "al" : "rc"}, {"t", step}, {"info", nonlinear_solver->info()}});
+			stats.solver_info.push_back({{"type", weight > 0 ? "al" : "rc"}, {"t", step}, {"info", al_solver.last_solver_info()}});
 			if (weight > 0)
 				stats.solver_info.back()["weight"] = weight;
 			save_subsolve(stats.solver_info.size(), step, sol);

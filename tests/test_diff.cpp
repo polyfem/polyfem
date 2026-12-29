@@ -8,8 +8,11 @@
 #include <polyfem/io/InputLoader.hpp>
 #include <polyfem/optimization/AdjointNLProblem.hpp>
 #include <polyfem/optimization/var2sims/ElasticVariableToSimulation.hpp>
+#include <polyfem/optimization/forms/BarrierForms.hpp>
 #include <polyfem/optimization/forms/TargetForms.hpp>
 #include <polyfem/optimization/parametrization/Parametrizations.hpp>
+
+#include "VarFormTestAccess.hpp"
 
 #include <finitediff.hpp>
 #include <catch2/catch_all.hpp>
@@ -596,6 +599,58 @@ TEST_CASE("shape-contact-smooth", "[opt_gradient]")
 	for (int i = 0; i < REPEAT; ++i)
 	{
 		verify_adjoint(*ctx.opt.nl_problem, x, one_form.normalized(), 1e-6, TOL, "shape-contact-smooth", i, SEED);
+	}
+}
+
+// The collision set of a barrier form must not depend on the other forms in the process: they used to
+// share the "surface did not change" check that skips building it.
+TEST_CASE("barrier forms do not share their collision set cache", "[opt]")
+{
+	TestContext ctx{"shape-contact-opt.json"};
+	const auto varform = ctx.opt.varforms[0];
+	Eigen::MatrixXd V;
+	varform->get_vertices(V);
+	const Eigen::VectorXd x = utils::flatten(V);
+	ctx.opt.nl_problem->solution_changed(x); // solves, for the deformed positions
+
+	const io::FileSystemIO resources(".");
+	const auto check = [&x](auto &first, auto &second) {
+		first.solution_changed(x);
+		REQUIRE(first.value_unweighted(x) > 0);
+		second.solution_changed(x);
+		CHECK(second.value_unweighted(x) == first.value_unweighted(x));
+	};
+
+	{
+		CollisionBarrierForm first(ctx.opt.variable_to_simulations, varform, resources, /*dhat=*/0.2);
+		CollisionBarrierForm second(ctx.opt.variable_to_simulations, varform, resources, /*dhat=*/0.2);
+		check(first, second);
+	}
+	{
+		DeformedCollisionBarrierForm first(ctx.opt.variable_to_simulations, varform, ctx.opt.diff_caches[0], resources, /*dhat=*/0.2);
+		DeformedCollisionBarrierForm second(ctx.opt.variable_to_simulations, varform, ctx.opt.diff_caches[0], resources, /*dhat=*/0.2);
+		check(first, second);
+	}
+}
+
+// ALSolver creates the solver of each subsolve; the statistics must report that one.
+TEST_CASE("elastic solver info", "[opt]")
+{
+	const bool differentiable = GENERATE(false, true);
+	CAPTURE(differentiable);
+	TestContext ctx{"shape-contact-opt.json"};
+	Eigen::MatrixXd solution;
+	ctx.opt.varforms[0]->solve(solution, nullptr, {}, differentiable);
+
+	const auto *form = dynamic_cast<const varform::VarForm *>(ctx.opt.varforms[0].get());
+	REQUIRE(form != nullptr);
+	const json &solver_info = test::VarFormTestAccess::solver_info(*form);
+	REQUIRE(!solver_info.empty());
+	for (const json &entry : solver_info)
+	{
+		CAPTURE(entry.dump());
+		CHECK(entry["info"].value("iterations", 0) > 0);
+		CHECK(entry["info"].contains("status"));
 	}
 }
 
