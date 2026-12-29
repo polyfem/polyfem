@@ -40,6 +40,10 @@ namespace polyfem::solver
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 		bool is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
+		/// Certifies the rest state once, throwing if it is inverted. The checks call it
+		/// before the first of them; a solve that takes no step to check calls it itself.
+		void validate_rest() const;
+
 		/// Logs what the check cost over the solve.
 		void finish() override;
 
@@ -50,9 +54,6 @@ namespace polyfem::solver
 		void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const override { hessian.resize(x.size(), x.size()); }
 
 	private:
-		/// Certifies the rest state once (throws if it is inverted).
-		void validate_rest() const;
-
 		int dim() const { return is_volume_ ? 3 : 2; }
 
 		const int n_bases_;

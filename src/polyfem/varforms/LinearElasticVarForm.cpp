@@ -3,6 +3,7 @@
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/solver/forms/InertiaForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
 #include <polyfem/utils/Logger.hpp>
@@ -31,6 +32,7 @@ namespace polyfem::varform
 	{
 		ElasticVarForm::reset();
 		solve_data_.elastic_form = nullptr;
+		solve_data_.inversion_check_form = nullptr;
 		solve_data_.body_form = nullptr;
 		solve_data_.inertia_form = nullptr;
 		solve_data_.time_integrator = nullptr;
@@ -43,6 +45,7 @@ namespace polyfem::varform
 	{
 		const std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> named_forms{
 			{"elastic", solve_data_.elastic_form},
+			{"inversion_check", solve_data_.inversion_check_form},
 			{"inertia", solve_data_.inertia_form},
 			{"body", solve_data_.body_form}};
 		return elastic_output_fields(
@@ -54,7 +57,7 @@ namespace polyfem::varform
 		const io::OutputSpace &space, double, double) const
 	{
 		return snapshot_elastic_output_fields(solution, opts, space.obstacle, solve_data_.time_integrator.get(),
-											  {{"elastic", solve_data_.elastic_form}, {"inertia", solve_data_.inertia_form}, {"body", solve_data_.body_form}},
+											  {{"elastic", solve_data_.elastic_form}, {"inversion_check", solve_data_.inversion_check_form}, {"inertia", solve_data_.inertia_form}, {"body", solve_data_.body_form}},
 											  solve_data_.elastic_form.get());
 	}
 
@@ -127,6 +130,18 @@ namespace polyfem::varform
 			*primary_assembler_, ass_vals_cache_,
 			t, problem->is_time_dependent() ? args["time"]["dt"].get<double>() : 0.0,
 			mesh_->is_volume());
+
+		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		solve_data_.inversion_check_form = nullptr;
+		if (check_inversion == solver::ElementInversionCheck::Conservative)
+		{
+			solve_data_.inversion_check_form = std::make_shared<solver::InversionCheckForm>(
+				space_.n_bases, *space_.bases, space_.geometry_basis_list(), mesh_->is_volume(),
+				args["solver"]["advanced"]["jacobian_threshold"].get<double>(), utils::conservative_default_max_depth,
+				args["solver"]["advanced"]["conservative_max_iter"].get<unsigned>());
+			// A linear solve takes no step the form could check: certify the rest state now.
+			solve_data_.inversion_check_form->validate_rest();
+		}
 
 		solve_data_.body_form = std::make_shared<solver::BodyForm>(
 			ndof, 0,
