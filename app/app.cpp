@@ -10,6 +10,7 @@
 #include <optional>
 #include <thread>
 #include <exception>
+#include <iomanip>
 
 // This example doesn't compile with Emscripten yet! Awaiting SDL3 support.
 #ifdef __EMSCRIPTEN__
@@ -17,7 +18,7 @@
 #endif
 
 #include <spdlog/sinks/callback_sink.h>
-#include <spdlog/fmt/chrono.h>
+#include <spdlog/fmt/ostr.h>
 
 #include <polyfem/State.hpp>
 #include <polyfem/io/Checkpoint.hpp>
@@ -232,7 +233,8 @@ int main(int argc, char **argv)
 	auto callback_sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
 		[&info, &warning, &debug, &error, &trace](const spdlog::details::log_msg &msg) {
 			time_t time = std::chrono::system_clock::to_time_t(msg.time);
-			const auto str = fmt::format("[{:%F %T}] {}", fmt::localtime(time), msg.payload);
+			const auto str = fmt::format("[{}] {}",
+										 fmt::streamed(std::put_time(std::localtime(&time), "%F %T")), msg.payload);
 			switch (msg.level)
 			{
 			case spdlog::level::info:
@@ -258,7 +260,8 @@ int main(int argc, char **argv)
 	auto opt_callback_sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
 		[&opt_info, &opt_warning, &opt_debug, &opt_error, &opt_trace](const spdlog::details::log_msg &msg) {
 			time_t time = std::chrono::system_clock::to_time_t(msg.time);
-			const auto str = fmt::format("[{:%F %T}] {}", fmt::localtime(time), msg.payload);
+			const auto str = fmt::format("[{}] {}",
+										 fmt::streamed(std::put_time(std::localtime(&time), "%F %T")), msg.payload);
 			switch (msg.level)
 			{
 			case spdlog::level::info:
