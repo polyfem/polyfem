@@ -456,15 +456,13 @@ namespace polyfem::varform
 					in_node_to_node, transformation, collision_vertices, collision_codim_vids,
 					collision_edges, collision_triangles, displacement_map_entries);
 
-				// The spec's default is "": no body IDs, no filtering.
-				if (collision_mesh_args.contains("collision_body_ids")
-					&& !collision_mesh_args["collision_body_ids"].get<std::string>().empty())
+				const std::string body_ids_path = collision_mesh_args["collision_body_ids"];
+				if (!body_ids_path.empty())
 				{
 					const Eigen::MatrixXi &primitives =
 						collision_triangles.rows() > 0 ? collision_triangles : collision_edges;
 					collision_body_ids = mesh::load_collision_proxy_collision_body_ids(
-						resources, collision_mesh_args["collision_body_ids"].get<std::string>(),
-						primitives, collision_vertices.rows());
+						resources, body_ids_path, primitives, collision_vertices.rows());
 
 					// Only faces have IDs: a free edge or point next to them would never collide with a body.
 					for (const Eigen::VectorXi &vertices : {Eigen::VectorXi(collision_edges.reshaped()), collision_codim_vids})
@@ -580,39 +578,39 @@ namespace polyfem::varform
 			is_on_surface, is_orientable_vertex, is_fixed_vertex, collision_vertices, collision_edges, collision_triangles,
 			displacement_map);
 
-		// Which bodies may collide; without body IDs, all of them. Shared because ipc-toolkit copies
-		// the filter at every collision search.
-		struct BodyFilter
-		{
-			std::vector<std::set<int>> vertex_ids;
-			std::set<std::pair<int, int>> pairs;
+		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices](size_t vi, size_t vj) {
+			// obstacles do not collide with other obstacles
+			return collision_mesh_.to_full_vertex_id(vi) < num_fe_collision_vertices
+				   || collision_mesh_.to_full_vertex_id(vj) < num_fe_collision_vertices;
 		};
-		std::shared_ptr<const BodyFilter> body_filter;
+
+		// With body IDs, two bodies collide only if collision_pairs lists them.
+		const auto body_pairs = expand_collision_pairs(args.at("/contact/collision_pairs"_json_pointer), collision_body_ids);
+		if (!collision_body_ids.empty())
 		{
-			const auto pairs = expand_collision_pairs(
-				args.value("/contact/collision_pairs"_json_pointer, json::array()), collision_body_ids);
-			if (!collision_body_ids.empty())
-				body_filter = std::make_shared<const BodyFilter>(BodyFilter{std::move(collision_body_ids), pairs});
+			struct BodyFilter
+			{
+				std::vector<std::set<int>> vertex_ids;
+				std::set<std::pair<int, int>> pairs;
+			};
+			// Shared because ipc-toolkit copies can_collide at every collision search.
+			const auto body_filter = std::make_shared<const BodyFilter>(BodyFilter{std::move(collision_body_ids), body_pairs});
+
+			collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices, body_filter](size_t vi, size_t vj) {
+				const size_t full_vi = collision_mesh_.to_full_vertex_id(vi);
+				const size_t full_vj = collision_mesh_.to_full_vertex_id(vj);
+
+				// As above: obstacles do not collide with each other, and always collide with the bodies.
+				if (full_vi >= num_fe_collision_vertices || full_vj >= num_fe_collision_vertices)
+					return full_vi < num_fe_collision_vertices || full_vj < num_fe_collision_vertices;
+
+				for (const int bi : body_filter->vertex_ids[full_vi])
+					for (const int bj : body_filter->vertex_ids[full_vj])
+						if (body_filter->pairs.count({std::min(bi, bj), std::max(bi, bj)}))
+							return true;
+				return false;
+			};
 		}
-
-		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices, body_filter](size_t vi, size_t vj) {
-			const size_t full_vi = collision_mesh_.to_full_vertex_id(vi);
-			const size_t full_vj = collision_mesh_.to_full_vertex_id(vj);
-			const bool is_obstacle_i = full_vi >= num_fe_collision_vertices;
-			const bool is_obstacle_j = full_vj >= num_fe_collision_vertices;
-
-			// Obstacles do not collide with each other, and always collide with the bodies.
-			if (is_obstacle_i || is_obstacle_j)
-				return !(is_obstacle_i && is_obstacle_j);
-			if (body_filter == nullptr)
-				return true;
-
-			for (const int bi : body_filter->vertex_ids[full_vi])
-				for (const int bj : body_filter->vertex_ids[full_vj])
-					if (body_filter->pairs.count({std::min(bi, bj), std::max(bi, bj)}))
-						return true;
-			return false;
-		};
 
 		collision_mesh_.init_area_jacobians();
 	}

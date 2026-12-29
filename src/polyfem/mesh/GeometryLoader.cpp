@@ -336,7 +336,7 @@ namespace polyfem::mesh
 				continue;
 
 			if (geometry["type"] != "mesh" && geometry["type"] != "mesh_array")
-				log_and_throw_error("Invalid geometry type \"{}\" for FEM mesh!", geometry["type"].dump());
+				log_and_throw_error("Invalid geometry type {} for FEM mesh!", geometry["type"].dump());
 
 			const std::unique_ptr<Mesh> tmp_mesh = load_fem_entry(geometry, non_conforming);
 
@@ -703,7 +703,7 @@ namespace polyfem::mesh
 			}
 			else
 			{
-				log_and_throw_error("Invalid geometry type \"{}\" for obstacle!", geometry["type"].dump());
+				log_and_throw_error("Invalid geometry type {} for obstacle!", geometry["type"].dump());
 			}
 		}
 
