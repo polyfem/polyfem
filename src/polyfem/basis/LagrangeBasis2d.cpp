@@ -973,6 +973,7 @@ int LagrangeBasis2d::build_bases(
 							b.bases[j].init(discr_order, global_index, j, nodes.node_position(global_index));
 						else
 						{
+							b.bases[j].init_constrained(discr_order, j);
 							int large_edge = -1, local_edge = -1;
 							int opposite_element = -1;
 							bool is_on_leader_edge = false;
@@ -1166,6 +1167,7 @@ int LagrangeBasis2d::build_bases(
 								b.bases[j].init(discr_order, global_index, j, nodes.node_position(global_index));
 							else
 							{
+								b.bases[j].init_constrained(discr_order, j);
 								const auto le = -(global_index + 1);
 
 								auto v = tri_vertices_local_to_global(mesh, e);

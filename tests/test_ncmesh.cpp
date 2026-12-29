@@ -19,6 +19,7 @@
 #include <polyfem/utils/MaybeParallelFor.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "VarFormTestAccess.hpp"
 
@@ -653,4 +654,56 @@ TEST_CASE("non-conforming append keeps the refinement hierarchy of the appended 
 			for (int j = i + 1; j < base->n_vertices(); ++j)
 				CHECK((base->point(i) - base->point(j)).norm() > 1e-12);
 	}
+}
+
+// solver.advanced.check_inversion = "Conservative" fails on a non-conforming mesh: every element is P2,
+// but ElasticForm reports "Non-uniform basis order not supported for conservative Jacobian check!!".
+// The same problem solves without error on the conforming mesh.
+TEST_CASE("conservative inversion check on a non-conforming mesh", "[ncmesh]")
+{
+	using namespace polyfem;
+
+	json in_args = R"(
+		{
+			"geometry": [{
+				"mesh": "",
+				"surface_selection": [
+					{"id": 1, "box": [[0, 0, 0], [0.001, 1, 1]], "relative": true},
+					{"id": 3, "box": [[0.999, 0, 0], [1, 1, 1]], "relative": true}
+				]
+			}],
+			"space": {"discr_order": 2},
+			"materials": {"type": "NeoHookean", "E": 20000, "nu": 0.3},
+			"boundary_conditions": {
+				"dirichlet_boundary": [
+					{"id": 1, "value": [-0.1, 0, 0]},
+					{"id": 3, "value": [0.1, 0, 0]}
+				]
+			},
+			"solver": {
+				"linear": {"solver": "Eigen::SimplicialLDLT"},
+				"advanced": {"check_inversion": "Conservative"}
+			}
+		})"_json;
+	in_args["geometry"][0]["mesh"] = std::string(POLYFEM_DATA_DIR) + "/contact/meshes/3D/simple/cube.msh";
+
+	const bool refine = GENERATE(false, true);
+	CAPTURE(refine);
+
+	State state;
+	state.init_logger("", spdlog::level::err, spdlog::level::off, false);
+	state.init(in_args, true);
+	state.load_mesh(/*non_conforming=*/true);
+	if (refine)
+	{
+		// refine one element: its neighbours now have hanging nodes
+		std::unique_ptr<mesh::Mesh> m = test::VarFormTestAccess::mesh(*state.variational_formulation).copy();
+		dynamic_cast<mesh::NCMesh3D &>(*m).refine_elements({0});
+		m->prepare_mesh();
+		REQUIRE(!m->is_conforming());
+		state.variational_formulation->set_mesh(std::move(m));
+	}
+
+	Eigen::MatrixXd sol;
+	CHECK_NOTHROW(state.solve(sol));
 }
