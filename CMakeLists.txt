@@ -290,6 +290,11 @@ if(POLYFEM_WITH_MISO)
     include(hocgv_miso)
     target_link_libraries(polyfem PRIVATE miso)
     target_compile_definitions(polyfem PUBLIC POLYFEM_WITH_MISO)
+    # Jacobian.cpp computes with the interval arithmetic in tight's headers, which needs a compiler
+    # that respects the rounding mode (tight aborts without it). hocgv-miso links tight privately,
+    # so tight's own flag does not reach us: it is set here, for this file only.
+    set_source_files_properties(src/polyfem/utils/Jacobian.cpp PROPERTIES
+        COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:strict,-frounding-math>")
 endif()
 
 # spdlog
