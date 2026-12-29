@@ -251,7 +251,7 @@ namespace polyfem::varform
 		}
 
 		if (args["space"]["advanced"]["count_flipped_els"])
-			stats.count_flipped_elements(mesh, current_bases);
+			stats.count_flipped_elements(mesh, current_bases, degenerate_mesh_.get());
 
 		const int n_samples = 10;
 		stats.compute_mesh_size(mesh, current_bases, n_samples, args["output"]["advanced"]["curved_mesh_size"]);

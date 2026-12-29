@@ -155,6 +155,17 @@ namespace
 	}
 } // namespace
 
+// Helper: invert one element by dragging a single node far in +x.
+// Uses local node 1 of element 1; among the 3 nodes, partition-of-unity
+// guarantees at least one has a positive n_x, and node 1 does for this mesh.
+static Eigen::VectorXd make_x_flip(const test::VarFormDebugData &debug, const int dim)
+{
+	Eigen::VectorXd u = Eigen::VectorXd::Zero(debug.n_bases * dim);
+	const int dof = (*debug.bases)[1].bases[1].global()[0].index;
+	u(dof * dim) = 10.0;
+	return u;
+}
+
 TEST_CASE("jacobian-is-valid", "[jacobian]")
 {
 	for (const int dim : {2, 3})
