@@ -2,6 +2,7 @@
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <ipc/collision_mesh.hpp>
 
 using namespace polyfem::solver;
@@ -24,7 +25,8 @@ TEST_CASE("contact forms do not share their collision set cache", "[form][contac
 		first.solution_changed(x);
 		REQUIRE(first.value(x) != 0);
 		second.solution_changed(x);
-		CHECK(second.value(x) == first.value(x));
+		// Not ==: the collisions are summed in parallel, so the last digits depend on the order.
+		CHECK_THAT(second.value(x), Catch::Matchers::WithinRel(first.value(x), 1e-12));
 	};
 
 	SECTION("GCP contact")
