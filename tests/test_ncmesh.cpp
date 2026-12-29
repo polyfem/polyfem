@@ -654,3 +654,29 @@ TEST_CASE("non-conforming append keeps the refinement hierarchy of the appended 
 				CHECK((base->point(i) - base->point(j)).norm() > 1e-12);
 	}
 }
+
+TEST_CASE("appending linear meshes keeps the element orders consistent after refinement", "[ncmesh][mesh_test]")
+{
+	// Mesh::append used to fill orders() with ones for linear meshes; a later non-conforming
+	// refinement did not resize it, and the basis build read past its end.
+	for (const int dim : {2, 3})
+	{
+		CAPTURE(dim);
+		auto first = Mesh::create(nc_test_mesh(dim), true);
+		MeshData shifted = nc_test_mesh(dim);
+		shifted.vertices.col(0).array() += 5;
+		auto second = Mesh::create(shifted, true);
+		REQUIRE(first->orders().size() == 0);
+		REQUIRE(second->orders().size() == 0);
+
+		first->append(second);
+		if (dim == 2)
+			dynamic_cast<NCMesh2D &>(*first).refine_elements({0});
+		else
+			dynamic_cast<NCMesh3D &>(*first).refine_elements({0});
+		first->prepare_mesh();
+
+		CHECK(first->is_linear());
+		CHECK((first->orders().size() == 0 || first->orders().rows() == first->n_elements()));
+	}
+}
