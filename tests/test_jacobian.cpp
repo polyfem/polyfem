@@ -48,7 +48,7 @@ namespace
 } // namespace
 namespace
 {
-	std::shared_ptr<State> get_state(int dim, const std::string &material_type = "NeoHookean", const int discr_order = 1, const std::string &check_inversion = "Discrete")
+	std::shared_ptr<State> get_state(int dim, const std::string &material_type = "NeoHookean", const int discr_order = 1, const std::string &check_inversion = "Discrete", const json &overrides = json::object())
 	{
 		const std::string path = POLYFEM_DATA_DIR;
 
@@ -145,6 +145,8 @@ namespace
 				"rhs": [0, 0, 0]
 			})"_json;
 		}
+
+		in_args.merge_patch(overrides);
 
 		auto state = std::make_shared<State>();
 		state->init(in_args, true);
@@ -728,6 +730,36 @@ TEST_CASE("initial flipped element check supports declared collapsed corners", "
 				CHECK((marked.control_points[0].rest.row(near).array() == marked.control_points[0].rest.row(0).array()).all());
 				CHECK((marked.control_points[0].rest_hi.row(near).array() == marked.control_points[0].rest_hi.row(0).array()).all());
 			}
+		}
+}
+
+TEST_CASE("degenerate edges keep the energy quadrature off the element corners", "[jacobian][degenerate]")
+{
+	// The conservative check samples the energy with the corner rules, except
+	// when collapsed corners may be declared: det J is 0 at such a corner.
+	const TempFile file("polyfem_degenerate_quadrature_test.txt");
+	file.write("");
+	for (const int dim : {2, 3})
+		for (const bool declared : {false, true})
+		{
+			CAPTURE(dim, declared);
+			json overrides;
+			overrides["space"]["basis_type"] = "Bernstein";
+			if (declared)
+				overrides["solver"]["advanced"]["degenerate_edges"] = file.path.string();
+			const auto state = get_state(dim, "NeoHookean", 2, "Conservative", overrides);
+			const auto debug = test::VarFormTestAccess::debug_data(*state->variational_formulation);
+			const Eigen::MatrixXd &corners = control_point_nodes(dim, 1);
+			bool corner_sampled = false;
+			for (const auto &element : *debug.bases)
+			{
+				quadrature::Quadrature q;
+				element.compute_quadrature(q);
+				for (int i = 0; i < q.points.rows(); ++i)
+					for (int c = 0; c < corners.rows(); ++c)
+						corner_sampled |= (q.points.row(i) - corners.row(c)).cwiseAbs().maxCoeff() < 1e-12;
+			}
+			CHECK(corner_sampled != declared);
 		}
 }
 
