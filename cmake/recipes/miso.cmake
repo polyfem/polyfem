@@ -4,12 +4,13 @@
 # the Jacobian determinant of an element (polyfem::miso in
 # src/polyfem/miso/Validity.cpp). It brings its own interval library (tight).
 #
-# miso is C++20 and sets -frounding-math on its interface; tight sets the
-# flags of the SIMD instruction set it is configured for (its cache variable
-# TIGHT_SIMD: AUTO, AVX2, SSE2, ARMNEON or NONE; AUTO, the default, picks the
-# configuring machine's). Every target linking miso compiles with them, which
-# is why only the one translation unit in src/polyfem/miso links it. A
-# portable build asks for SSE2 on x86-64, which every x86-64 processor runs.
+# miso is C++20 and sets -frounding-math (GCC, clang) or /fp:strict (MSVC) on
+# its interface; tight sets the flags of the SIMD instruction set it is
+# configured for (its cache variable TIGHT_SIMD: AUTO, AVX2, SSE2, ARMNEON or
+# NONE; AUTO, the default, picks the configuring machine's). Every target
+# linking miso compiles with them, which is why only the one translation unit in
+# src/polyfem/miso links it. A portable build asks for SSE2 on x86-64, which
+# every x86-64 processor runs.
 
 if(TARGET miso2::miso2)
     return()
@@ -23,4 +24,4 @@ if(POLYFEM_PORTABLE_BUILD AND _miso_processor MATCHES "^(x86_64|amd64)$" AND NOT
 endif()
 
 include(CPM)
-CPMAddPackage("gl:minimize-solve/miso2#59217d5e243231fd10d8d5d6f23f8e1701c89e38")
+CPMAddPackage("gl:minimize-solve/miso2#a20d332e7c630d86f9c67c2d8111e8077540bfc9")
