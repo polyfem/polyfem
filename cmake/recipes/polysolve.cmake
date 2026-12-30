@@ -10,4 +10,4 @@ message(STATUS "Third-party: creating target 'polysolve'")
 include(CPM)
 
 CPMDeclarePackage(eigen NAME eigen GIT_REPOSITORY https://eigen.googlesource.com/mirror GIT_TAG 5.0.1 DOWNLOAD_ONLY ON)
-CPMAddPackage("gh:polyfem/polysolve#f0e4b0598497e4c083c8debc2f8bbc5139316eb8")
+CPMAddPackage("gh:polyfem/polysolve#81c5d98fa407444b0de155a50ab79f4e7b0b3a9f")
