@@ -380,8 +380,8 @@ namespace polyfem::solver
 
 	void BernsteinIsometricForm::set_log_weights(double elasticity, double k)
 	{
-		if (dim_ != 3 || barrier_ != Barrier::Log || params_.mean_element_weight || !(volume() > 0))
-			log_and_throw_error("Log continuation requires 3D JensenIsometric log with volume weights");
+		if ((dim_ != 2 && dim_ != 3) || barrier_ != Barrier::Log || params_.mean_element_weight || !(volume() > 0))
+			log_and_throw_error("Log continuation requires 2D or 3D JensenIsometric log with area or volume weights");
 		quadratic_scale_ = elasticity / volume();
 		log_scale_ = k / (2 * volume());
 	}
