@@ -6,6 +6,11 @@
 #include <utility>
 #include <vector>
 
+namespace polyfem::io
+{
+	class ResourceIO;
+}
+
 namespace polyfem::utils
 {
 	/// @brief The reference nodes of a triangle (@p dim 2) or tetrahedron (@p dim 3)
@@ -15,27 +20,29 @@ namespace polyfem::utils
 	const Eigen::MatrixXd &control_point_nodes(const int dim, const int order);
 
 	/// @brief One element's control points, as the conservative checks see
-	/// them: the nodes of order max(displacement, geometry). Lagrange control
-	/// points carry the geometry's positions at those nodes; for a Bernstein
-	/// displacement basis of at least the geometry's order they are the
-	/// Bernstein coefficients of the displacement's order instead (its dofs
-	/// as they are, the geometry converted and degree-elevated in interval
-	/// arithmetic), which the checks take as they are.
+	/// them: the nodes of order max(displacement, geometry). The displacement
+	/// is given at them in its own basis, Lagrange values (the displacement
+	/// polynomial at the nodes) or, for a Bernstein displacement basis of at
+	/// least the geometry's order, its Bernstein coefficients (its dofs as
+	/// they are). The rest is always the geometry's Bernstein coefficients of
+	/// that order, converted and degree-elevated in interval arithmetic, so
+	/// that every rounding of the conversion is enclosed; the checks take both
+	/// as they are.
 	struct ElementControlPoints
 	{
 		int order = 0;
-		/// Rest positions, one row per control point; for Bernstein control
-		/// points the lower end of the enclosure [rest, rest_hi] of the
-		/// geometry's Bernstein coefficients.
+		/// The lower end of the enclosure [rest, rest_hi] of the geometry's
+		/// Bernstein coefficients, one row per control point (without miso,
+		/// the geometry's positions at the nodes, and rest_hi = rest).
 		Eigen::MatrixXd rest;
 		/// Global node whose displacement each control point copies: the
 		/// displacement basis is nodal there (a conforming Lagrange basis of
 		/// the control point order) or Bernstein with unconstrained nodes;
 		/// empty when the displacement has to be evaluated instead.
 		std::vector<int> nodes;
-		/// The control points are Bernstein coefficients.
+		/// The displacement's control points are Bernstein coefficients.
 		bool bernstein = false;
-		/// The upper end of the rest enclosure of Bernstein control points.
+		/// The upper end of the rest enclosure.
 		Eigen::MatrixXd rest_hi;
 	};
 
@@ -67,16 +74,17 @@ namespace polyfem::utils
 	/// parent's reference coordinates. Rows are vertices.
 	Eigen::MatrixXd refined_nodes(const int dim, const int i);
 
-	/// @brief Read degenerate corners from a file of directed edges, one pair
-	/// "corner adjacent" of zero-based input mesh point rows per line: the
-	/// corner, and the control point next to it on an incident edge that
-	/// collapses onto it. Elements must be simplices of one order (triangles:
-	/// one collapsed control point per corner; tetrahedra: one or two) with
-	/// unconstrained node numbering, and every listed edge must belong to
-	/// some element.
+	/// @brief Read degenerate corners from the resource @p path of @p resources,
+	/// a matrix of two integer columns, one directed edge "corner adjacent" of
+	/// zero-based input mesh point rows per row: the corner, and the control
+	/// point next to it on an incident edge that collapses onto it. Elements
+	/// must be simplices of one order (triangles: one collapsed control point
+	/// per corner; tetrahedra: one or two) with unconstrained node numbering,
+	/// and every listed edge must belong to some element.
 	/// @param input_to_node input mesh point row to polyfem node
 	/// @return one entry per element
 	std::vector<DegenerateCorner> read_degenerate_edges(
+		const io::ResourceIO &resources,
 		const std::string &path,
 		const Eigen::VectorXi &input_to_node,
 		const int dim,
@@ -124,6 +132,11 @@ namespace polyfem::utils
 		const std::vector<basis::ElementBases> &bases,
 		const std::vector<basis::ElementBases> &gbases,
 		std::vector<DegenerateCorner> corners);
+
+	/// @brief The displacement dofs a degenerate mesh identifies, as pairs
+	/// (corner dof, collapsed dof) for NLProblem::set_dof_identifications:
+	/// a collapsed control point moves with its corner.
+	std::vector<std::pair<int, int>> dof_identifications(const DegenerateMesh &m);
 
 	/// @brief Default cap on the subdivision depth of the conservative checks,
 	/// in Maubach rounds (miso's Parameters::maxDepth: a box this deep has had

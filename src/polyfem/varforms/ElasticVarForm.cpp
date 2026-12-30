@@ -238,8 +238,7 @@ namespace polyfem::varform
 		{
 			if (args["space"].value("basis_type", std::string("Lagrange")) != "Bernstein")
 				log_and_throw_error("Degenerate edge metadata requires space.basis_type = Bernstein");
-			const std::string path = utils::resolve_path(degenerate_file, args.value("root_path", std::string()), false);
-			if (auto corners = utils::read_degenerate_edges(path, space_.space_in_node_to_node, mesh.dimension(), *space_.bases); !corners.empty())
+			if (auto corners = utils::read_degenerate_edges(resources_, degenerate_file, space_.space_in_node_to_node, mesh.dimension(), *space_.bases); !corners.empty())
 			{
 				degenerate_mesh_ = std::make_shared<const utils::DegenerateMesh>(
 					utils::make_degenerate_mesh(mesh.dimension(), *space_.bases, current_bases, std::move(corners)));

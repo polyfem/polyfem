@@ -105,6 +105,7 @@ namespace polyfem::solver
 		const double jacobian_threshold,
 		const ElementInversionCheck check_inversion,
 		const unsigned conservative_max_iter,
+		const std::shared_ptr<const utils::DegenerateMesh> &degenerate_mesh,
 		const BernsteinValidityForm::Params &bernstein_params,
 
 		// Body form
@@ -235,7 +236,7 @@ namespace polyfem::solver
 		if (check_inversion == ElementInversionCheck::Conservative)
 		{
 			inversion_check_form = std::make_shared<InversionCheckForm>(
-				n_bases, bases, geom_bases, is_volume, jacobian_threshold, conservative_max_iter);
+				n_bases, bases, geom_bases, is_volume, jacobian_threshold, conservative_max_iter, degenerate_mesh);
 			forms.push_back(inversion_check_form);
 		}
 

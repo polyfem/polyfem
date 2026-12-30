@@ -3,14 +3,13 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <polyfem/io/ResourceIO.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MaybeParallelFor.hpp>
 #include "Jacobian.hpp"
 #include <polyfem/autogen/auto_p_bases.hpp>
 
-#include <fstream>
 #include <set>
-#include <sstream>
 
 #ifdef POLYFEM_WITH_MISO
 // The checks themselves, formulated on miso one element at a time; this file
@@ -198,15 +197,15 @@ namespace polyfem::utils
 		{
 			const int q = gbs.bases.front().order();
 			if (q > target)
-				log_and_throw_error("Bernstein control points: geometry of order {} above the displacement's order {}", q, target);
+				log_and_throw_error("Rest enclosure: geometry of order {} above the control points' order {}", q, target);
 			const Eigen::MatrixXd &nodes = control_point_nodes(dim, q);
 			if (nodes.rows() != (Eigen::Index)gbs.bases.size())
-				log_and_throw_error("Bernstein control points require simplex geometry");
+				log_and_throw_error("Rest enclosure: the geometry is not a simplex element");
 			std::vector<AssemblyValues> values;
 			gbs.evaluate_bases(nodes, values);
 			const bool bernstein = is_bernstein(values, dim, q);
 			if (!bernstein && !is_lagrange(values))
-				log_and_throw_error("Bernstein control points: the geometry basis is neither Bernstein nor Lagrange");
+				log_and_throw_error("Rest enclosure: the geometry basis is neither Bernstein nor Lagrange");
 			Eigen::MatrixXd lo(nodes.rows(), dim), hi(nodes.rows(), dim);
 			for (Eigen::Index i = 0; i < nodes.rows(); ++i)
 			{
@@ -237,34 +236,18 @@ namespace polyfem::utils
 		}
 
 		/// The rest of an element as the miso2 interface (miso/Validity) takes it: the
-		/// control points' enclosure (Lagrange values, or Bernstein coefficients in
-		/// [rest, rest_hi]) and, on a marked mesh, the known zero of element @p e: the vertex
-		/// of its marked corner and the number of collapsed control points as the zero's order.
+		/// enclosure [rest, rest_hi] of its Bernstein coefficients and, on a marked mesh, the
+		/// known zero of element @p e: the vertex of its marked corner and the number of
+		/// collapsed control points as the zero's order.
 		validity::ControlPoints rest_points(const ElementControlPoints &cp, const DegenerateMesh *marked = nullptr, const int e = 0)
 		{
-			validity::ControlPoints rest{cp.rest, cp.bernstein ? cp.rest_hi : cp.rest, cp.bernstein};
+			validity::ControlPoints rest{cp.rest, cp.rest_hi, true};
 			if (marked && marked->corners[e].vertex >= 0)
 			{
 				rest.vertex = marked->corners[e].vertex;
 				rest.zero_order = static_cast<unsigned>(marked->corners[e].near_nodes.size());
 			}
 			return rest;
-		}
-
-		/// The control points of an element whose displacement is a Bernstein
-		/// basis of order @p p with unconstrained nodes: its dofs as they are,
-		/// the geometry (of at most that order) converted to them
-		/// (rest_bernstein_enclosure).
-		ElementControlPoints bernstein_control_points(const int dim, const basis::ElementBases &basis, const basis::ElementBases &gbasis, const int p)
-		{
-			ElementControlPoints cp;
-			cp.order = p;
-			cp.bernstein = true;
-			cp.nodes.resize(basis.bases.size());
-			for (std::size_t i = 0; i < basis.bases.size(); ++i)
-				cp.nodes[i] = single_unit_node(basis.bases[i]);
-			std::tie(cp.rest, cp.rest_hi) = rest_bernstein_enclosure(gbasis, dim, p);
-			return cp;
 		}
 	} // namespace
 #endif // POLYFEM_WITH_MISO
@@ -280,12 +263,21 @@ namespace polyfem::utils
 		cp.nodes = nodal_nodes(values, basis, local_pts.rows());
 #ifdef POLYFEM_WITH_MISO
 		// A Bernstein displacement of at least the geometry's order is not
-		// nodal: its dofs are the control points as they are, the geometry is
-		// converted to them.
-		if (cp.nodes.empty() && cp.order == p && is_bernstein(values, dim, p) && unconstrained(basis))
-			return bernstein_control_points(dim, basis, gbasis, p);
-#endif
+		// nodal: its dofs are the control points as they are.
+		cp.bernstein = cp.nodes.empty() && cp.order == p && is_bernstein(values, dim, p) && unconstrained(basis);
+		if (cp.bernstein)
+		{
+			cp.nodes.resize(basis.bases.size());
+			for (std::size_t i = 0; i < basis.bases.size(); ++i)
+				cp.nodes[i] = single_unit_node(basis.bases[i]);
+		}
+		// the geometry's Bernstein coefficients of the control points' order,
+		// whatever the displacement's basis: the conversion is enclosed
+		std::tie(cp.rest, cp.rest_hi) = rest_bernstein_enclosure(gbasis, dim, cp.order);
+#else
 		gbasis.eval_geom_mapping(local_pts, cp.rest);
+		cp.rest_hi = cp.rest;
+#endif
 		return cp;
 	}
 
@@ -506,12 +498,12 @@ namespace polyfem::utils
 				if (c.vertex > dim || c.near_nodes.size() > static_cast<size_t>(dim))
 					log_and_throw_error("Element {}: degenerate corner at local node {} with {} collapsed control points", e, c.vertex, c.near_nodes.size());
 				const std::vector<int> &near_corner = layout.near[c.vertex];
-				for (const int near : c.near_nodes)
+				for (const int collapsed : c.near_nodes)
 				{
-					if (std::count(c.near_nodes.begin(), c.near_nodes.end(), near) != 1)
-						log_and_throw_error("Element {}: collapsed control point {} listed twice", e, near);
-					if (std::find(near_corner.begin(), near_corner.end(), near) == near_corner.end())
-						log_and_throw_error("Element {}: collapsed control point {} is not next to vertex {} on an edge", e, near, c.vertex);
+					if (std::count(c.near_nodes.begin(), c.near_nodes.end(), collapsed) != 1)
+						log_and_throw_error("Element {}: collapsed control point {} listed twice", e, collapsed);
+					if (std::find(near_corner.begin(), near_corner.end(), collapsed) == near_corner.end())
+						log_and_throw_error("Element {}: collapsed control point {} is not next to vertex {} on an edge", e, collapsed, c.vertex);
 				}
 			}
 			// A marked leaf is compared with 0 (miso's degenerateAt), and at a
@@ -523,6 +515,7 @@ namespace polyfem::utils
 #endif
 
 	std::vector<DegenerateCorner> read_degenerate_edges(
+		const io::ResourceIO &resources,
 		const std::string &path,
 		const Eigen::VectorXi &input_to_node,
 		const int dim,
@@ -531,27 +524,19 @@ namespace polyfem::utils
 #ifdef POLYFEM_WITH_MISO
 		if (path.empty())
 			return {};
-		std::ifstream file(path);
-		if (!file)
-			log_and_throw_error("Cannot read degenerate edges: {}", path);
+		const Eigen::MatrixXi rows = resources.read_int_matrix(path);
+		if (rows.size() > 0 && rows.cols() != 2)
+			log_and_throw_error("Degenerate edges {}: {} columns, not a corner and its adjacent control point", path, rows.cols());
 		std::set<std::pair<int, int>> edges;
-		std::string line;
-		int number = 0;
-		while (std::getline(file, line))
+		for (Eigen::Index r = 0; r < rows.rows(); ++r)
 		{
-			++number;
-			if (line.find_first_not_of(" \t\r") == std::string::npos)
-				continue;
-			std::istringstream row(line);
-			int a, b;
-			std::string extra;
-			if (!(row >> a >> b) || (row >> extra) || a < 0 || b < 0 || a == b
-				|| a >= input_to_node.size() || b >= input_to_node.size())
-				log_and_throw_error("Invalid degenerate edge at {}:{}", path, number);
+			int a = rows(r, 0), b = rows(r, 1);
+			if (a < 0 || b < 0 || a == b || a >= input_to_node.size() || b >= input_to_node.size())
+				log_and_throw_error("Invalid degenerate edge at {} row {}", path, r + 1);
 			a = input_to_node[a];
 			b = input_to_node[b];
 			if (a < 0 || b < 0 || a == b)
-				log_and_throw_error("Degenerate edge at {}:{} has no distinct PolyFEM node mapping", path, number);
+				log_and_throw_error("Degenerate edge at {} row {} has no distinct PolyFEM node mapping", path, r + 1);
 			edges.emplace(a, b);
 		}
 		if (edges.empty())
@@ -597,6 +582,22 @@ namespace polyfem::utils
 #endif
 	}
 
+	std::vector<std::pair<int, int>> dof_identifications(const DegenerateMesh &m)
+	{
+		std::vector<std::pair<int, int>> pairs;
+		for (size_t e = 0; e < m.corners.size(); ++e)
+		{
+			const DegenerateCorner &c = m.corners[e];
+			if (c.vertex < 0)
+				continue;
+			const std::vector<int> &nodes = m.control_points[e].nodes;
+			for (const int collapsed : c.near_nodes)
+				for (int k = 0; k < m.dim; ++k)
+					pairs.emplace_back(nodes[c.vertex] * m.dim + k, nodes[collapsed] * m.dim + k);
+		}
+		return pairs;
+	}
+
 	DegenerateMesh make_degenerate_mesh(
 		const int dim,
 		const std::vector<basis::ElementBases> &bases,
@@ -632,10 +633,10 @@ namespace polyfem::utils
 			if (corner.vertex < 0)
 				continue;
 			ElementControlPoints &cp = m.control_points[e];
-			for (const int near : corner.near_nodes)
+			for (const int collapsed : corner.near_nodes)
 			{
-				cp.rest.row(near) = cp.rest.row(corner.vertex);
-				cp.rest_hi.row(near) = cp.rest_hi.row(corner.vertex);
+				cp.rest.row(collapsed) = cp.rest.row(corner.vertex);
+				cp.rest_hi.row(collapsed) = cp.rest_hi.row(corner.vertex);
 			}
 		}
 #else
@@ -664,7 +665,7 @@ namespace polyfem::utils
 			{
 				const ElementControlPoints &cp = cps[e];
 				const Eigen::Index n_per = control_point_nodes(dim, cp.order).rows();
-				if (cp.rest.rows() != n_per || cp.rest.cols() != dim || (cp.bernstein && (cp.rest_hi.rows() != n_per || cp.rest_hi.cols() != dim)))
+				if (cp.rest.rows() != n_per || cp.rest.cols() != dim || cp.rest_hi.rows() != n_per || cp.rest_hi.cols() != dim)
 					log_and_throw_error("Jacobian check: element {} has {} x {} rest control points, not the {} x {} of its order {}", e, cp.rest.rows(), cp.rest.cols(), n_per, dim, cp.order);
 				if (cp.nodes.empty())
 				{
@@ -750,16 +751,17 @@ namespace polyfem::utils
 				const auto &c = m.corners[e];
 				if (c.vertex < 0)
 					continue;
-				for (const int near : c.near_nodes)
-					if (!(d[e].row(near).array() == d[e].row(c.vertex).array()).all())
-						log_and_throw_error("Element {}: the control point {} collapsed onto local vertex {} does not move with it", e, near, c.vertex);
+				for (const int collapsed : c.near_nodes)
+					if (!(d[e].row(collapsed).array() == d[e].row(c.vertex).array()).all())
+						log_and_throw_error("Element {}: the control point {} collapsed onto local vertex {} does not move with it", e, collapsed, c.vertex);
 			}
 		}
 
 		/// The static check of every element of configuration @p u, in parallel
-		/// (each element is an independent search), on the element's own
-		/// control points (Lagrange values or Bernstein coefficients), the
-		/// known zero of a marked corner declared.
+		/// (each element is an independent search): the displacements in the
+		/// element's own basis (Lagrange values or Bernstein coefficients), the
+		/// rest as the enclosure of its Bernstein coefficients, the known zero
+		/// of a marked corner declared.
 		std::vector<validity::StaticResult> static_checks(
 			const int dim,
 			const std::vector<basis::ElementBases> &bases,
@@ -784,7 +786,7 @@ namespace polyfem::utils
 				{
 					const ElementControlPoints &cp = cps[e];
 					const Eigen::MatrixXd &nodes = control_point_nodes(dim, cp.order);
-					results[e] = validity::static_check(dim, cp.order, nodes, rest_points(cp, in.marked, e), d[e], threshold, max_depth, max_iter);
+					results[e] = validity::static_check(dim, cp.order, nodes, rest_points(cp, in.marked, e), validity::ControlPoints{d[e], d[e], cp.bernstein}, threshold, max_depth, max_iter);
 				}
 			});
 			return results;
@@ -838,13 +840,11 @@ namespace polyfem::utils
 					// polysolve), so one representable value on each side contains the
 					// exact endpoint, and one more on both endpoints covers any correctly
 					// rounded point in between, which is what the solver takes once the
-					// step is capped. The rest goes in as the control points hold it:
-					// Bernstein coefficients as an enclosure, Lagrange values as
-					// eval_geom_mapping computed them (exact at the geometry's own nodes,
-					// rounded at the other control points).
+					// step is capped. The rest goes in as the enclosure of its Bernstein
+					// coefficients (rest_bernstein_enclosure).
 					const auto [d1_lo, d1_hi] = fatten(d1[e], 1);
 					const auto [d2_lo, d2_hi] = fatten(d2[e], 2);
-					results[e] = validity::continuous_check(dim, cp.order, nodes, rest_points(cp, in.marked, e), d1_lo, d1_hi, d2_lo, d2_hi, threshold, precision, max_depth, max_iter);
+					results[e] = validity::continuous_check(dim, cp.order, nodes, rest_points(cp, in.marked, e), validity::ControlPoints{d1_lo, d1_hi, cp.bernstein}, validity::ControlPoints{d2_lo, d2_hi, cp.bernstein}, threshold, precision, max_depth, max_iter);
 				}
 			});
 			return results;
@@ -926,7 +926,7 @@ namespace polyfem::utils
 		if (rest.rows() != nodes.rows() || displacement.rows() != rest.rows() || displacement.cols() != dim)
 			log_and_throw_error("check_element_static: the {} x {} rest and {} x {} displacement matrices are not the {} nodes of a {}D simplex of order {}", rest.rows(), rest.cols(), displacement.rows(), displacement.cols(), nodes.rows(), dim, order);
 		const validity::StaticResult result = validity::static_check(
-			dim, order, nodes, validity::ControlPoints{rest, rest}, displacement, threshold, conservative_default_max_depth, max_iter);
+			dim, order, nodes, validity::ControlPoints{rest, rest}, validity::ControlPoints{displacement, displacement}, threshold, conservative_default_max_depth, max_iter);
 		if (result.gave_up)
 			return StaticJacobianStatus::Inconclusive;
 		return result.invalid ? StaticJacobianStatus::Invalid : StaticJacobianStatus::Valid;

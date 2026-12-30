@@ -1,5 +1,4 @@
 #include "NLProblem.hpp"
-#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <numeric>
 
 #include <polyfem/io/OBJWriter.hpp>
@@ -107,7 +106,6 @@ namespace polyfem::solver
 		  penalty_forms_(penalty_forms),
 		  solver_(solver)
 	{
-		discover_dof_identifications();
 		setup_constraints();
 		use_reduced_size();
 	}
@@ -133,7 +131,6 @@ namespace polyfem::solver
 		  penalty_forms_(penalty_forms),
 		  solver_(solver)
 	{
-		discover_dof_identifications();
 		setup_constraints();
 		use_reduced_size();
 
@@ -155,25 +152,6 @@ namespace polyfem::solver
 				lumped_mass_.diagonal()[i] = avg_lumped_mass;
 			}
 		}
-	}
-
-	void NLProblem::discover_dof_identifications()
-	{
-		std::vector<std::pair<int, int>> pairs;
-		for (const auto &form : forms_)
-			if (const auto check = std::dynamic_pointer_cast<InversionCheckForm>(form))
-				if (const auto *m = check->degenerate())
-					for (size_t e = 0; e < m->corners.size(); ++e)
-					{
-						const auto &c = m->corners[e];
-						if (c.vertex < 0)
-							continue;
-						const std::vector<int> &nodes = m->control_points[e].nodes;
-						for (const int near : c.near_nodes)
-							for (int k = 0; k < m->dim; ++k)
-								pairs.emplace_back(nodes[c.vertex] * m->dim + k, nodes[near] * m->dim + k);
-					}
-		build_dof_identifications(pairs);
 	}
 
 	void NLProblem::build_dof_identifications(const std::vector<std::pair<int, int>> &pairs)

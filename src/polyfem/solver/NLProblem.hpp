@@ -72,6 +72,8 @@ namespace polyfem::solver
 		virtual TVector full_to_reduced_grad(const TVector &full) const;
 		virtual TVector full_to_reduced_diag(const TVector &full_diag) const;
 		virtual TVector reduced_to_full(const TVector &reduced) const;
+		/// @brief The full vector with every collapsed control point given its corner's entry; the identity without dof identifications.
+		TVector canonicalize(const TVector &full) const;
 
 		void full_hessian_to_reduced_hessian(StiffnessMatrix &hessian) const;
 
@@ -131,9 +133,7 @@ namespace polyfem::solver
 		int structural_size() const { return has_identifications() ? structural_map_.cols() : full_size_; }
 		bool al_phase() const { return current_size_ == CurrentSize::FULL_SIZE; }
 		bool can_project() const { return !has_identifications() && penalty_forms_.size() == 1 && penalty_forms_.front()->can_project(); }
-		TVector canonicalize(const TVector &full) const;
 		void build_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
-		void discover_dof_identifications();
 		void setup_constraints();
 		void update_constraint_values();
 	};

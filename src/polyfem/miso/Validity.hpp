@@ -36,15 +36,18 @@ namespace polyfem::validity
 		bool iteration_cap = false;
 	};
 
-	/// The rest control points of an element: enclosures [lo, hi] of their coordinates at the
-	/// nodes of autogen::p_nodes_*d(order) (polyfem's node order, one row per node, one column per
-	/// coordinate), Lagrange values unless `bernstein`, Bernstein coefficients then; and the known
-	/// zero of det J declared for them, if any: det J vanishes to order zero_order > 0 at the local
-	/// node `vertex`, a vertex of the simplex, because zero_order edge control points next to it
-	/// coincide with it, a trusted identity of the Bernstein coefficients given here (so it needs
-	/// `bernstein`). The searches then certify det J > 0 on the rest of the element (miso's
-	/// degenerateAt: the vertex is never sampled) and the threshold must be 0. zero_order 0 (vertex
-	/// ignored) is no known zero: det J is compared with the threshold on the whole element.
+	/// One set of control points of an element, its rest positions or a displacement: enclosures
+	/// [lo, hi] of their coordinates at the nodes of autogen::p_nodes_*d(order) (polyfem's node
+	/// order, one row per node, one column per coordinate), Lagrange values unless `bernstein`,
+	/// Bernstein coefficients then; the rest and the displacements of one check may differ in
+	/// basis. The rest set also carries the known zero of det J declared for the element, if any:
+	/// det J vanishes to order zero_order > 0 at the local node `vertex`, a vertex of the simplex,
+	/// because zero_order edge control points next to it coincide with it, a trusted identity of
+	/// the Bernstein coefficients of the rest and of the displacements (so both need `bernstein`).
+	/// The searches then certify det J > 0 on the rest of the element (miso's degenerateAt: the
+	/// vertex is never sampled) and the threshold must be 0. zero_order 0 (vertex ignored) is no
+	/// known zero: det J is compared with the threshold on the whole element. The known zero of a
+	/// displacement set is ignored.
 	struct ControlPoints
 	{
 		const Eigen::MatrixXd &lo;
@@ -54,14 +57,14 @@ namespace polyfem::validity
 		unsigned zero_order = 0;
 	};
 
-	/// Certify det J > threshold over the whole element with control points rest + disp (disp one
-	/// row per node, as rest), the sum formed in interval arithmetic. max_iterations caps the boxes
-	/// the search pops (0: no cap); a search that reaches it gives up (gave_up, iteration_cap).
+	/// Certify det J > threshold over the whole element with control points rest + disp (each in
+	/// its basis), the sum formed in interval arithmetic. max_iterations caps the boxes the search
+	/// pops (0: no cap); a search that reaches it gives up (gave_up, iteration_cap).
 	StaticResult static_check(
 		int dim, int order,
 		const Eigen::MatrixXd &local_nodes,
 		const ControlPoints &rest,
-		const Eigen::MatrixXd &disp,
+		const ControlPoints &disp,
 		double threshold,
 		unsigned max_depth = default_max_depth,
 		unsigned max_iterations = 0);
@@ -82,9 +85,9 @@ namespace polyfem::validity
 		bool iteration_cap = false;
 	};
 
-	/// Control points rest + d0 at t = 0 and rest + d1 at t = 1, the displacements given as
-	/// boxes [lo, hi] (every segment between the boxes is certified, which is how the check
-	/// covers the rounding of the step the solver takes), the sums formed in interval
+	/// Control points rest + disp0 at t = 0 and rest + disp1 at t = 1, the displacements in one
+	/// basis, given as boxes [lo, hi] (every segment between the boxes is certified, which is how
+	/// the check covers the rounding of the step the solver takes), the sums formed in interval
 	/// arithmetic. gap is the width allowed for [lower, upper], except that a bracket containing
 	/// t = 0 never settles (miso's requiredMinimum 0): lower ends positive, the step the solver
 	/// can take, unless an inversion at t = 0 is certified (upper = 0) or the search gives up. A
@@ -94,8 +97,8 @@ namespace polyfem::validity
 		int dim, int order,
 		const Eigen::MatrixXd &local_nodes,
 		const ControlPoints &rest,
-		const Eigen::MatrixXd &disp0_lo, const Eigen::MatrixXd &disp0_hi,
-		const Eigen::MatrixXd &disp1_lo, const Eigen::MatrixXd &disp1_hi,
+		const ControlPoints &disp0,
+		const ControlPoints &disp1,
 		double threshold,
 		double gap,
 		unsigned max_depth = default_max_depth,

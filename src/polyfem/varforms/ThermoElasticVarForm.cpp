@@ -998,6 +998,8 @@ namespace polyfem::varform
 			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : identity_mass(total_ndof()),
 			mesh_->dimension(),
 			problem->is_time_dependent());
+		if (degenerate_mesh_)
+			solve_data_.nl_problem->set_dof_identifications(utils::dof_identifications(*degenerate_mesh_));
 		solve_data_.nl_problem->init(sol);
 		solve_data_.nl_problem->update_quantities(problem->is_time_dependent() ? t0 + dt : 1.0, sol);
 		stats.solver_info = json::array();

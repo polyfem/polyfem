@@ -27,6 +27,7 @@
 
 #include <polyfem/utils/ElasticityUtils.hpp>
 #include <polyfem/utils/JSONUtils.hpp>
+#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
@@ -1214,6 +1215,8 @@ namespace polyfem::varform
 			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : identity_mass(total_ndof()),
 			mesh_->dimension(),
 			/*is_time_dependent=*/false);
+		if (degenerate_mesh_)
+			solve_data_.nl_problem->set_dof_identifications(utils::dof_identifications(*degenerate_mesh_));
 		solve_data_.nl_problem->init(sol);
 		solve_data_.nl_problem->update_quantities(t, sol);
 	}

@@ -15,24 +15,6 @@
 
 namespace polyfem::solver
 {
-	/// @brief Strategy used to keep elements from inverting
-	/// (solver/advanced/check_inversion). The conservative check runs in
-	/// solver::InversionCheckForm.
-	enum class ElementInversionCheck
-	{
-		/// @brief No geometric check: inversion is only noticed indirectly,
-		/// when the energy/gradient sampled at the quadrature points turns
-		/// non-finite. Cheap, but blind to inversion between sample points.
-		Discrete,
-		/// @brief Certify the whole segment between two configurations and
-		/// cap the step at the largest inversion-free one (utils::max_time_step).
-		Conservative,
-	};
-	NLOHMANN_JSON_SERIALIZE_ENUM(
-		polyfem::solver::ElementInversionCheck,
-		{{ElementInversionCheck::Discrete, "Discrete"},
-		 {ElementInversionCheck::Conservative, "Conservative"}})
-
 	/// @brief Form of the elasticity potential and forces
 	class ElasticForm : public Form
 	{

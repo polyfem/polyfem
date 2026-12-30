@@ -27,7 +27,9 @@ namespace polyfem::solver
 							std::shared_ptr<polysolve::nonlinear::Solver> nl_solverin)
 	{
 		assert(sol.size() == nl_problem.full_size());
-		sol = nl_problem.reduced_to_full(sol);
+		// The caller's vector need not satisfy the dof identifications (Dirichlet values are set per dof): each collapsed
+		// control point takes its corner's displacement. The identity without identifications.
+		sol = nl_problem.canonicalize(sol);
 
 		const Eigen::VectorXd initial_sol = sol;
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
@@ -65,6 +67,9 @@ namespace polyfem::solver
 
 			nl_problem.init(sol);
 			update_barrier_stiffness(sol);
+			// The AL phase (use_full_size) keeps the Dirichlet dofs free, so upstream solved on sol itself. With dof
+			// identifications the solver's vector is the structural one (one entry per group of identified dofs), which
+			// full_to_reduced gives in this phase; without identifications it is still sol.
 			tmp_sol = nl_problem.full_to_reduced(sol);
 
 			std::shared_ptr<polysolve::nonlinear::Solver> nl_solver;
@@ -88,6 +93,8 @@ namespace polyfem::solver
 			}
 			record_solver_info(nl_solver);
 
+			// Back to the full vector. Upstream copied tmp_sol, which was already full; with dof identifications the AL solve
+			// ran on the structural vector and the collapsed control points are filled from their corner here.
 			sol = nl_problem.reduced_to_full(tmp_sol);
 
 			current_error = 0;
@@ -127,7 +134,9 @@ namespace polyfem::solver
 								 std::shared_ptr<polysolve::nonlinear::Solver> nl_solverin)
 	{
 		assert(sol.size() == nl_problem.full_size());
-		sol = nl_problem.reduced_to_full(sol);
+		// The caller's vector need not satisfy the dof identifications (Dirichlet values are set per dof): each collapsed
+		// control point takes its corner's displacement. The identity without identifications.
+		sol = nl_problem.canonicalize(sol);
 
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
 		nl_problem.use_reduced_size();
