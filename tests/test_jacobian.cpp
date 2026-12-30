@@ -21,6 +21,9 @@
 
 #include <polyfem/State.hpp>
 #include <polyfem/quadrature/Quadrature.hpp>
+#include <polyfem/solver/NLProblem.hpp>
+#include <polyfem/solver/forms/lagrangian/MatrixLagrangianForm.hpp>
+#include <polysolve/linear/Solver.hpp>
 #include <polyfem/varforms/VarForm.hpp>
 
 #include "VarFormTestAccess.hpp"
@@ -1071,3 +1074,130 @@ TEST_CASE("jacobian-p4-elements", "[jacobian]")
 	}
 }
 #endif
+
+namespace
+{
+	class SharedDofQuadratic : public solver::Form
+	{
+	public:
+		std::string name() const override { return "shared-dof-test"; }
+		double value_unweighted(const Eigen::VectorXd &x) const override { return .5 * x.squaredNorm(); }
+		void first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &g) const override { g = x; }
+		void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &h) const override
+		{
+			h.resize(x.size(), x.size());
+			h.setIdentity();
+		}
+	};
+} // namespace
+
+TEST_CASE("structural displacements remain shared in AL and reduced coordinates", "[degenerate][trusted-collapse]")
+{
+	for (const bool constrained : {false, true})
+	{
+		CAPTURE(constrained);
+		std::vector<std::shared_ptr<solver::AugmentedLagrangianForm>> constraints;
+		if (constrained)
+		{
+			StiffnessMatrix A(1, 4);
+			A.insert(0, 0) = 1.;
+			auto f = std::make_shared<solver::MatrixLagrangianForm>(A, Eigen::MatrixXd::Constant(1, 1, .25));
+			f->set_initial_weight(3.);
+			constraints.push_back(f);
+		}
+		StiffnessMatrix mass(4, 4);
+		mass.setIdentity();
+		solver::NLProblem problem(4, 0, {std::make_shared<SharedDofQuadratic>()}, constraints,
+								  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+		problem.set_dof_identifications({{0, 1}, {1, 2}});
+		CHECK(problem.reduced_size() == (constrained ? 1 : 2));
+		for (const bool al : {true, false})
+		{
+			if (al)
+				problem.use_full_size();
+			else
+				problem.use_reduced_size();
+			Eigen::VectorXd full(4);
+			full << .2, .2, .2, -.3;
+			const Eigen::VectorXd x = problem.full_to_reduced(full);
+			CHECK(x.size() == (al ? 2 : problem.reduced_size()));
+			const auto expanded = problem.reduced_to_full(x);
+			CHECK(expanded[0] == expanded[1]);
+			CHECK(expanded[0] == expanded[2]);
+			if (constrained && !al)
+				CHECK(expanded[0] == Catch::Approx(.25));
+			Eigen::VectorXd grad;
+			StiffnessMatrix hessian;
+			problem.gradient(x, grad);
+			problem.hessian(x, hessian);
+			const double eps = 1e-6;
+			for (int i = 0; i < x.size(); ++i)
+			{
+				Eigen::VectorXd xp = x, xm = x, gp, gm;
+				xp[i] += eps;
+				xm[i] -= eps;
+				CHECK(grad[i] == Catch::Approx((problem.value(xp) - problem.value(xm)) / (2 * eps)).margin(1e-8));
+				problem.gradient(xp, gp);
+				problem.gradient(xm, gm);
+				CHECK((Eigen::VectorXd(hessian.col(i)) - (gp - gm) / (2 * eps)).norm() < 1e-8);
+			}
+		}
+	}
+}
+
+TEST_CASE("supplied constraint projections preserve trusted shared displacements", "[degenerate][trusted-collapse]")
+{
+	StiffnessMatrix A(2, 4), Q(4, 2), mass(4, 4);
+	A.insert(0, 0) = -1.;
+	A.insert(0, 1) = 1.;
+	A.insert(1, 0) = -1.;
+	A.insert(1, 2) = 1.;
+	Q.insert(0, 0) = 2.;
+	Q.insert(1, 0) = 2. + 4e-16;
+	Q.insert(2, 0) = 2.;
+	Q.insert(3, 1) = 1.;
+	mass.setIdentity();
+	auto f = std::make_shared<solver::MatrixLagrangianForm>(A, Eigen::MatrixXd::Zero(2, 1), Q, Eigen::MatrixXd::Zero(4, 1));
+	f->set_initial_weight(1.);
+	solver::NLProblem problem(4, 0, {std::make_shared<SharedDofQuadratic>()}, {f},
+							  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+	problem.set_dof_identifications({{0, 1}, {0, 2}});
+	Eigen::VectorXd x(2);
+	x << .123, .456;
+	const auto full = problem.reduced_to_full(x);
+	CHECK(full[0] == full[1]);
+	CHECK(full[0] == full[2]);
+	CHECK(full[0] == 2. * x[0]);
+	CHECK((problem.full_to_reduced(full) - x).norm() < 1e-12);
+	Eigen::VectorXd grad;
+	StiffnessMatrix hessian;
+	problem.gradient(x, grad);
+	problem.hessian(x, hessian);
+	CHECK(grad[0] == Catch::Approx(12. * x[0]));
+	CHECK(hessian.coeff(0, 0) == Catch::Approx(12.));
+	problem.use_full_size();
+	const auto al = problem.full_to_reduced(full);
+	CHECK(al[0] == full[0]);
+	CHECK((problem.reduced_to_full(al).array() == full.array()).all());
+}
+
+TEST_CASE("structural ties intersect a supplied constraint nullspace", "[degenerate][trusted-collapse]")
+{
+	StiffnessMatrix A(1, 4), Q(4, 3), mass(4, 4);
+	A.insert(0, 0) = 1.;
+	for (int i = 1; i < 4; ++i)
+		Q.insert(i, i - 1) = 1.;
+	mass.setIdentity();
+	Eigen::VectorXd offset = Eigen::VectorXd::Zero(4);
+	offset[0] = .25;
+	auto f = std::make_shared<solver::MatrixLagrangianForm>(A, Eigen::MatrixXd::Constant(1, 1, .25), Q, offset);
+	f->set_initial_weight(1.);
+	solver::NLProblem problem(4, 0, {std::make_shared<SharedDofQuadratic>()}, {f},
+							  polysolve::linear::Solver::create(json{{"solver", "Eigen::SparseLU"}}, logger()), 1, 1, mass, 1);
+	problem.set_dof_identifications({{0, 1}, {0, 2}});
+	CHECK(problem.reduced_size() == 1);
+	const auto full = problem.reduced_to_full(Eigen::VectorXd::Zero(1));
+	CHECK(full[0] == Catch::Approx(.25));
+	CHECK(full[0] == full[1]);
+	CHECK(full[0] == full[2]);
+}
