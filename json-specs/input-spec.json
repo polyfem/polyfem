@@ -972,7 +972,7 @@
         "pointer": "/space/advanced/use_corner_quadrature",
         "default": false,
         "type": "bool",
-        "doc": "Use quadrature rules that always include all the vertices of the element."
+        "doc": "Use quadrature rules that always include all the vertices of the element. Set to true by the conservative inversion check (solver/advanced/check_inversion), and to false when solver/advanced/degenerate_edges is given."
     },
     {
         "pointer": "/space/advanced/mass_quadrature_order",

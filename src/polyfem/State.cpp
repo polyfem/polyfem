@@ -479,7 +479,8 @@ namespace polyfem
 		}
 		else if (args["solver"]["advanced"]["check_inversion"] != "Discrete")
 		{
-			args["space"]["advanced"]["use_corner_quadrature"] = true;
+			// Corner rules sample J at the element corners, where det J vanishes at a declared collapsed corner.
+			args["space"]["advanced"]["use_corner_quadrature"] = args["solver"]["advanced"].value("degenerate_edges", std::string()).empty();
 		}
 		// FIXME: this is a temporary workaround to avoid incorrect Jacobian validity results for non-simplicial meshes when using discrete inversion checking. We should instead implement proper Jacobian validity checking for non-simplicial meshes.
 		assert(variational_formulation != nullptr);

@@ -11,7 +11,6 @@
 #include <polyfem/utils/Types.hpp>
 
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -95,13 +94,6 @@ namespace polyfem::solver
 		/// @return Maximum allowable step size
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
-		/// @brief Reset adaptive quadrature refinement after each complete nonlinear solve.
-		void finish() override;
-
-		/// @brief Commit the quadrature refinement candidate found by the
-		/// most recent max_step_size() call, once the step is accepted.
-		void post_step(const polysolve::nonlinear::PostStepData &data) override;
-
 	protected:
 		const int n_bases_;
 		std::vector<basis::ElementBases> &bases_;
@@ -124,23 +116,10 @@ namespace polyfem::solver
 		/// @brief Compute the stiffness matrix (cached)
 		void compute_cached_stiffness();
 
-		/// @brief Merge a subdivision tree into quadrature_hierarchy_ for the
-		/// given element and rebuild its live quadrature if it actually refined.
-		/// Shared by post_step() (deferred commit, once a step is accepted) and
-		/// max_step_size() (immediate commit, only when step == 0 -- such a step
-		/// can never reach post_step(), so deferring it would just discard the
-		/// refinement candidate and leave the next iteration stuck on the same
-		/// too-coarse quadrature).
-		void commit_refinement(const int id, utils::Tree &subdivision_tree) const;
-
 		Eigen::VectorXd x_prev_;
 
-		mutable std::vector<utils::Tree> quadrature_hierarchy_;
-		int quadrature_order_;
-
-		/// @brief Pending (element id, subdivision tree) candidate from the
-		/// last max_step_size() call; replaced (not accumulated) each call,
-		/// committed in post_step() once a step is accepted.
-		mutable std::optional<std::pair<int, utils::Tree>> pending_refinement_;
+		/// @brief Rest positions of the control points (utils::rest_nodes),
+		/// computed once so every conservative check sees the same numbers.
+		Eigen::MatrixXd rest_nodes_;
 	};
 } // namespace polyfem::solver
