@@ -16,6 +16,9 @@
 
 #include <Eigen/Dense>
 
+// NFG, the exact arithmetic of miso2's interval library tight, linked to the tests
+#include <numerics.h>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
@@ -258,54 +261,18 @@ TEST_CASE("jacobian-max-time-step", "[jacobian]")
 
 namespace
 {
-	// Exact sign of a sum of doubles: Shewchuk's grow-expansion keeps the sum
-	// as a non-overlapping expansion, whose largest component has its sign.
-	int exact_sign(const std::vector<double> &terms)
-	{
-		std::vector<double> e;
-		for (const double b : terms)
-		{
-			std::vector<double> h;
-			double q = b;
-			for (const double ei : e)
-			{
-				const double sum = q + ei;
-				const double bv = sum - q;
-				const double err = (q - (sum - bv)) + (ei - bv);
-				if (err != 0)
-					h.push_back(err);
-				q = sum;
-			}
-			h.push_back(q);
-			e = std::move(h);
-		}
-		for (auto it = e.rbegin(); it != e.rend(); ++it)
-			if (*it != 0)
-				return *it > 0 ? 1 : -1;
-		return 0;
-	}
-
 	// Exactly: with t = s / T (T > 0), does c lie in
 	// [(1-t) lo0 + t lo1, (1-t) hi0 + t hi1]? Multiplied through by T, so no
-	// division is needed: compare c T with (T - s) v0 + s v1.
+	// division is needed: compare c T with (T - s) v0 + s v1, on NFG's bigfloat
+	// (a mantissa of any length: sums and products of doubles are exact).
 	bool in_segment_box(const double c, const double s, const double T, const double lo0, const double hi0, const double lo1, const double hi1)
 	{
-		// T - s = a + b exactly (TwoSum), then every product exactly (TwoProd).
-		const double a = T - s, bv = a - T, b = (T - (a - bv)) + (-s - bv);
-		const auto two_prod = [](std::vector<double> &terms, const double x, const double y, const double sign) {
-			const double p = x * y;
-			terms.push_back(sign * p);
-			terms.push_back(sign * std::fma(x, y, -p));
-		};
-		const auto sign_of_cT_minus = [&](const double v0, const double v1) {
-			std::vector<double> terms;
-			two_prod(terms, c, T, 1);
-			two_prod(terms, a, v0, -1);
-			two_prod(terms, b, v0, -1);
-			two_prod(terms, s, v1, -1);
-			return exact_sign(terms);
-		};
-		return sign_of_cT_minus(lo0, lo1) >= 0 && sign_of_cT_minus(hi0, hi1) <= 0;
+		using NFG::bigfloat;
+		const bigfloat cT = bigfloat(c) * bigfloat(T);
+		const bigfloat a = bigfloat(T) - bigfloat(s), b(s);
+		const bigfloat lo = a * bigfloat(lo0) + b * bigfloat(lo1);
+		const bigfloat hi = a * bigfloat(hi0) + b * bigfloat(hi1);
+		return NFG::sgn(cT - lo) >= 0 && NFG::sgn(hi - cT) >= 0;
 	}
 } // namespace
 

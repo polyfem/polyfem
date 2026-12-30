@@ -56,6 +56,10 @@ add_executable(unit_tests ${test_sources})
 
 target_link_libraries(unit_tests PUBLIC polyfem::polyfem)
 
+# NFG (header-only), the exact arithmetic of miso2's interval library tight, for the
+# Jacobian fattening test: polyfem links miso2 privately, so the tests take it here.
+target_link_libraries(unit_tests PRIVATE nfg::nfg)
+
 include(polyfem_warnings)
 target_link_libraries(unit_tests PUBLIC polyfem::warnings)
 
