@@ -3021,7 +3021,7 @@ namespace polyfem::io
 	}
 
 	void OutStatsData::count_flipped_elements(const polyfem::mesh::Mesh &mesh, const std::vector<polyfem::basis::ElementBases> &gbases,
-		const utils::DegenerateMesh *degenerate)
+											  const utils::DegenerateMesh *degenerate)
 	{
 		using namespace mesh;
 

@@ -37,7 +37,6 @@ namespace polyfem::validity
 	{
 		using miso2::Interval;
 
-
 /// The maximum number of relaunches of the checks (POLYFEM_MISO_MAX_RELAUNCHES, a CMake cache
 /// variable): how many times a box whose precision runs out in doubles is rebuilt in block
 /// floating point, the precision doubled each time (miso's precision relaunch, at most
@@ -226,7 +225,7 @@ namespace polyfem::validity
 					return r;
 				}
 				if (!s.unresolved)
-					return r; // every box rejected: det J > threshold throughout
+					return r;                 // every box rejected: det J > threshold throughout
 				r.invalid = r.gave_up = true; // given up: ambiguous counts as invalid
 				r.iteration_cap = s.iterationCapReached;
 				return r;

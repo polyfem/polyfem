@@ -574,7 +574,6 @@ namespace
 
 } // namespace
 
-
 #ifdef POLYFEM_WITH_MISO
 #include <fstream>
 #include <filesystem>
@@ -845,7 +844,6 @@ TEST_CASE("degenerate checks convert Lagrange and lower-order geometry exactly",
 	const std::vector<polyfem::basis::ElementBases> p2{bernstein_simplex_basis(2, control_point_nodes(3, 2))};
 	CHECK_THROWS(make_degenerate_mesh(3, p2, gbs, {}));
 }
-
 
 TEST_CASE("trusted Lagrange collapse uses one coefficient enclosure", "[jacobian][degenerate][trusted-collapse]")
 {

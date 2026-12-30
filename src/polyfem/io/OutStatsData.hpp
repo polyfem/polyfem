@@ -11,7 +11,10 @@
 #include <string>
 #include <vector>
 
-namespace polyfem::utils { struct DegenerateMesh; }
+namespace polyfem::utils
+{
+	struct DegenerateMesh;
+}
 
 namespace polyfem::io
 {
@@ -144,7 +147,7 @@ namespace polyfem::io
 		/// @param[in] degenerate Optional declared collapses; certify the rest geometry
 		/// with the conservative corner-aware checker instead of sampled positivity.
 		void count_flipped_elements(const polyfem::mesh::Mesh &mesh, const std::vector<polyfem::basis::ElementBases> &gbases,
-			const utils::DegenerateMesh *degenerate = nullptr);
+									const utils::DegenerateMesh *degenerate = nullptr);
 
 		/// saves the output statistic to a json object
 		/// @param[in] j output json
