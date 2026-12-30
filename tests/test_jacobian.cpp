@@ -1201,3 +1201,54 @@ TEST_CASE("structural ties intersect a supplied constraint nullspace", "[degener
 	CHECK(full[0] == full[1]);
 	CHECK(full[0] == full[2]);
 }
+
+#ifdef POLYFEM_WITH_MISO
+TEST_CASE("a declared collapsed corner moves with its corner through a solve", "[degenerate][trusted-collapse][solve]")
+{
+	// One tetrahedron of order 2. The node of the edge from vertex 0 to vertex 2
+	// sits a quarter of the way from vertex 0, so that edge's Bernstein control
+	// point is vertex 0: det J = l1 + 2 l2 + l3 (barycentric coordinates of
+	// vertices 1 to 3), 0 only at vertex 0. The face z = 0 is lifted by 1.5,
+	// past vertex 0, so the projected start is inverted and the augmented
+	// Lagrangian phase runs; a body force bends the element.
+	const TempFile mesh("polyfem_collapsed_corner_solve.msh");
+	mesh.write("$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n10\n"
+			   "1 0 0 1\n2 1 0 0\n3 0 0 0\n4 0 1 0\n"
+			   "5 0.5 0 0.5\n6 0.5 0 0\n7 0 0 0.75\n8 0 0.5 0.5\n9 0 0.5 0\n10 0.5 0.5 0\n"
+			   "$EndNodes\n$Elements\n1\n1 11 2 0 0 1 2 3 4 5 6 7 8 9 10\n$EndElements\n");
+	const TempFile edges("polyfem_collapsed_corner_solve_edges.txt");
+	edges.write("0 6\n");
+
+	json args = R"({
+		"geometry": [{"surface_selection": [{"id": 1, "axis": "-z", "position": 0.001}]}],
+		"space": {"discr_order": 2, "basis_type": "Bernstein"},
+		"materials": {"type": "NeoHookean", "E": 100, "nu": 0.3},
+		"boundary_conditions": {"dirichlet_boundary": [{"id": 1, "value": [0, 0, 1.5]}], "rhs": [1, 0, 0]},
+		"solver": {"linear": {"solver": "Eigen::SparseLU"}, "advanced": {"check_inversion": "Conservative"}},
+		"output": {"log": {"level": "warning"}}
+	})"_json;
+	args["geometry"][0]["mesh"] = mesh.path.string();
+	args["solver"]["advanced"]["degenerate_edges"] = edges.path.string();
+
+	State state;
+	state.init(args, true);
+	state.set_max_threads(1);
+	state.load_mesh();
+	Eigen::MatrixXd sol;
+	REQUIRE_NOTHROW(state.solve(sol));
+
+	const auto form = std::dynamic_pointer_cast<varform::ElasticVarForm>(state.variational_formulation);
+	REQUIRE(form);
+	const auto data = test::VarFormTestAccess::elastic_form_data(*form);
+	const Eigen::VectorXi &input_to_node = data.space.space_in_node_to_node;
+	REQUIRE(input_to_node.size() == 10);
+	const Eigen::VectorXd u = sol.col(0);
+	const int corner = input_to_node[0], collapsed = input_to_node[6];
+	// The collapsed control point moved with its corner, exactly.
+	for (int d = 0; d < 3; ++d)
+		CHECK(u(collapsed * 3 + d) == u(corner * 3 + d));
+	CHECK(u(corner * 3 + 2) > 1);
+	// The body force is -rhs, so the free corner moves toward -x.
+	CHECK(u(corner * 3) < 0);
+}
+#endif
