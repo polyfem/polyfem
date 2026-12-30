@@ -81,6 +81,68 @@ $EndElements
             self.assertEqual(f["checkpoint/metadata/dt"][()], 0)
             return f["checkpoint/state/solution"][:], info
 
+    def test_log_continuation(self):
+        self.case["root_path"] = str(self.inputs)
+        self.case["materials"][0].update(type="JensenIsometric", barrier="log")
+        self.case["geometry"][0]["surface_selection"] = 1
+        self.case["boundary_conditions"] = {"dirichlet_boundary": [{"id": 1, "value": [0, 0, 0]}]}
+        del self.case["constraints"]["hard"]
+        self.case["solver"]["solve_phase"] = "reduced"
+        bv = {"element_weight": "volume"}
+        self.case["solver"]["advanced"]["bernstein_validity"] = bv
+        original, info = self.solve("legacy", self.case)
+        self.assertNotIn("r_stat", info)
+        # Rest volume 1/6. These weights exactly reproduce D - 2 log det.
+        bv["log_continuation"] = {"elasticity": 1/6, "k": 1/3, "inner_tolerance": 1e-7}
+        same, info = self.solve("same", self.case)
+        np.testing.assert_allclose(same, original, atol=1e-6)
+        self.assertAlmostEqual(info["rest_volume"], 1/6)
+        self.assertAlmostEqual(info["aggregate_complementarity"], 1/3)
+        self.assertLessEqual(info["r_stat"], 1e-7)
+        self.assertGreater(info["min_coefficient_ratio"], 0)
+        bv["log_continuation"].update(k=0.)
+        _, info = self.solve("auto", self.case)
+        self.assertTrue(info["gradient_cancellation"])
+        self.assertGreater(info["k"], 0)
+        self.assertAlmostEqual(info["k"] * info["initial_force_norm"], info["initial_gradient"])
+        restart = {"input": {"checkpoint": {"path": "../auto/state.h5"}},
+                   "solver": {"solve_phase": "reduced", "advanced": {"bernstein_validity": {
+                       "log_continuation": {"initial_gradient": info["initial_gradient"], "k": info["k"] / 10}}}}}
+        _, next_info = self.solve("next", restart)
+        self.assertTrue(next_info["warm_started"])
+        self.assertAlmostEqual(next_info["k"], info["k"] / 10)
+        self.assertEqual(next_info["initial_gradient"], info["initial_gradient"])
+        self.assertLessEqual(next_info["r_stat"], 1e-7)
+
+    def test_log_scaling(self):
+        self.case["root_path"] = str(self.inputs)
+        self.case["materials"][0].update(type="JensenIsometric", barrier="log")
+        self.case["geometry"][0]["surface_selection"] = 1
+        self.case["boundary_conditions"] = {"dirichlet_boundary": [{"id": 1, "value": [0, 0, 0]}]}
+        del self.case["constraints"]["hard"]
+        self.case["solver"]["solve_phase"] = "reduced"
+        self.case["solver"]["advanced"]["bernstein_validity"] = {
+            "element_weight": "volume", "log_continuation": {"elasticity": .001, "inner_tolerance": 1e-6}}
+        mesh = self.inputs / "mesh.msh"
+        lines = mesh.read_text().splitlines()
+        start = lines.index("$Nodes") + 2
+        reference = None
+        for length in (1., .1, 10.):
+            scaled = lines.copy()
+            for i in range(start, start + 5):
+                node, *xyz = lines[i].split()
+                scaled[i] = " ".join([node] + [str(float(x) * length) for x in xyz])
+            mesh.write_text("\n".join(scaled) + "\n")
+            with h5py.File(self.inputs / "fit.h5", "r+") as f:
+                f["b"][0, 0] = .015 * length
+            self.case["constraints"]["soft"] = self.soft(2 / length**2)
+            sol, info = self.solve("scaled" + str(length), self.case)
+            values = np.r_[sol.ravel() / length, info["k"], info["initial_gradient"] * length,
+                           info["min_coefficient_ratio"], info["r_comp"]]
+            if reference is None:
+                reference = values
+            np.testing.assert_allclose(values, reference, atol=1e-7)
+
     def test_collapsed_corner_vtu(self):
         for order in (1, 2):
             with self.subTest(collapsed_tangents=order):

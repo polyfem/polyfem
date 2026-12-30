@@ -1911,6 +1911,7 @@
             "bound",
             "smooth_hessian",
             "isometric_hessian",
+            "log_continuation",
             "tau",
             "max_depth",
             "certify_depth",
@@ -1923,6 +1924,42 @@
             "diagnostics"
         ],
         "doc": "Settings of the upper bound of AMIPS on the Bernstein coefficients of det J (solver::BernsteinValidityForm; the Jensen bound by default, see bound), used when the material is \"JensenAMIPS\", and of the isometric energy when it is \"JensenIsometric\": the bound is the energy, the coefficients of every element are certified positive (no inversion anywhere in the element), and they cap each line-search step. The defaults are a complete setup. solver/advanced/check_inversion still applies on top of the certificate."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/log_continuation",
+        "type": "object",
+        "default": null,
+        "optional": [
+            "elasticity",
+            "k",
+            "initial_gradient",
+            "inner_tolerance"
+        ],
+        "doc": "Independent volume-normalized isometric and log weights for static C0 fitting. Zero k balances initial gradients."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/log_continuation/elasticity",
+        "type": "float",
+        "default": 0.0,
+        "doc": "Volume-normalized quadratic weight. Zero disables log continuation."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/log_continuation/k",
+        "type": "float",
+        "default": 0.0,
+        "doc": "Volume-normalized log coefficient. Zero initializes by balancing gradients."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/log_continuation/initial_gradient",
+        "type": "float",
+        "default": 0.0,
+        "doc": "Original objective gradient norm, supplied on restart."
+    },
+    {
+        "pointer": "/solver/advanced/bernstein_validity/log_continuation/inner_tolerance",
+        "type": "float",
+        "default": 0.0001,
+        "doc": "Euclidean gradient tolerance relative to the original objective gradient norm."
     },
     {
         "pointer": "/solver/advanced/bernstein_validity/enabled",

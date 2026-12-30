@@ -65,6 +65,11 @@ namespace polyfem::solver
 
 		double element_energy(const int e, const Eigen::MatrixXd &U, Eigen::VectorXd *grad, Eigen::MatrixXd *hess) const override;
 
+		// Static C0 fitting. The legacy coefficients are both one (h = -2 log).
+		void set_log_weights(double elasticity, double k);
+		double volume() const { return mean_volume_ * elements_.size(); }
+		json log_metrics(const Eigen::VectorXd &x, const std::vector<int> &fixed, double k, double S) const;
+
 		Barrier barrier() const { return barrier_; }
 		Hessian hessian_mode() const { return hessian_; }
 
@@ -72,6 +77,7 @@ namespace polyfem::solver
 		double leaf_gap(const ElementData &ed, const Leaf &leaf, const Eigen::MatrixXd &Jc, double &estimate) const override;
 
 	private:
+		double quadratic_scale_ = 1, log_scale_ = 1;
 		Barrier barrier_ = Barrier::Log;
 		Hessian hessian_ = Hessian::Projected;
 

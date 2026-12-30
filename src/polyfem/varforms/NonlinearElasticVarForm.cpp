@@ -23,12 +23,14 @@
 
 #include <polyfem/solver/ALSolver.hpp>
 #include <polyfem/solver/forms/QuadraticPenaltyForm.hpp>
+#include <polyfem/solver/forms/BernsteinIsometricForm.hpp>
 #include <polyfem/utils/Experiments.hpp>
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
+#include <polyfem/solver/forms/lagrangian/BCLagrangianForm.hpp>
 #include <polyfem/solver/forms/lagrangian/MacroStrainLagrangianForm.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
@@ -1600,6 +1602,73 @@ namespace polyfem::varform
 			diagnostics = {{"solve_phase", phase}, {"warm_started", checkpoint_reader_.has_value()},
 						   {"initial_hard_residual_inf", residual(sol)}};
 		}
+		// The C0 experiment has only fixed boundary coordinates and quadratic
+		// sample penalties. Remove the solver's common form normalization when
+		// reporting physical gradients and comparing successive checkpoints.
+		const auto &bv = args["solver"]["advanced"]["bernstein_validity"];
+		const json continuation = bv.is_object() ? bv.value("log_continuation", json(nullptr)) : json(nullptr);
+		const bool log_enabled = continuation.is_object() && continuation.value("elasticity", 0.) != 0;
+		auto iso = std::dynamic_pointer_cast<solver::BernsteinIsometricForm>(solve_data_.bernstein_form);
+		json nonlinear = args["solver"]["nonlinear"];
+		double k = 0, S = 0, elasticity = 0, form_scale = 1;
+		const auto gradients = [&](const Eigen::VectorXd &x) {
+			Eigen::VectorXd g, barrier;
+			iso->set_log_weights(elasticity, 0);
+			nl_problem.FullNLProblem::gradient(x, g);
+			iso->set_log_weights(0, 1);
+			iso->first_derivative(x, barrier);
+			iso->set_log_weights(elasticity, k);
+			for (int i : boundary_.boundary_nodes)
+				g(i) = barrier(i) = 0;
+			g *= form_scale;
+			barrier *= form_scale;
+			return std::make_pair(g, barrier);
+		};
+		if (log_enabled)
+		{
+			if (!reduced || !iso || iso->degenerate() || name() != "NonlinearElasticStatic"
+				|| solve_data_.al_form.size() != 1
+				|| !std::dynamic_pointer_cast<solver::BCLagrangianForm>(solve_data_.al_form.front()))
+				log_and_throw_error("Log continuation requires static reduced C0 JensenIsometric fitting");
+			form_scale = nl_problem.normalize_forms();
+			elasticity = continuation.at("elasticity");
+			k = continuation.at("k");
+			S = continuation.at("initial_gradient");
+			const double tol = continuation.at("inner_tolerance");
+			if (!(elasticity > 0 && k >= 0 && S >= 0 && tol > 0) || (checkpoint_reader_ && !(k > 0 && S > 0)))
+				log_and_throw_error("Invalid log continuation weights or checkpoint scales");
+			if (!checkpoint_reader_)
+			{
+				if (!sol.isZero())
+					log_and_throw_error("Log continuation requires a rest start");
+				const auto [g, b] = gradients(sol);
+				S = g.norm();
+				const double local = iso->log_metrics(sol, boundary_.boundary_nodes, 1, 1)["coefficient_force_norm"];
+				// A fixed outer boundary makes the integrated first variation
+				// of log det vanish at rest. Use unassembled coefficient forces.
+				const bool cancel = b.norm() <= 1e-8 * local;
+				if (cancel && k == 0 && !(local > 0))
+					log_and_throw_error("No free log barrier gradients for initialization");
+				if (k == 0)
+					k = S / (cancel ? local : b.norm());
+				diagnostics["initial_barrier_gradient"] = b.norm();
+				diagnostics["initial_force_norm"] = local;
+				diagnostics["gradient_cancellation"] = cancel;
+			}
+			if (!(k > 0 && S > 0 && std::isfinite(k) && std::isfinite(S)))
+				log_and_throw_error("Degenerate log continuation initialization");
+			iso->set_log_weights(elasticity, k);
+			if (std::getenv("POLYFEM_BERNSTEIN_SELFTEST"))
+			{
+				const auto check = iso->self_test(sol);
+				diagnostics["log_gradient_fd_error"] = check.gradient_rel;
+				diagnostics["log_hessian_fd_error"] = check.hessian_rel;
+			}
+			nonlinear["norm_type"] = "Euclidean";
+			nonlinear["grad_norm_tol"] = nonlinear["first_grad_norm_tol"] = tol * S / form_scale;
+			nonlinear["rel_grad_norm_tol"] = 0.;
+			logger().info("Log continuation: k={} initial gradient={} tolerance={}", k, S, tol * S / form_scale);
+		}
 		Eigen::MatrixXd prev_sol = sol;
 		if (!reduced)
 		{
@@ -1656,10 +1725,10 @@ namespace polyfem::varform
 			}
 			// Keep the actual solver to report its termination reason even without track_info.
 			nl_solver = polysolve::nonlinear::Solver::create(
-				args["solver"]["nonlinear"], args["solver"]["linear"],
+				nonlinear, args["solver"]["linear"],
 				units.characteristic_length() * nl_problem.normalize_forms(), logger());
 		}
-		al_solver.solve_reduced(nl_problem, sol, args["solver"]["nonlinear"],
+		al_solver.solve_reduced(nl_problem, sol, nonlinear,
 								args["solver"]["linear"], units.characteristic_length(), report ? nl_solver : nullptr);
 		if (report)
 		{
@@ -1673,6 +1742,16 @@ namespace polyfem::varform
 			diagnostics["reduced_iterations"] = nl_solver->current_criteria().iterations;
 			diagnostics["hard_residual_inf"] = residual(sol);
 			diagnostics["projection_succeeded"] = true;
+			if (log_enabled)
+			{
+				const auto [g, b] = gradients(sol);
+				diagnostics.update(iso->log_metrics(sol, boundary_.boundary_nodes, k, S));
+				diagnostics["initial_gradient"] = S;
+				diagnostics["k"] = k;
+				diagnostics["objective_gradient"] = g.norm();
+				diagnostics["barrier_gradient"] = k * b.norm();
+				diagnostics["r_stat"] = (g + k * b).norm() / S;
+			}
 			stats.solver_info.back()["info"].update(diagnostics);
 			if (!converged || !sol.allFinite())
 				log_and_throw_error("Reduced solve did not converge: {}", status_message(status));

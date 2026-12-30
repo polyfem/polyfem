@@ -288,6 +288,12 @@ namespace polyfem::solver
 				add_coefficient_hessian(Jl, root ? Gbig_root_ : gradients_by_component(leaf.S * Gc_, dim_), v, *hess);
 		}
 
+		E *= log_scale_;
+		if (grad)
+			*grad *= log_scale_;
+		if (hess)
+			*hess *= log_scale_;
+
 		// D = int |F|^2 dV over the element, by quadrature
 		{
 			const RowMat VW = Bq_quad_ * ed.Wc;
@@ -302,7 +308,7 @@ namespace polyfem::solver
 				const double dW = det_small(Wk);
 				const Small Winv = cofactor_small(Wk).transpose() / dW;
 				const Small F = small_at(VJ.row(k).data(), dim_).lazyProduct(Winv);
-				const double wk = quad_w_(k) * dW;
+				const double wk = quadratic_scale_ * quad_w_(k) * dW;
 				E += wk * F.squaredNorm();
 				if (!derivs)
 					continue;
@@ -366,7 +372,75 @@ namespace polyfem::solver
 			const double dJ = det_small(Jk);
 			H += dJ > 0 ? wk * barrier_value(dJ / dW, nullptr, nullptr) : inf;
 		}
+		// Keep the positive isometric refinement indicator independent of k.
+		// A scaled -log(det F) can make the local energy negative on expansion.
 		estimate = D + H;
 		return bound - H;
+	}
+
+	void BernsteinIsometricForm::set_log_weights(double elasticity, double k)
+	{
+		if (dim_ != 3 || barrier_ != Barrier::Log || params_.mean_element_weight || !(volume() > 0))
+			log_and_throw_error("Log continuation requires 3D JensenIsometric log with volume weights");
+		quadratic_scale_ = elasticity / volume();
+		log_scale_ = k / (2 * volume());
+	}
+
+	json BernsteinIsometricForm::log_metrics(const Eigen::VectorXd &x, const std::vector<int> &fixed, double k, double S) const
+	{
+		// For conforming C0 elements the free columns are orthonormal coordinate
+		// injections. Compare each adaptive leaf with the SAME leaf at rest.
+		std::vector<bool> locked(x.size(), false);
+		for (int i : fixed)
+			locked.at(i) = true;
+		double worst = 0, min_ratio = inf, sum = 0, force2 = 0;
+		for (int e = 0; e < int(elements_.size()); ++e)
+		{
+			const auto &ed = elements_[e];
+			if (ed.material_weight != 1 || ed.normalization != 1)
+				log_and_throw_error("Log continuation requires unit material weight and no material normalization");
+			const Eigen::MatrixXd J = jacobian_coefficients(ed, local_displacement(e, x));
+			for (const auto &leaf : ed.leaves)
+			{
+				const Eigen::VectorXd b = leaf_coefficients(leaf, J);
+				const Eigen::VectorXd b0 = leaf_coefficients(leaf, ed.Wc);
+				if (!(leaf_min(leaf, b) > 0 && leaf_min(leaf, b0) > 0))
+					log_and_throw_error("Uncertified determinant in log continuation");
+				Eigen::VectorXd c;
+				double constant;
+				leaf_weights(ed, leaf, c, constant);
+				const Eigen::MatrixXd G = leaf.S * Gc_;
+				Eigen::MatrixXd D = coefficient_gradients(leaf.S * J, G);
+				Eigen::MatrixXd D0 = coefficient_gradients(leaf.S * ed.Wc, G);
+				for (const auto &p : element_nodes_[e])
+				{
+					if (p.val != 1)
+						log_and_throw_error("Log continuation needs conforming C0 nodes");
+					for (int d = 0; d < dim_; ++d)
+						if (locked[p.node * dim_ + d])
+						{
+							D.col(p.local * dim_ + d).setZero();
+							D0.col(p.local * dim_ + d).setZero();
+						}
+				}
+				for (int j = 0; j < b.size(); ++j)
+				{
+					if (c(j) == 0)
+						continue;
+					const double w = c(j) / volume();
+					const double inverse_distance = D.row(j).norm() / b(j);
+					const double initial = D0.row(j).norm() / b0(j);
+					const double force = w * inverse_distance;
+					force2 += force * force;
+					sum += w;
+					min_ratio = std::min(min_ratio, b(j) / b0(j));
+					// With no reference gradient only the force test is defined.
+					const double distance = initial > 0 && inverse_distance > 0 ? initial / inverse_distance : inf;
+					worst = std::max(worst, std::min(k * force / S, distance));
+				}
+			}
+		}
+		return {{"r_comp", worst}, {"min_coefficient_ratio", min_ratio}, {"aggregate_complementarity", k * sum},
+				{"coefficient_force_norm", std::sqrt(force2)}, {"rest_volume", volume()}};
 	}
 } // namespace polyfem::solver
