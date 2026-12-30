@@ -346,11 +346,6 @@ namespace polyfem::varform
 			log_and_throw_error("GrowthElasticity does not yet support contact (untested combination).");
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(elastic_formulation_);
-		if (args["solver"]["advanced"]["check_inversion"] == "Conservative")
-		{
-			if (auto elastic_assembler = std::dynamic_pointer_cast<assembler::ElasticityAssembler>(primary_assembler_))
-				elastic_assembler->set_use_robust_jacobian();
-		}
 
 		// The growth space carries no PDE of its own: this Laplacian is used
 		// purely structurally (FE-space construction and Dirichlet-value

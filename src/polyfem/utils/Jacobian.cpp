@@ -149,38 +149,6 @@ namespace polyfem::utils
 		return A / 2;
 	}
 
-	Eigen::VectorXd robust_evaluate_jacobian(
-		const int order,
-		const Eigen::MatrixXd &cp,
-		const Eigen::MatrixXd &uv)
-	{
-#ifdef POLYFEM_WITH_MISO
-		const int dim = cp.cols();
-		Eigen::VectorXd result(uv.rows());
-
-		// TODO: replace with constant function evaluator (same as used for P=1 static validity)
-		std::vector<Eigen::MatrixXd> grads(cp.rows(), Eigen::MatrixXd::Zero(uv.rows(), dim));
-		for (int bid = 0; bid < cp.rows(); bid++)
-		{
-			if (dim == 2)
-				autogen::p_grad_basis_value_2d(false, order, bid, uv, grads[bid]);
-			else
-				autogen::p_grad_basis_value_3d(false, order, bid, uv, grads[bid]);
-		}
-		for (int k = 0; k < uv.rows(); k++)
-		{
-			Eigen::MatrixXd jac_mat = Eigen::MatrixXd::Zero(dim, dim);
-			for (int bid = 0; bid < cp.rows(); bid++)
-				jac_mat += cp.row(bid).transpose() * grads[bid].row(k);
-			result(k) = jac_mat.determinant();
-		}
-		return result;
-#else
-		log_and_throw_error("Enable Bezier or Miso library to allow robust Jacobian evaluation!");
-		return Eigen::VectorXd::Zero(uv.rows());
-#endif
-	}
-
 #ifdef POLYFEM_WITH_MISO
 	namespace
 	{

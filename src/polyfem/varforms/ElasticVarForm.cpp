@@ -86,11 +86,6 @@ namespace polyfem::varform
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(formulation);
 		assert(primary_assembler_->name() == formulation);
-		if (args["solver"]["advanced"]["check_inversion"] == "Conservative")
-		{
-			if (auto elastic_assembler = std::dynamic_pointer_cast<assembler::ElasticityAssembler>(primary_assembler_))
-				elastic_assembler->set_use_robust_jacobian();
-		}
 		mass_assembler_ = std::make_shared<assembler::Mass>();
 		pure_mass_assembler_ = std::make_shared<assembler::HRZMass>();
 

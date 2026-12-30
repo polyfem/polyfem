@@ -231,11 +231,6 @@ namespace polyfem::varform
 		const bool is_time_dependent = args.contains("time") && !args["time"].is_null();
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(elastic_formulation_);
-		if (args["solver"]["advanced"]["check_inversion"] == "Conservative")
-		{
-			if (auto elastic_assembler = std::dynamic_pointer_cast<assembler::ElasticityAssembler>(primary_assembler_))
-				elastic_assembler->set_use_robust_jacobian();
-		}
 
 		temperature_assembler_ = std::make_shared<assembler::Laplacian>("conductivity");
 		thermoelastic_assembler_ = assembler::AssemblerUtils::make_mixed_nl_assembler("ThermoElasticity");

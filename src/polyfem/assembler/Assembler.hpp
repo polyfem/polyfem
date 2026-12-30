@@ -432,8 +432,6 @@ namespace polyfem::assembler
 		ElasticityAssembler() {}
 		virtual ~ElasticityAssembler() = default;
 
-		void set_use_robust_jacobian();
-
 		void compute_scalar_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
 		void compute_tensor_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
 		void compute_output_values(const OutputData &data,
@@ -512,7 +510,6 @@ namespace polyfem::assembler
 
 		bool evaluate_output_stress(const OutputData &data, bool need_stress, bool need_energy,
 									const std::function<void(Eigen::Index, OutputStress &)> &emit) const;
-		bool use_robust_jacobian = false;
 	};
 
 	class ElasticityNLAssembler : virtual public ElasticityAssembler, virtual public NLAssembler

@@ -98,11 +98,6 @@ namespace polyfem::utils
 	/// parent's reference coordinates. Rows are vertices.
 	Eigen::MatrixXd refined_nodes(const int dim, const int i);
 
-	Eigen::VectorXd robust_evaluate_jacobian(
-		const int order,
-		const Eigen::MatrixXd &cp,
-		const Eigen::MatrixXd &uv);
-
 	std::vector<int> count_invalid(
 		const int dim,
 		const std::vector<basis::ElementBases> &bases,

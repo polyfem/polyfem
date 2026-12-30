@@ -322,10 +322,6 @@ namespace polyfem::assembler
 				}
 			}
 
-			Eigen::VectorXd jacs;
-			if (use_robust_jacobian)
-				jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
-
 			Eigen::Matrix<T, dim, dim> def_grad(size(), size());
 
 			T energy = T(0.0);
@@ -347,7 +343,7 @@ namespace polyfem::assembler
 				double lambda, mu;
 				evaluate_lame_parameters(params_, data, p, lambda, mu);
 
-				const T J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
+				const T J = def_grad.determinant();
 				const T log_det_j = log(J);
 				const T val = mu / 2 * (def_grad.squaredNorm() - size() - 2 * log_det_j) + lambda / 2 * log_det_j * log_det_j;
 				energy += val * data.da(p);
@@ -436,10 +432,6 @@ namespace polyfem::assembler
 			}
 		}
 
-		Eigen::VectorXd jacs;
-		if (use_robust_jacobian)
-			jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
-
 		Eigen::Matrix<double, dim, dim> def_grad(size(), size());
 
 		Eigen::Matrix<double, n_basis, dim> G(data.vals.basis_values.size(), size());
@@ -460,7 +452,7 @@ namespace polyfem::assembler
 			// Id + grad d
 			def_grad = local_disp.transpose() * delF_delU + Eigen::Matrix<double, dim, dim>::Identity(size(), size());
 
-			const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
+			const double J = def_grad.determinant();
 			const double log_det_j = log(J);
 
 			Eigen::Matrix<double, dim, dim> delJ_delF(size(), size());
@@ -527,10 +519,6 @@ namespace polyfem::assembler
 			}
 		}
 
-		Eigen::VectorXd jacs;
-		if (use_robust_jacobian)
-			jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
-
 		Eigen::Matrix<double, dim, dim> def_grad(size(), size());
 
 		for (long p = 0; p < n_pts; ++p)
@@ -548,7 +536,7 @@ namespace polyfem::assembler
 			// Id + grad d
 			def_grad = local_disp.transpose() * delF_delU + Eigen::Matrix<double, dim, dim>::Identity(size(), size());
 
-			const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
+			const double J = def_grad.determinant();
 			double log_det_j = log(J);
 
 			Eigen::Matrix<double, dim, dim> delJ_delF(size(), size());
