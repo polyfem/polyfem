@@ -184,7 +184,7 @@ TEST_CASE("3D mesh storage satisfies its documented invariants", "[mesh_test][me
 	for (const std::string path : {"contact/meshes/3D/simple/sphere/sphere1K.msh", "quad_test/hex.HYBRID", "contact/examples/3D/hex_tet/hexcube.msh", "contact/examples/3D/hex_tet/cube.msh"})
 	{
 		CAPTURE(path);
-		auto mesh = MeshLoader(resources).load_fem(path, false);
+		auto mesh = MeshLoader(resources).load_fem(path);
 		check_storage_invariants(*mesh);
 		check_navigation(*mesh);
 
