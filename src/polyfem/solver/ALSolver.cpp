@@ -1,4 +1,5 @@
 #include "ALSolver.hpp"
+#include <polyfem/solver/forms/QuadraticPenaltyForm.hpp>
 
 #include <polyfem/utils/Logger.hpp>
 
@@ -27,6 +28,7 @@ namespace polyfem::solver
 							std::shared_ptr<polysolve::nonlinear::Solver> nl_solverin)
 	{
 		assert(sol.size() == nl_problem.full_size());
+		sol = nl_problem.reduced_to_full(sol);
 
 		const Eigen::VectorXd initial_sol = sol;
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
@@ -64,7 +66,7 @@ namespace polyfem::solver
 
 			nl_problem.init(sol);
 			update_barrier_stiffness(sol);
-			tmp_sol = sol;
+			tmp_sol = nl_problem.full_to_reduced(sol);
 
 			std::shared_ptr<polysolve::nonlinear::Solver> nl_solver;
 			try
@@ -87,7 +89,7 @@ namespace polyfem::solver
 			}
 			record_solver_info(nl_solver);
 
-			sol = tmp_sol;
+			sol = nl_problem.reduced_to_full(tmp_sol);
 
 			current_error = 0;
 			for (const auto &f : alagr_forms)
@@ -126,6 +128,7 @@ namespace polyfem::solver
 								 std::shared_ptr<polysolve::nonlinear::Solver> nl_solverin)
 	{
 		assert(sol.size() == nl_problem.full_size());
+		sol = nl_problem.reduced_to_full(sol);
 
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
 		nl_problem.use_reduced_size();
@@ -148,9 +151,43 @@ namespace polyfem::solver
 		{
 			const auto scale = nl_problem.normalize_forms();
 			nl_solver = nl_solverin == nullptr ? polysolve::nonlinear::Solver::create(
-													 nl_solver_params, linear_solver, characteristic_length * scale, logger())
-											   : nl_solverin;
-			nl_solver->minimize(nl_problem, tmp_sol);
+														  nl_solver_params, linear_solver, characteristic_length * scale, logger())
+													: nl_solverin;
+			std::shared_ptr<QuadraticPenaltyForm> fitting;
+			for (const auto &form : nl_problem.forms())
+			{
+				auto q = std::dynamic_pointer_cast<QuadraticPenaltyForm>(form);
+				if (q && q->enabled() && q->incremental_fitting())
+				{
+					if (fitting || nl_solverin)
+						log_and_throw_error("Incremental fitting requires a single fitting term and a dedicated solver");
+					fitting = q;
+				}
+			}
+
+			if (!fitting)
+				nl_solver->minimize(nl_problem, tmp_sol);
+			else
+			{
+				// A stationary point of an intermediate weight is not fitting convergence.
+				auto &stop = nl_solver->stop_criteria();
+				const size_t limit = stop.iterations;
+				stop.reset();
+				stop.iterations = limit;
+				nl_solver->allow_out_of_iterations = true;
+				bool reached = fitting->check_fitting(nl_problem.reduced_to_full(tmp_sol), 0, limit);
+				if (!reached)
+				{
+					nl_solver->set_iteration_callback([&](const polysolve::nonlinear::Criteria &state) {
+						reached = fitting->check_fitting(nl_problem.reduced_to_full(tmp_sol), state.iterations + 1, limit);
+						return reached;
+					});
+					nl_solver->minimize(nl_problem, tmp_sol);
+				}
+				if (!reached)
+					log_and_throw_error("Incremental fitting stopped before reaching the distance threshold");
+				logger().info("Incremental fitting distance threshold reached");
+			}
 			nl_problem.finish();
 		}
 		catch (const std::runtime_error &e)

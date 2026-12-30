@@ -99,7 +99,14 @@ namespace polyfem::io
 		}
 	}
 
-	void CheckpointWriter::write_matrix(const std::string &path, const Eigen::MatrixXd &value) { impl_->file.writeDataset(value, path); }
+	void CheckpointWriter::write_matrix(const std::string &path, const Eigen::MatrixXd &value)
+	{
+		// Fixed-size data. Automatic square chunks waste hundreds of MB for tall N x 1 displacements.
+		if (value.size() > 0)
+			impl_->file.writeDataset_contiguous(value, path);
+		else
+			impl_->file.writeDataset(value, path);
+	}
 	void CheckpointWriter::write_int_matrix(const std::string &path, const Eigen::MatrixXi &value) { impl_->file.writeDataset(value.cast<int64_t>(), path); }
 	void CheckpointWriter::write_bytes(const std::string &path, const std::vector<unsigned char> &value) { impl_->file.writeDataset(value, path); }
 	void CheckpointWriter::write_vector(const std::string &path, const std::vector<double> &value) { impl_->file.writeDataset(value, path); }
@@ -250,7 +257,10 @@ namespace polyfem::io
 			log_and_throw_error(
 				"Unsupported checkpoint schema {} in {}; expected {}.",
 				metadata_.schema_version, path_.string(), CHECKPOINT_SCHEMA_VERSION);
-		if (!(metadata_.dt > 0) || metadata_.step < 0 || metadata_.remaining_steps < 0)
+		const bool has_time = config_.contains("time") && !config_["time"].is_null();
+		const bool static_state = !has_time && metadata_.dt == 0
+								  && metadata_.step == 0 && metadata_.remaining_steps == 0;
+		if (!static_state && (!(metadata_.dt > 0) || metadata_.step < 0 || metadata_.remaining_steps < 0))
 			log_and_throw_error("Checkpoint {} has invalid temporal metadata.", path_.string());
 	}
 

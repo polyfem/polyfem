@@ -3,6 +3,7 @@
 #include "Form.hpp"
 
 #include <polyfem/utils/Types.hpp>
+#include <vector>
 
 namespace polyfem::solver
 {
@@ -16,11 +17,22 @@ namespace polyfem::solver
 		/// @param weigth weigth of the penalty
 		QuadraticPenaltyForm(const StiffnessMatrix &A,
 							 const Eigen::MatrixXd &b,
-							 const double weight);
+							 const double weight,
+							 const std::string &energy_name = "");
 
 		std::string name() const override { return "quadratic-penalty"; }
+		std::string energy_name() const override { return energy_name_.empty() ? name() : energy_name_; }
 
 		double weight() const override { return weight_ * penalty_weight_; }
+		double penalty_weight() const { return penalty_weight_; }
+		void enable_incremental_fitting(double tolerance, const std::vector<double> &sample_weights);
+		bool incremental_fitting() const { return tolerance_ > 0; }
+		double fitting_tolerance() const { return tolerance_; }
+		double fitting_distance() const { return distance_; }
+		size_t fitting_steps() const { return steps_; }
+		bool check_fitting(const Eigen::VectorXd &x, size_t iteration, size_t limit);
+
+		const StiffnessMatrix &matrix() const { return A_; }
 
 		/// @brief Compute the value of the form
 		/// @param x Current solution
@@ -44,6 +56,11 @@ namespace polyfem::solver
 		StiffnessMatrix AtA_;
 		Eigen::VectorXd Atb_;
 
-		const double penalty_weight_;
+		double penalty_weight_;
+		double tolerance_ = 0;
+		double distance_ = 0;
+		size_t steps_ = 0;
+		Eigen::VectorXd inverse_row_scale_;
+		const std::string energy_name_;
 	};
 } // namespace polyfem::solver

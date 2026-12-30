@@ -432,7 +432,9 @@ namespace polyfem::assembler
 		ElasticityAssembler() {}
 		virtual ~ElasticityAssembler() = default;
 
-		void set_use_robust_jacobian();
+		/// Evaluate det J in the energy as the conservative checks see it.
+		/// Composite models forward it to the models they are made of.
+		virtual void set_use_robust_jacobian();
 
 		void compute_scalar_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
 		void compute_tensor_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;

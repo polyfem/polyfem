@@ -285,18 +285,6 @@ target_link_libraries(polyfem PUBLIC nanospline)
 include(paraviewo)
 target_link_libraries(polyfem PUBLIC paraviewo::paraviewo)
 
-# Jacobian
-if(POLYFEM_WITH_MISO)
-    include(hocgv_miso)
-    target_link_libraries(polyfem PRIVATE miso)
-    target_compile_definitions(polyfem PUBLIC POLYFEM_WITH_MISO)
-    # Jacobian.cpp computes with the interval arithmetic in tight's headers, which needs a compiler
-    # that respects the rounding mode (tight aborts without it). hocgv-miso links tight privately,
-    # so tight's own flag does not reach us: it is set here, for this file only.
-    set_source_files_properties(src/polyfem/utils/Jacobian.cpp PROPERTIES
-        COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:strict,-frounding-math>")
-endif()
-
 # spdlog
 include(spdlog)
 target_link_libraries(polyfem PUBLIC spdlog::spdlog)
@@ -418,6 +406,11 @@ if(POLYFEM_TOPLEVEL_PROJECT)
 
     include(cli11)
     target_link_libraries(${PROJECT_NAME}_bin PUBLIC CLI11::CLI11)
+
+    if(POLYFEM_WITH_MISO)
+        add_executable(polyfem_check_static_step_miso EXCLUDE_FROM_ALL tools/check_static_step_miso.cpp)
+        target_link_libraries(polyfem_check_static_step_miso PRIVATE polyfem::polyfem polyfem::warnings)
+    endif()
 
     if(NOT (${CMAKE_VERSION} VERSION_LESS "3.6.0"))
         set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME}_bin)

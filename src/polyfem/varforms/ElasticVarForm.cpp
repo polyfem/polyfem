@@ -1,6 +1,7 @@
 #include "ElasticVarForm.hpp"
 
 #include <polyfem/assembler/ElementAssemblyValues.hpp>
+#include <polyfem/assembler/AMIPSEnergy.hpp>
 
 #include <polyfem/assembler/MultiModel.hpp>
 
@@ -9,6 +10,8 @@
 #include <polyfem/autogen/prism_bases.hpp>
 
 #include <polyfem/basis/Basis.hpp>
+
+#include <polyfem/solver/forms/ElasticForm.hpp>
 
 #include <polyfem/io/MshWriter.hpp>
 #include <polyfem/io/MatrixIO.hpp>
@@ -26,6 +29,7 @@
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
 #include <polyfem/utils/BoundarySampler.hpp>
 #include <polyfem/utils/Jacobian.hpp>
+#include <polyfem/utils/StringUtils.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 
 #include <algorithm>
@@ -86,7 +90,8 @@ namespace polyfem::varform
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(formulation);
 		assert(primary_assembler_->name() == formulation);
-		if (args["solver"]["advanced"]["check_inversion"] == "Conservative")
+		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		if (solver::is_conservative(check_inversion))
 		{
 			if (auto elastic_assembler = std::dynamic_pointer_cast<assembler::ElasticityAssembler>(primary_assembler_))
 				elastic_assembler->set_use_robust_jacobian();
@@ -236,7 +241,19 @@ namespace polyfem::varform
 
 		const auto &current_bases = space_.geometry_basis_list();
 		if (args["space"]["advanced"]["count_flipped_els"])
-			stats.count_flipped_elements(mesh, current_bases);
+		{
+			utils::DegenerateMesh degenerate;
+			const std::string path = args["solver"]["advanced"].value("degenerate_edges", std::string());
+			if (!path.empty())
+			{
+				auto corners = utils::read_degenerate_edges(
+					utils::resolve_path(path, args.value("root_path", std::string()), false),
+					space_.space_in_node_to_node, space_.basis_list());
+				if (!corners.empty())
+					degenerate = utils::make_degenerate_mesh(mesh.dimension(), space_.basis_list(), current_bases, std::move(corners));
+			}
+			stats.count_flipped_elements(mesh, current_bases, &degenerate);
+		}
 
 		const int n_samples = 10;
 		stats.compute_mesh_size(mesh, current_bases, n_samples, args["output"]["advanced"]["curved_mesh_size"]);
@@ -628,6 +645,39 @@ namespace polyfem::varform
 								   && (options.fields.empty() || options.export_field("cauchy_stess") || options.export_field("pk1_stess")
 									   || options.export_field("pk2_stess") || options.export_field("F")
 									   || options.export_field("energy") || options.export_field("energy_avg"));
+		const bool wants_avg = options.fields.empty()
+							   || options.export_field("von_mises_avg")
+							   || options.export_field("cauchy_stess_avg")
+							   || options.export_field("pk1_stess_avg")
+							   || options.export_field("pk2_stess_avg")
+							   || options.export_field("F_avg");
+		// Only derivative-based outputs need a one-sided sample at a declared
+		// Bernstein collapse. Keep the VTU points and DOF interpolation exact.
+		std::vector<utils::DegenerateCorner> corners;
+		const std::string edge_file = args["solver"]["advanced"].value("degenerate_edges", std::string());
+		if (!edge_file.empty() && has_element_samples && (sample_scalar || sample_tensor || wants_avg))
+			corners = utils::read_degenerate_edges(
+				resources_.materialize(edge_file).string(),
+				space_.space_in_node_to_node, space_.basis_list());
+		const auto adjust_corner = [&](int e, Eigen::MatrixXd &points) {
+			if (corners.empty() || corners[e].vertex < 0)
+				return;
+			Eigen::RowVectorXd vertex = Eigen::RowVectorXd::Zero(points.cols());
+			if (corners[e].vertex > 0)
+				vertex(corners[e].vertex - 1) = 1;
+			for (Eigen::Index i = 0; i < points.rows(); ++i)
+				if ((points.row(i) - vertex).squaredNorm() < 1e-24)
+				{
+					// The gradient at the corner can depend on direction. Sample
+					// 0.1% of the way toward this reference simplex's centroid.
+					constexpr double r = 1e-3;
+					points.row(i) = ((1 - r) * vertex.array() + r / (points.cols() + 1)).matrix();
+				}
+		};
+		const auto *amips = dynamic_cast<const assembler::AMIPSEnergy *>(primary_assembler_.get());
+		const bool energy_only = amips && sample_tensor && !sample_scalar && !wants_avg
+								 && !options.export_field("cauchy_stess") && !options.export_field("pk1_stess")
+								 && !options.export_field("pk2_stess") && !options.export_field("F");
 		bool stress_sampled = false;
 		std::vector<assembler::Assembler::NamedMatrix> sampled_scalar, sampled_tensor;
 		const auto sample_stress_values = [&](const bool tensor) {
@@ -655,11 +705,19 @@ namespace polyfem::varform
 						++end;
 					if (element_id >= 0)
 					{
-						const Eigen::MatrixXd local_points = sample.local_points.middleRows(begin, end - begin);
+						Eigen::MatrixXd local_points = sample.local_points.middleRows(begin, end - begin);
+						adjust_corner(element_id, local_points);
 						const assembler::OutputData data(sample.time, element_id,
 														 space_.basis_list()[element_id], space_.geometry_basis_list()[element_id], local_points, solution);
-						primary_assembler_->compute_output_values(data,
-																  sample_scalar ? &local_scalar : nullptr, sample_tensor ? &local_tensor : nullptr);
+						if (energy_only)
+						{
+							if (local_tensor.empty())
+								local_tensor.emplace_back("energy", Eigen::MatrixXd());
+							amips->compute_energy_density(data, local_tensor.front().second);
+						}
+						else
+							primary_assembler_->compute_output_values(data,
+																	  sample_scalar ? &local_scalar : nullptr, sample_tensor ? &local_tensor : nullptr);
 						scatter_values(local_scalar, sampled_scalar, begin, end - begin);
 						scatter_values(local_tensor, sampled_tensor, begin, end - begin);
 					}
@@ -765,12 +823,6 @@ namespace polyfem::varform
 			if (use_spline || problem->is_scalar() || !has_element_samples || (!scalar_values && !tensor_values))
 				return;
 
-			const bool wants_avg = options.fields.empty()
-								   || options.export_field("von_mises_avg")
-								   || options.export_field("cauchy_stess_avg")
-								   || options.export_field("pk1_stess_avg")
-								   || options.export_field("pk2_stess_avg")
-								   || options.export_field("F_avg");
 			if (!wants_avg)
 				return;
 
@@ -835,6 +887,7 @@ namespace polyfem::varform
 				const bool reuse_tensor = sampled_at_nodes && all_tensor_fields;
 				if ((scalar_values && !reuse_scalar) || (tensor_values && !reuse_tensor))
 				{
+					adjust_corner(e, local_pts);
 					primary_assembler_->compute_output_values(
 						assembler::OutputData(sample.time, e, bs, gbs, local_pts, solution),
 						scalar_values && !reuse_scalar ? &tmp_s : nullptr,
@@ -1406,27 +1459,7 @@ namespace polyfem::varform
 
 		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
 		if (!solution_path.empty())
-		{
-			const int dim = mesh_->dimension();
-			const int primary_ndof = std::min<int>(solution.rows(), space_.n_bases * dim);
-			const Eigen::MatrixXd primary_solution = solution.topRows(primary_ndof);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, dim);
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
+			save_solution_matrix(solution_path, solution, opts.reorder_output);
 
 		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
 		if (!nodes_path.empty())
@@ -1454,6 +1487,25 @@ namespace polyfem::varform
 			if (!mises_path.empty())
 				io::write_matrix(mises_path, mises);
 		}
+	}
+
+	bool ElasticVarForm::save_solution_matrix(const std::string &path, const Eigen::MatrixXd &solution, const bool reorder_output) const
+	{
+		const int dim = mesh_->dimension();
+		const int primary_ndof = std::min<int>(solution.rows(), space_.n_bases * dim);
+		const Eigen::MatrixXd primary_solution = solution.topRows(primary_ndof);
+		if (!reorder_output || space_.space_in_node_to_node.size() == 0)
+			return io::write_matrix(path, primary_solution);
+
+		const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, dim);
+		Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
+		for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
+		{
+			const int node = space_.space_in_node_to_node(input_node);
+			if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
+				reordered.row(input_node) = nodal_solution.row(node);
+		}
+		return io::write_matrix(path, reordered);
 	}
 
 	void ElasticVarForm::save_json(const Eigen::MatrixXd &solution, std::ostream &out) const

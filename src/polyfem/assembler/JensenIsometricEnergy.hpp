@@ -16,8 +16,9 @@ namespace polyfem::assembler
 	/// invariant under scaling: it penalizes changes of size with respect to the
 	/// rest mesh as well as changes of shape.
 	///
-	/// Choosing this material makes the solver use solver::BernsteinIsometricForm
-	/// in place of the elastic form. Evaluated pointwise (output), it is W above.
+	/// Choosing this material makes the solver use solver::BernsteinIsometricForm,
+	/// an upper bound of the energy on the Bernstein coefficients of det J, in
+	/// place of the elastic form. Evaluated pointwise (output), it is W above.
 	class JensenIsometricEnergy : public GenericElastic<JensenIsometricEnergy>
 	{
 	public:

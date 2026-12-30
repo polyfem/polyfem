@@ -1,8 +1,27 @@
 #include "FullNLProblem.hpp"
 #include <polyfem/utils/Logger.hpp>
 
+#include <polysolve/nonlinear/Criteria.hpp>
+
+#include <spdlog/sinks/sink.h>
+
+#include <algorithm>
+#include <iterator>
+
 namespace polyfem::solver
 {
+	namespace
+	{
+		/// True if some output of the logger writes this level. The logger's own
+		/// level is always trace (see State::init_logger); its sinks filter.
+		bool is_logged(const spdlog::level::level_enum level)
+		{
+			const auto &sinks = logger().sinks();
+			return logger().should_log(level)
+				   && std::any_of(sinks.begin(), sinks.end(), [&](const auto &sink) { return sink->should_log(level); });
+		}
+	} // namespace
+
 	FullNLProblem::FullNLProblem(const std::vector<std::shared_ptr<Form>> &forms, const bool is_residual)
 		: forms_(forms),
 		  is_residual_(is_residual)
@@ -92,6 +111,14 @@ namespace polyfem::solver
 		return true;
 	}
 
+	bool FullNLProblem::is_step_acceptable(const TVector &x0, const TVector &x1)
+	{
+		for (auto &f : forms_)
+			if (f->enabled() && !f->is_step_acceptable(x0, x1))
+				return false;
+		return true;
+	}
+
 	bool FullNLProblem::is_step_collision_free(const TVector &x0, const TVector &x1)
 	{
 		for (auto &f : forms_)
@@ -102,11 +129,42 @@ namespace polyfem::solver
 
 	double FullNLProblem::value(const TVector &x)
 	{
-		double val = 0;
-		for (auto &f : forms_)
-			if (f->enabled())
-				val += f->value(x);
-		return val;
+		return energy(x, nullptr);
+	}
+
+	double FullNLProblem::energy(const TVector &x, EnergyComponents *components)
+	{
+		return sum_energies(forms_, x, components);
+	}
+
+	double FullNLProblem::sum_energies(const std::vector<std::shared_ptr<Form>> &forms, const TVector &x, EnergyComponents *components, double total)
+	{
+		for (const auto &form : forms)
+		{
+			if (!form->enabled())
+				continue;
+			const double term = form->value(x);
+			total += term;
+			if (components)
+				components->emplace_back(form->energy_name(), term);
+		}
+		return total;
+	}
+
+	bool FullNLProblem::callback(const polysolve::nonlinear::Criteria &state, const TVector &x)
+	{
+		// Costs an energy evaluation, so only when it is written: with log level
+		// trace, or in a log file (whose level is trace by default).
+		if (!is_residual() && is_logged(spdlog::level::trace))
+		{
+			EnergyComponents components;
+			const double total = energy(x, &components);
+			fmt::memory_buffer terms;
+			for (const auto &[name, term] : components)
+				fmt::format_to(std::back_inserter(terms), ", {}={:.12g}", name, term);
+			logger().trace("Energy after iteration {}: total={:.12g}{}", state.iterations, total, fmt::to_string(terms));
+		}
+		return true;
 	}
 
 	void FullNLProblem::gradient(const TVector &x, TVector &grad)
@@ -127,7 +185,10 @@ namespace polyfem::solver
 		hessian.resize(x.size(), x.size());
 		for (auto &f : forms_)
 		{
-			if (!f->enabled())
+			// second_derivative scales by weight(), so a form with weight 0 only adds zeros, and
+			// merging them into the sum costs as much as a real term (e.g. soft terms switched
+			// off during the AL phase)
+			if (!f->enabled() || f->weight() == 0)
 				continue;
 			THessian tmp;
 			f->second_derivative(x, tmp);
@@ -140,10 +201,33 @@ namespace polyfem::solver
 		}
 	}
 
+	bool FullNLProblem::direction_needs_recompute()
+	{
+		bool r = false;
+		for (auto &f : forms_)
+			r = f->direction_needs_recompute() || r; // read every flag, so all reset
+		return r;
+	}
+
+	bool FullNLProblem::rejection_kept_problem()
+	{
+		bool r = false;
+		for (auto &f : forms_)
+			r = f->rejection_kept_problem() || r; // read every flag, so all reset
+		return r;
+	}
+
 	void FullNLProblem::solution_changed(const TVector &x)
 	{
 		for (auto &f : forms_)
 			f->solution_changed(x);
+	}
+
+	void FullNLProblem::line_search_failed_after_rejection()
+	{
+		for (const auto &form : forms_)
+			if (form->enabled())
+				form->line_search_failed_after_rejection();
 	}
 
 	void FullNLProblem::post_step(const polysolve::nonlinear::PostStepData &data)

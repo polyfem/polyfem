@@ -452,7 +452,7 @@
             "id",
             "rho"
         ],
-        "doc": "AMIPS with power 1 measured from the rest pose, with a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity. solver/advanced/check_inversion must be \"Discrete\". Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
+        "doc": "AMIPS with power 1 measured from the rest pose, solved through its Jensen upper bound on the Bernstein coefficients of det J (solver::BernsteinValidityForm, tuned by solver/advanced/bernstein_validity, whose \"bound\" chooses between the Jensen bound and the smooth Cauchy-Schwarz bound) instead of quadrature: the bound is the energy, every element is certified free of inversion (everywhere, not only at quadrature points), and the certificate caps each line-search step. solver/advanced/check_inversion still applies on top of it; its conservative options exist for triangles up to P4 and tetrahedra up to P3, so P4 tetrahedra need \"Discrete\" (the certificate alone). Requires a simplicial mesh (2D or 3D) of any order; not supported in differentiable mode."
     },
     {
         "pointer": "/",
@@ -468,7 +468,7 @@
             "id",
             "rho"
         ],
-        "doc": "The isometric energy |F|^2 + h(det F) measured from the rest pose, with the inversion barrier h chosen by barrier and a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity; solver/advanced/check_inversion must be \"Discrete\". Unlike AMIPS it is not invariant under scaling, so it also penalizes changes of size with respect to the rest mesh. Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
+        "doc": "The isometric energy |F|^2 + h(det F) measured from the rest pose, with the inversion barrier h(y) = -2 log y or 2 / y (see barrier), solved through an upper bound on the Bernstein coefficients of det J (solver::BernsteinIsometricForm: |F|^2 integrated exactly, h bounded by Jensen's inequality; tuned by solver/advanced/bernstein_validity) instead of quadrature, with the certificate and step limit of JensenAMIPS. Its minimum is at the rotations; unlike AMIPS it is not invariant under scaling, so it also penalizes changes of size with respect to the rest mesh. Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
     },
     {
         "pointer": "/id",

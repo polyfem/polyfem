@@ -84,11 +84,11 @@ namespace polyfem::solver
 												   std::vector<basis::ElementBases> &bases,
 												   const std::vector<basis::ElementBases> &geom_bases,
 												   const assembler::Assembler &assembler,
-												   assembler::AssemblyValsCache &ass_vals_cache,
-												   const double t, const double dt,
 												   const bool is_volume,
-												   const Params &params)
-		: BernsteinValidityForm(n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, params, "JensenIsometric")
+												   const Params &params,
+												   const Hessian hessian)
+		: BernsteinValidityForm(n_bases, bases, geom_bases, assembler, is_volume, params, "JensenIsometric"),
+		  hessian_(hessian)
 	{
 		if (params_.bound != Bound::Jensen)
 			log_and_throw_error("Bernstein isometric form: the bound option applies to the JensenAMIPS material only");
@@ -107,10 +107,26 @@ namespace polyfem::solver
 			elements_[e].normalization = par.at("normalized")(uv, p, 0, e) != 0 ? rest_value : 1;
 		}
 
+		// sigma at the quadrature points of a leaf with a degenerate corner
+		const int p = barrier_ == Barrier::Inverse ? 2 : 1;
+		for (int kind = 1; kind <= 2; ++kind)
+		{
+			zero_sigma_pow_[kind - 1].resize(dim_ + 1);
+			zero_log_sigma_[kind - 1].resize(dim_ + 1);
+			for (int v = 0; v <= dim_; ++v)
+			{
+				Eigen::VectorXd s = Eigen::VectorXd::Ones(quad_B_.rows());
+				for (const int m : zero_sets_[kind - 1][v])
+					s -= quad_B_.col(m);
+				zero_sigma_pow_[kind - 1][v] = s.array().pow(-p);
+				zero_log_sigma_[kind - 1][v] = s.array().log();
+			}
+		}
+
 		logger().info("Bernstein isometric form (|F|^2 + h(det F), h(y) = {}, {}D): order {}, det J degree {} ({} coefficients per leaf), {} quadrature points, tau={} max_depth={} certify_depth={} rel_tol={} element_weight={} hessian={}",
 					  barrier_ == Barrier::Inverse ? "2 / y" : "-2 log y", dim_, order_, det_basis_.degree(), det_basis_.size(), quad_w_.size(),
 					  params_.tau, params_.max_depth, params_.certify_depth, params_.rel_tol, params_.mean_element_weight ? "mean" : "volume",
-					  !params_.project_hessian ? "exact" : (params_.isometric_hessian == HessianMode::Semidefinite ? "semidefinite" : "projected"));
+					  !params_.project_hessian ? "exact" : (hessian_ == Hessian::Semidefinite ? "semidefinite" : "projected"));
 	}
 
 	double BernsteinIsometricForm::barrier_value(const double b, double *d1, double *d2) const
@@ -133,6 +149,9 @@ namespace polyfem::solver
 
 	void BernsteinIsometricForm::leaf_weights(const ElementData &ed, const Leaf &leaf, Eigen::VectorXd &c, double &constant) const
 	{
+		const auto &Z = zero_set(leaf);
+		const Eigen::VectorXd *sp = Z.empty() ? nullptr : &zero_sigma_pow_[leaf.zero_kind - 1][leaf.zero_vertex];
+		const Eigen::VectorXd *ls = Z.empty() ? nullptr : &zero_log_sigma_[leaf.zero_kind - 1][leaf.zero_vertex];
 		const RowMat VW = Bq_quad_ * (leaf.S * ed.Wc);
 		Eigen::VectorXd cw(VW.rows());
 		constant = 0;
@@ -141,14 +160,16 @@ namespace polyfem::solver
 			const double dW = det_small(small_at(VW.row(k).data(), dim_));
 			const double wq = quad_w_(k) * leaf.volume_fraction;
 			if (barrier_ == Barrier::Inverse)
-				cw(k) = wq * dW * dW;
+				cw(k) = wq * dW * dW * (sp ? (*sp)(k) : 1.);
 			else
 			{
-				cw(k) = wq * dW;
-				constant += 2 * wq * dW * std::log(dW);
+				cw(k) = wq * dW * (sp ? (*sp)(k) : 1.);
+				constant += 2 * wq * dW * (std::log(dW) - (ls ? (*ls)(k) : 0.));
 			}
 		}
 		c = quad_B_.transpose() * cw;
+		for (const int m : Z)
+			c(m) = 0;
 	}
 
 	void BernsteinIsometricForm::update_weights()
@@ -186,7 +207,7 @@ namespace polyfem::solver
 		const int n = U.rows();
 		const int N = n * dim_;
 		const bool derivs = grad || hess;
-		const bool coefficient_hessian = hess && !(params_.project_hessian && params_.isometric_hessian == HessianMode::Semidefinite);
+		const bool coefficient_hessian = hess && !(params_.project_hessian && hessian_ == Hessian::Semidefinite);
 		if (grad)
 			grad->setZero(N);
 		if (hess)
@@ -197,7 +218,7 @@ namespace polyfem::solver
 		const Eigen::MatrixXd Jc = jacobian_coefficients(ed, U);
 		const bool cached = e < (int)weights_.size() && weights_[e].size() == ed.leaves.size();
 
-		// barrier term, leaf by leaf
+		// barrier term, leaf by leaf: sum_a c_a h(b_a) + K
 		double E = 0;
 		RowMat VJlat, GLbuf, DD;
 		Eigen::MatrixXd Jlbuf;
@@ -208,7 +229,7 @@ namespace polyfem::solver
 			const bool root = leaf.path.empty(); // S = identity
 			const bool lattice_grad = grad && !hess;
 			const Eigen::VectorXd b = leaf_coefficients(leaf, Jc, lattice_grad ? &VJlat : nullptr);
-			if (!(b.minCoeff() > 0))
+			if (!(leaf_min(leaf, b) > 0))
 				return inf;
 			double K;
 			if (cached)
@@ -219,6 +240,11 @@ namespace polyfem::solver
 			E += K;
 			for (int m = 0; m < nb; ++m)
 			{
+				if (!(b(m) > 0)) // a structural zero (every other coefficient is positive here)
+				{
+					v(m) = w(m) = 0;
+					continue;
+				}
 				double d1, d2;
 				E += c(m) * barrier_value(b(m), derivs ? &d1 : nullptr, derivs ? &d2 : nullptr);
 				if (derivs)
@@ -262,6 +288,12 @@ namespace polyfem::solver
 				add_coefficient_hessian(Jl, root ? Gbig_root_ : gradients_by_component(leaf.S * Gc_, dim_), v, *hess);
 		}
 
+		E *= log_scale_;
+		if (grad)
+			*grad *= log_scale_;
+		if (hess)
+			*hess *= log_scale_;
+
 		// D = int |F|^2 dV over the element, by quadrature
 		{
 			const RowMat VW = Bq_quad_ * ed.Wc;
@@ -276,7 +308,7 @@ namespace polyfem::solver
 				const double dW = det_small(Wk);
 				const Small Winv = cofactor_small(Wk).transpose() / dW;
 				const Small F = small_at(VJ.row(k).data(), dim_).lazyProduct(Winv);
-				const double wk = quad_w_(k) * dW;
+				const double wk = quadratic_scale_ * quad_w_(k) * dW;
 				E += wk * F.squaredNorm();
 				if (!derivs)
 					continue;
@@ -295,7 +327,7 @@ namespace polyfem::solver
 				for (int j = 0; j < n; ++j)
 					for (int l = 0; l < n; ++l)
 						for (int c = 0; c < dim_; ++c)
-							(*hess)(j *dim_ + c, l * dim_ + c) += GG(j, l);
+							(*hess)(j * dim_ + c, l * dim_ + c) += GG(j, l);
 		}
 
 		const double s = ed.material_weight / ed.normalization * (params_.mean_element_weight ? mean_volume_ / ed.volume : 1.);
@@ -304,7 +336,7 @@ namespace polyfem::solver
 			*grad *= s;
 		if (hess)
 			*hess *= s;
-		if (hess && params_.project_hessian && params_.isometric_hessian == HessianMode::Projected && hess->size() > 0 && !hess->isZero(0))
+		if (hess && params_.project_hessian && hessian_ == Hessian::Projected && hess->size() > 0 && !hess->isZero(0))
 			project_psd(*hess);
 		return E;
 	}
@@ -313,11 +345,14 @@ namespace polyfem::solver
 	{
 		// the barrier term's bound minus the barrier term by quadrature (D is the same in both)
 		const Eigen::VectorXd b = leaf_coefficients(leaf, Jc);
+		const auto &Z = zero_set(leaf);
 		Eigen::VectorXd c;
 		double bound;
 		leaf_weights(ed, leaf, c, bound);
 		for (int m = 0; m < b.size(); ++m)
 		{
+			if (std::find(Z.begin(), Z.end(), m) != Z.end())
+				continue;
 			if (!(b(m) > 0))
 			{
 				bound = inf;
@@ -337,7 +372,75 @@ namespace polyfem::solver
 			const double dJ = det_small(Jk);
 			H += dJ > 0 ? wk * barrier_value(dJ / dW, nullptr, nullptr) : inf;
 		}
+		// Keep the positive isometric refinement indicator independent of k.
+		// A scaled -log(det F) can make the local energy negative on expansion.
 		estimate = D + H;
 		return bound - H;
+	}
+
+	void BernsteinIsometricForm::set_log_weights(double elasticity, double k)
+	{
+		if ((dim_ != 2 && dim_ != 3) || barrier_ != Barrier::Log || params_.mean_element_weight || !(volume() > 0))
+			log_and_throw_error("Log continuation requires 2D or 3D JensenIsometric log with area or volume weights");
+		quadratic_scale_ = elasticity / volume();
+		log_scale_ = k / (2 * volume());
+	}
+
+	json BernsteinIsometricForm::log_metrics(const Eigen::VectorXd &x, const std::vector<int> &fixed, double k, double S) const
+	{
+		// For conforming C0 elements the free columns are orthonormal coordinate
+		// injections. Compare each adaptive leaf with the SAME leaf at rest.
+		std::vector<bool> locked(x.size(), false);
+		for (int i : fixed)
+			locked.at(i) = true;
+		double worst = 0, min_ratio = inf, sum = 0, force2 = 0;
+		for (int e = 0; e < int(elements_.size()); ++e)
+		{
+			const auto &ed = elements_[e];
+			if (ed.material_weight != 1 || ed.normalization != 1)
+				log_and_throw_error("Log continuation requires unit material weight and no material normalization");
+			const Eigen::MatrixXd J = jacobian_coefficients(ed, local_displacement(e, x));
+			for (const auto &leaf : ed.leaves)
+			{
+				const Eigen::VectorXd b = leaf_coefficients(leaf, J);
+				const Eigen::VectorXd b0 = leaf_coefficients(leaf, ed.Wc);
+				if (!(leaf_min(leaf, b) > 0 && leaf_min(leaf, b0) > 0))
+					log_and_throw_error("Uncertified determinant in log continuation");
+				Eigen::VectorXd c;
+				double constant;
+				leaf_weights(ed, leaf, c, constant);
+				const Eigen::MatrixXd G = leaf.S * Gc_;
+				Eigen::MatrixXd D = coefficient_gradients(leaf.S * J, G);
+				Eigen::MatrixXd D0 = coefficient_gradients(leaf.S * ed.Wc, G);
+				for (const auto &p : element_nodes_[e])
+				{
+					if (p.val != 1)
+						log_and_throw_error("Log continuation needs conforming C0 nodes");
+					for (int d = 0; d < dim_; ++d)
+						if (locked[p.node * dim_ + d])
+						{
+							D.col(p.local * dim_ + d).setZero();
+							D0.col(p.local * dim_ + d).setZero();
+						}
+				}
+				for (int j = 0; j < b.size(); ++j)
+				{
+					if (c(j) == 0)
+						continue;
+					const double w = c(j) / volume();
+					const double inverse_distance = D.row(j).norm() / b(j);
+					const double initial = D0.row(j).norm() / b0(j);
+					const double force = w * inverse_distance;
+					force2 += force * force;
+					sum += w;
+					min_ratio = std::min(min_ratio, b(j) / b0(j));
+					// With no reference gradient only the force test is defined.
+					const double distance = initial > 0 && inverse_distance > 0 ? initial / inverse_distance : inf;
+					worst = std::max(worst, std::min(k * force / S, distance));
+				}
+			}
+		}
+		return {{"r_comp", worst}, {"min_coefficient_ratio", min_ratio}, {"aggregate_complementarity", k * sum},
+				{"coefficient_force_norm", std::sqrt(force2)}, {"rest_volume", volume()}};
 	}
 } // namespace polyfem::solver

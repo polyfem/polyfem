@@ -108,7 +108,7 @@ namespace
 	}
 
 	/// x = 0 fixed, x = 1 moved by (-0.2, 0.2[, 0]).
-	json jensen_args(const int dim, const int order, const std::string &basis)
+	json jensen_args(const int dim, const int order, const std::string &basis, const std::string &check)
 	{
 		json args = R"({
 			"geometry": [{
@@ -123,6 +123,7 @@ namespace
 		})"_json;
 		args["geometry"][0]["mesh"] = write_grid(dim, dim == 2 ? 3 : 2);
 		args["space"] = {{"discr_order", order}, {"basis_type", basis}};
+		args["solver"]["advanced"]["check_inversion"] = check;
 		json zero = json::array(), moved = json::array();
 		for (int d = 0; d < dim; ++d)
 		{
@@ -131,6 +132,12 @@ namespace
 		}
 		args["boundary_conditions"]["dirichlet_boundary"] = json::array({{{"id", 1}, {"value", zero}}, {{"id", 2}, {"value", moved}}});
 		return args;
+	}
+
+	/// Conservative checks exist for triangles up to P4 and tetrahedra up to P3.
+	std::string supported_check(const int dim, const int order)
+	{
+		return dim == 3 && order > 3 ? "Discrete" : "ConservativeStatic";
 	}
 
 	std::shared_ptr<varform::ElasticVarForm> prepared_form(State &state)
@@ -189,7 +196,7 @@ TEST_CASE("JensenAMIPS form at any order", "[jensen][form]")
 	CAPTURE(dim, order, basis);
 
 	State state;
-	state.init(jensen_args(dim, order, basis), true);
+	state.init(jensen_args(dim, order, basis, "Discrete"), true);
 	state.load_mesh();
 	const auto form = prepared_form(state);
 	auto data = test::VarFormTestAccess::elastic_form_data(*form);
@@ -197,7 +204,7 @@ TEST_CASE("JensenAMIPS form at any order", "[jensen][form]")
 
 	// The default rule (P4 tetrahedra need order 15, whose polyfem rule has negative weights).
 	{
-		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, {});
+		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, {});
 		jensen.init(x);
 		check_self_test(jensen.self_test(x));
 	}
@@ -206,7 +213,7 @@ TEST_CASE("JensenAMIPS form at any order", "[jensen][form]")
 	{
 		solver::BernsteinValidityForm::Params params;
 		params.quadrature_order = 15;
-		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, params);
+		solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, params);
 		jensen.init(x);
 		check_self_test(jensen.self_test(x));
 	}
@@ -217,10 +224,11 @@ TEST_CASE("JensenAMIPS solve at any order", "[jensen][solve]")
 	const int dim = GENERATE(2, 3);
 	const int order = GENERATE(1, 2, 3, 4);
 	const std::string basis = GENERATE("Bernstein", "Lagrange");
-	CAPTURE(dim, order, basis);
+	const std::string check = supported_check(dim, order);
+	CAPTURE(dim, order, basis, check);
 
 	State state;
-	state.init(jensen_args(dim, order, basis), true);
+	state.init(jensen_args(dim, order, basis, check), true);
 	state.load_mesh();
 	Eigen::MatrixXd sol;
 	REQUIRE_NOTHROW(state.solve(sol));
@@ -250,10 +258,27 @@ TEST_CASE("JensenAMIPS solve at any order", "[jensen][solve]")
 	CHECK(n_fixed > 0);
 	CHECK(n_moved > 0);
 
-	// The result is certified valid.
-	solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, {});
+	// The result is certified valid by the Jensen form's certificate and, where
+	// one exists, by the conservative check.
+	solver::BernsteinValidityForm jensen(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, {});
 	REQUIRE_NOTHROW(jensen.init(u));
 	CHECK(jensen.min_relative_coefficient(u) > 0);
+	if (check != "Discrete")
+	{
+		const auto [valid, id, tree] = utils::is_valid(dim, data.bases, data.space.geometry_basis_list(), u);
+		CHECK(valid);
+	}
+}
+
+TEST_CASE("JensenAMIPS: unsupported conservative check fails at setup", "[jensen][solve]")
+{
+	// No conservative check exists for P4 tetrahedra: the error must stop the
+	// solve, not be taken for a rejected line-search step.
+	State state;
+	state.init(jensen_args(3, 4, "Bernstein", "ConservativeStatic"), true);
+	state.load_mesh();
+	Eigen::MatrixXd sol;
+	REQUIRE_THROWS_WITH(state.solve(sol), Catch::Matchers::ContainsSubstring("does not support 3D elements of order 4"));
 }
 
 TEST_CASE("JensenAMIPS time-dependent solve", "[jensen][solve]")
@@ -263,7 +288,7 @@ TEST_CASE("JensenAMIPS time-dependent solve", "[jensen][solve]")
 	CAPTURE(dim);
 
 	const auto solve = [dim](const std::string &material, const bool damped) {
-		json args = jensen_args(dim, 1, "Lagrange");
+		json args = jensen_args(dim, 1, "Lagrange", "Discrete");
 		args["materials"] = {{"type", material}, {"weight", 1e5}, {"rho", 1000}};
 		if (material == "AMIPS")
 			args["materials"].update({{"power", 1}, {"use_rest_pose", true}});
@@ -307,9 +332,9 @@ namespace
 		std::string barrier;  // JensenIsometric only
 	};
 
-	json bound_args(const int dim, const int order, const std::string &basis, const BoundVariant &v)
+	json bound_args(const int dim, const int order, const std::string &basis, const std::string &check, const BoundVariant &v)
 	{
-		json args = jensen_args(dim, order, basis);
+		json args = jensen_args(dim, order, basis, check);
 		if (v.material == "JensenAMIPS")
 			args["solver"]["advanced"]["bernstein_validity"]["bound"] = "smooth";
 		else
@@ -323,9 +348,9 @@ namespace
 		if (v.material == "JensenAMIPS")
 		{
 			params.bound = solver::BernsteinValidityForm::Bound::Smooth;
-			return std::make_unique<solver::BernsteinValidityForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, params);
+			return std::make_unique<solver::BernsteinValidityForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, params);
 		}
-		return std::make_unique<solver::BernsteinIsometricForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0, 0, dim == 3, params);
+		return std::make_unique<solver::BernsteinIsometricForm>(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, dim == 3, params);
 	}
 
 	/// int density(F) dV over element e (unscaled), conical product rule of order 40.
@@ -364,7 +389,7 @@ TEST_CASE("Smooth and isometric bounds form at any order", "[jensen][form][bound
 	CAPTURE(dim, order, basis, v.material, v.barrier);
 
 	State state;
-	state.init(bound_args(dim, order, basis, v), true);
+	state.init(bound_args(dim, order, basis, "Discrete", v), true);
 	state.load_mesh();
 	const auto form = prepared_form(state);
 	auto data = test::VarFormTestAccess::elastic_form_data(*form);
@@ -415,10 +440,11 @@ TEST_CASE("Smooth and isometric bounds solve at any order", "[jensen][solve][bou
 	const int order = GENERATE(1, 2, 3, 4);
 	const std::string basis = GENERATE("Bernstein", "Lagrange");
 	const BoundVariant v = GENERATE(BoundVariant{"JensenAMIPS", ""}, BoundVariant{"JensenIsometric", "log"}, BoundVariant{"JensenIsometric", "inverse"});
-	CAPTURE(dim, order, basis, v.material, v.barrier);
+	const std::string check = supported_check(dim, order);
+	CAPTURE(dim, order, basis, v.material, v.barrier, check);
 
 	State state;
-	state.init(bound_args(dim, order, basis, v), true);
+	state.init(bound_args(dim, order, basis, check, v), true);
 	state.load_mesh();
 	Eigen::MatrixXd sol;
 	REQUIRE_NOTHROW(state.solve(sol));
@@ -444,4 +470,9 @@ TEST_CASE("Smooth and isometric bounds solve at any order", "[jensen][solve][bou
 	REQUIRE_NOTHROW(bound->init(u));
 	CHECK(bound->min_relative_coefficient(u) > 0);
 	CHECK(std::isfinite(bound->value(u)));
+	if (check != "Discrete")
+	{
+		const auto [valid, id, tree] = utils::is_valid(dim, data.bases, data.space.geometry_basis_list(), u);
+		CHECK(valid);
+	}
 }

@@ -22,6 +22,7 @@
 #include <polyfem/utils/Timer.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/Jacobian.hpp>
+#include <polyfem/utils/Experiments.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/ExpressionValue.hpp>
 
@@ -218,6 +219,7 @@ namespace polyfem::varform
 
 		this->units = units;
 		this->args = args;
+		experiments::set_from_json(args);
 
 		this->output_path = out_path;
 		output_sampler_initialized_ = false;
@@ -226,6 +228,8 @@ namespace polyfem::varform
 	void VarForm::validate_time_dependence() const
 	{
 		const bool has_time = args.contains("time") && !args["time"].is_null();
+		if (args["solver"].value("solve_phase", "full") != "full" && name() != "NonlinearElasticStatic")
+			log_and_throw_error("solver.solve_phase requires static nonlinear elasticity.");
 		if (problem->is_time_dependent() != has_time)
 			log_and_throw_error("Problem time dependence must match the presence of the 'time' configuration.");
 	}
@@ -915,16 +919,19 @@ namespace polyfem::varform
 			return;
 
 		json continuation = args;
-		continuation["time"]["t0"] = t0 + dt * t;
-		continuation["time"]["time_steps"] = std::max(0, args["time"]["time_steps"].get<int>() - t);
-		continuation["time"].erase("tend");
 		continuation["input"]["checkpoint"]["path"] = "";
 		io::CheckpointMetadata metadata;
 		metadata.formulation = name();
-		metadata.step = t;
-		metadata.time = t0 + dt * t;
-		metadata.dt = dt;
-		metadata.remaining_steps = continuation["time"]["time_steps"];
+		if (dt != 0)
+		{
+			continuation["time"]["t0"] = t0 + dt * t;
+			continuation["time"]["time_steps"] = std::max(0, args["time"]["time_steps"].get<int>() - t);
+			continuation["time"].erase("tend");
+			metadata.step = t;
+			metadata.time = t0 + dt * t;
+			metadata.dt = dt;
+			metadata.remaining_steps = continuation["time"]["time_steps"];
+		}
 		metadata.output_index = global_t;
 
 		io::CheckpointWriter writer(resolve_output_path(fmt::format(pattern, global_t)), continuation, metadata);

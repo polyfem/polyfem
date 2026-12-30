@@ -32,7 +32,7 @@ using solver::BernsteinIsometricForm;
 using solver::BernsteinValidityForm;
 using Params = BernsteinValidityForm::Params;
 using Bound = BernsteinValidityForm::Bound;
-using HessianMode = BernsteinValidityForm::HessianMode;
+using SmoothHessian = BernsteinValidityForm::SmoothHessian;
 
 namespace
 {
@@ -75,6 +75,18 @@ namespace
 		return x;
 	}
 
+	/// Index of the P3 node at v + (w - v) / 3, v and w vertex indices.
+	int near_node(const int dim, const int v, const int w)
+	{
+		const Eigen::MatrixXd x = p3_nodes(dim);
+		const Eigen::MatrixXd ref = x.topRows(dim + 1);
+		const Eigen::RowVectorXd q = ref.row(v) + (ref.row(w) - ref.row(v)) / 3.;
+		for (int i = 0; i < x.rows(); ++i)
+			if ((x.row(i) - q).cwiseAbs().maxCoeff() < 1e-12)
+				return i;
+		return -1;
+	}
+
 	const io::ResourceIO &test_resources()
 	{
 		static const io::FileSystemIO resources(".");
@@ -96,11 +108,13 @@ namespace
 	/// Rest control points of the test elements.
 	enum class Rest
 	{
-		Straight, ///< an affine image of the reference simplex
-		Curved    ///< curved cubic element
+		Straight,  ///< an affine image of the reference simplex
+		Curved,    ///< curved cubic element
+		Collapsed1, ///< one control point collapsed onto corner 0
+		Collapsed2  ///< two control points collapsed onto corner 0 (3D only)
 	};
 
-	Eigen::MatrixXd rest_nodes(const int dim, const Rest kind)
+	Eigen::MatrixXd rest_nodes(const int dim, const Rest kind, std::vector<utils::DegenerateCorner> &corners)
 	{
 		Eigen::MatrixXd x = p3_nodes(dim);
 		Eigen::MatrixXd M(dim, dim);
@@ -111,11 +125,24 @@ namespace
 		else
 			M << 1.0, 0.3,
 				0.2, 0.8;
+		corners.clear();
 		if (kind == Rest::Curved)
 		{
 			const Eigen::MatrixXd u = x;
 			x.col(0).array() += 0.25 * u.col(0).array() * u.col(1).array();
 			x.col(1).array() += 0.15 * u.col(0).array().square();
+		}
+		else if (kind == Rest::Collapsed1 || kind == Rest::Collapsed2)
+		{
+			corners.resize(1);
+			corners[0].vertex = 0;
+			const int k = kind == Rest::Collapsed1 ? 1 : 2;
+			for (int w = 1; w <= k; ++w)
+			{
+				const int node = near_node(dim, 0, w);
+				x.row(node) = x.row(0);
+				corners[0].near_nodes.push_back(node);
+			}
 		}
 		return x * M.transpose();
 	}
@@ -124,7 +151,7 @@ namespace
 	struct Isometric
 	{
 		std::string barrier;
-		HessianMode hessian = HessianMode::Projected;
+		BernsteinIsometricForm::Hessian hessian = BernsteinIsometricForm::Hessian::Projected;
 	};
 
 	/// One P3 Bernstein simplex, its material (JensenAMIPS, or JensenIsometric) and the form on it.
@@ -135,16 +162,23 @@ namespace
 		assembler::JensenAMIPSEnergy amips_material;
 		assembler::JensenIsometricEnergy isometric_material;
 		Isometric isometric;
-		mutable assembler::AssemblyValsCache cache;
+		utils::DegenerateMesh degenerate;
+		std::vector<utils::DegenerateCorner> corners;
 		std::unique_ptr<BernsteinValidityForm> form;
 
 		OneElement(const int dim_, const Rest kind, const Params &params, const Isometric &iso = {})
 			: dim(dim_), isometric(iso)
 		{
-			const Eigen::MatrixXd rest = rest_nodes(dim, kind);
+			const Eigen::MatrixXd rest = rest_nodes(dim, kind, corners);
 			n = rest.rows();
 			bases = {bernstein_p3(rest)};
 			geom = bases;
+			if (!corners.empty())
+			{
+				degenerate.dim = dim;
+				degenerate.n_per = n;
+				degenerate.corners = corners;
+			}
 			amips_material.set_size(dim);
 			amips_material.add_multimaterial(0, json{{"type", "JensenAMIPS"}, {"weight", 1}, {"normalized", false}}, Units(), test_resources());
 			if (!isometric.barrier.empty())
@@ -160,11 +194,14 @@ namespace
 		std::unique_ptr<BernsteinValidityForm> make_form(const Params &params) const
 		{
 			auto &b = const_cast<std::vector<basis::ElementBases> &>(bases);
+			std::unique_ptr<BernsteinValidityForm> f;
 			if (isometric.barrier.empty())
-				return std::make_unique<BernsteinValidityForm>(n, b, geom, amips_material, cache, 0, 0, dim == 3, params);
-			Params p = params;
-			p.isometric_hessian = isometric.hessian;
-			return std::make_unique<BernsteinIsometricForm>(n, b, geom, isometric_material, cache, 0, 0, dim == 3, p);
+				f = std::make_unique<BernsteinValidityForm>(n, b, geom, amips_material, dim == 3, params);
+			else
+				f = std::make_unique<BernsteinIsometricForm>(n, b, geom, isometric_material, dim == 3, params, isometric.hessian);
+			if (!corners.empty())
+				f->set_degenerate(&degenerate);
+			return f;
 		}
 
 		double energy(const Eigen::MatrixXd &U, Eigen::VectorXd *g = nullptr, Eigen::MatrixXd *H = nullptr) const
@@ -172,7 +209,7 @@ namespace
 			return form->element_energy(0, U, g, H);
 		}
 
-		/// A random direction.
+		/// A random direction that keeps collapsed control points on their corner.
 		Eigen::MatrixXd direction(std::mt19937 &rng) const
 		{
 			std::normal_distribution<double> normal(0., 1.);
@@ -180,6 +217,9 @@ namespace
 			for (int i = 0; i < n; ++i)
 				for (int d = 0; d < dim; ++d)
 					D(i, d) = normal(rng);
+			for (const auto &c : corners)
+				for (const int near_v : c.near_nodes)
+					D.row(near_v) = D.row(c.vertex);
 			return D / D.norm() * std::sqrt(double(n));
 		}
 
@@ -280,6 +320,7 @@ namespace
 		Params p;
 		p.bound = bound;
 		p.mean_element_weight = false; // the element's own volume: the energy bounds AMIPS
+		p.final_check = false;
 		p.refine = false;
 		return p;
 	}
@@ -312,14 +353,20 @@ namespace
 		{
 		case Rest::Straight:
 			return "straight";
-		default:
+		case Rest::Curved:
 			return "curved";
+		case Rest::Collapsed1:
+			return "one collapsed control point";
+		default:
+			return "two collapsed control points";
 		}
 	}
 
-	std::vector<Rest> rests(const int /*dim*/)
+	std::vector<Rest> rests(const int dim)
 	{
-		return {Rest::Straight, Rest::Curved};
+		if (dim == 3)
+			return {Rest::Straight, Rest::Curved, Rest::Collapsed1, Rest::Collapsed2};
+		return {Rest::Straight, Rest::Curved, Rest::Collapsed1};
 	}
 } // namespace
 
@@ -403,8 +450,8 @@ TEST_CASE("Smooth AMIPS bound Hessians", "[bernstein_validity]")
 	{
 		Params pe = test_params(Bound::Smooth), ps = pe, pp = pe;
 		pe.project_hessian = false;
-		ps.smooth_hessian = HessianMode::Semidefinite;
-		pp.smooth_hessian = HessianMode::Projected;
+		ps.smooth_hessian = SmoothHessian::Semidefinite;
+		pp.smooth_hessian = SmoothHessian::Projected;
 		const OneElement exact(dim, rest, pe), semidefinite(dim, rest, ps), projected(dim, rest, pp);
 		for (const double margin : {0.5, 1e-2, 1e-4})
 			for (int r = 0; r < 3; ++r)
@@ -581,7 +628,7 @@ TEST_CASE("Smooth AMIPS bound properties", "[bernstein_validity]")
 
 namespace
 {
-	Isometric isometric(const std::string &barrier, const HessianMode hessian = HessianMode::Projected)
+	Isometric isometric(const std::string &barrier, const BernsteinIsometricForm::Hessian hessian = BernsteinIsometricForm::Hessian::Projected)
 	{
 		return Isometric{barrier, hessian};
 	}
@@ -693,6 +740,7 @@ TEST_CASE("Isometric bound form derivatives", "[form][form_derivatives][bernstei
 
 TEST_CASE("Isometric bound Hessians", "[bernstein_validity]")
 {
+	using Hessian = BernsteinIsometricForm::Hessian;
 	const int dim = GENERATE(2, 3);
 	const std::string barrier = GENERATE("log", "inverse");
 	std::mt19937 rng(4);
@@ -701,8 +749,8 @@ TEST_CASE("Isometric bound Hessians", "[bernstein_validity]")
 		Params pe = test_params(Bound::Jensen), pp = pe;
 		pe.project_hessian = false;
 		const OneElement exact(dim, rest, pe, isometric(barrier));
-		const OneElement semidefinite(dim, rest, pp, isometric(barrier, HessianMode::Semidefinite));
-		const OneElement projected(dim, rest, pp, isometric(barrier, HessianMode::Projected));
+		const OneElement semidefinite(dim, rest, pp, isometric(barrier, Hessian::Semidefinite));
+		const OneElement projected(dim, rest, pp, isometric(barrier, Hessian::Projected));
 		for (const double margin : {0.5, 1e-2, 1e-4})
 			for (int r = 0; r < 3; ++r)
 			{
