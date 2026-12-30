@@ -36,6 +36,8 @@ namespace polyfem::solver
 		/// Degenerate corners (solver/advanced/degenerate_edges), checked with the
 		/// degenerate solvers; call before the first solve.
 		void set_degenerate(std::shared_ptr<const utils::DegenerateMesh> degenerate);
+		/// The degenerate corners, or nullptr.
+		const utils::DegenerateMesh *degenerate() const { return degenerate_.get(); }
 
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 		bool is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
