@@ -3,6 +3,7 @@
 # ###############################################################################
 
 set(test_sources
+  test_al_solver.cpp
   test_assembler.cpp
   test_bases.cpp
   test_bernstein_validity.cpp
