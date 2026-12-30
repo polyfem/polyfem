@@ -178,6 +178,9 @@ TEST_CASE("initial-opt", "[optimization]")
 TEST_CASE("topology-opt", "[optimization]")
 {
 	TestContext ctx{"topology-opt"};
+	// The gradient norm of MMA includes the multipliers of the constraints, so it is smaller than the
+	// norm of the projected gradient of the objective that the tolerance in the data was chosen for.
+	ctx.opt.args["solver"]["nonlinear"]["grad_norm_tol"] = 0.005;
 
 	Eigen::VectorXd x;
 	ctx.opt.initial_guess(x);
