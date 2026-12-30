@@ -12,6 +12,10 @@
 #include <igl/edges.h>
 #include <igl/barycentric_coordinates.h>
 #include <h5pp/h5pp.h>
+
+#include <charconv>
+#include <sstream>
+#include <system_error>
 // #include <fcpw/fcpw.h>
 
 namespace polyfem::mesh
@@ -432,5 +436,60 @@ namespace polyfem::mesh
 			const io::HDF5IO weights(resources.materialize(weights_filename));
 			read_group(weights, "");
 		}
+	}
+
+	std::vector<std::set<int>> load_collision_proxy_collision_body_ids(
+		const io::ResourceIO &resources,
+		const std::string &filename,
+		const Eigen::MatrixXi &faces,
+		const size_t n_vertices)
+	{
+		if (!resources.exists(filename))
+			log_and_throw_error("Cannot open body IDs file: {}", filename);
+		const std::unique_ptr<std::istream> in = resources.open(filename, false);
+
+		std::vector<std::set<int>> vertex_body_ids(n_vertices);
+		std::string line, token;
+		int f = 0;           // next face
+		int line_number = 0; // of the current line, from 1
+		int blank_line = 0;  // the first blank line, 0 if there is none
+		while (std::getline(*in, line))
+		{
+			++line_number;
+			std::set<int> face_ids;
+			std::istringstream tokens(line);
+			while (tokens >> token)
+			{
+				int id;
+				const char *const end = token.data() + token.size();
+				const auto [parsed_end, error] = std::from_chars(token.data(), end, id);
+				if (error != std::errc() || parsed_end != end)
+					log_and_throw_error("Body IDs file {}, line {}: \"{}\" is not an integer", filename, line_number, token);
+				face_ids.insert(id);
+			}
+
+			// Only the end of the file may be blank: a blank line anywhere else is a face without IDs,
+			// and skipping it would shift the IDs of all the faces after it.
+			if (face_ids.empty())
+			{
+				if (blank_line == 0)
+					blank_line = line_number;
+				continue;
+			}
+			if (blank_line != 0)
+				log_and_throw_error("Body IDs file {}, line {}: no IDs", filename, blank_line);
+
+			if (f < faces.rows())
+			{
+				for (int lv = 0; lv < faces.cols(); lv++)
+					vertex_body_ids[faces(f, lv)].insert(face_ids.begin(), face_ids.end());
+			}
+			f++;
+		}
+		if (f != faces.rows())
+			log_and_throw_error(
+				"Body IDs file {} has {} lines, but the collision mesh has {} {}",
+				filename, f, faces.rows(), faces.cols() == 2 ? "edges" : "faces");
+		return vertex_body_ids;
 	}
 } // namespace polyfem::mesh

@@ -7,6 +7,10 @@
 
 #include <Eigen/Core>
 
+#include <set>
+#include <string>
+#include <vector>
+
 namespace polyfem::io
 {
 	class ResourceIO;
@@ -114,4 +118,18 @@ namespace polyfem::mesh
 		const Eigen::VectorXi &in_node_to_node,
 		const size_t num_proxy_vertices,
 		std::vector<Eigen::Triplet<double>> &displacement_map_entries);
+
+	/// @brief Load per-face collision body IDs from a text resource and expand them to per-vertex
+	/// sets. Line f lists the IDs of face f (edge f in 2D), one or more integers separated by spaces.
+	/// Throws unless there is exactly one such line per face; only the end of the file may be blank.
+	/// A vertex shared by faces of different IDs carries all of them; one in no face carries none.
+	/// @param[in] filename Body IDs resource path (one line per face)
+	/// @param[in] faces Face (2D: edge) connectivity of the collision proxy
+	/// @param[in] n_vertices Number of collision proxy vertices
+	/// @return Per-vertex sets of collision body IDs
+	std::vector<std::set<int>> load_collision_proxy_collision_body_ids(
+		const io::ResourceIO &resources,
+		const std::string &filename,
+		const Eigen::MatrixXi &faces,
+		const size_t n_vertices);
 } // namespace polyfem::mesh

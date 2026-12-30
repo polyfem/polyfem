@@ -48,6 +48,9 @@ namespace polyfem::solver
 
 		ipc::CollisionMesh collision_mesh_;
 		ipc::NormalCollisions collision_set;
+		/// Displaced surface that collision_set was last built from. A member, not a function-local
+		/// static, which every form in the process would share (see GCPContactForm).
+		Eigen::MatrixXd cached_displaced_surface_;
 		const double dhat_;
 		const double dmin_;
 		ipc::BroadPhaseMethod broad_phase_method_;
@@ -107,6 +110,9 @@ namespace polyfem::solver
 
 		ipc::CollisionMesh collision_mesh_;
 		ipc::NormalCollisions collision_set;
+		/// Displaced surface that collision_set was last built from. A member, not a function-local
+		/// static, which every form in the process would share (see GCPContactForm).
+		Eigen::MatrixXd cached_displaced_surface_;
 		const double dhat_;
 		ipc::BroadPhaseMethod broad_phase_method_;
 

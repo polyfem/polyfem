@@ -118,7 +118,7 @@ namespace
 				]
 			}],
 			"materials": {"type": "JensenAMIPS"},
-			"solver": {"nonlinear": {"max_iterations": 100}},
+			"solver": {"linear": {"solver": "Eigen::SimplicialLDLT"}, "nonlinear": {"max_iterations": 100}},
 			"output": {"log": {"level": "warning"}}
 		})"_json;
 		args["geometry"][0]["mesh"] = write_grid(dim, dim == 2 ? 3 : 2);
@@ -279,6 +279,47 @@ TEST_CASE("JensenAMIPS: unsupported conservative check fails at setup", "[jensen
 	state.load_mesh();
 	Eigen::MatrixXd sol;
 	REQUIRE_THROWS_WITH(state.solve(sol), Catch::Matchers::ContainsSubstring("does not support 3D elements of order 4"));
+}
+
+TEST_CASE("JensenAMIPS time-dependent solve", "[jensen][solve]")
+{
+	// On linear elements the energy is AMIPS exactly, so both materials must move the same way.
+	const int dim = GENERATE(2, 3);
+	CAPTURE(dim);
+
+	const auto solve = [dim](const std::string &material, const bool damped) {
+		json args = jensen_args(dim, 1, "Lagrange", "Discrete");
+		args["materials"] = {{"type", material}, {"weight", 1e5}, {"rho", 1000}};
+		if (material == "AMIPS")
+			args["materials"].update({{"power", 1}, {"use_rest_pose", true}});
+		json zero = json::array(), force = json::array();
+		for (int d = 0; d < dim; ++d)
+		{
+			zero.push_back(0.);
+			force.push_back(d == 1 ? 1. : 0.);
+		}
+		args["boundary_conditions"] = {{"rhs", force}, {"dirichlet_boundary", json::array({{{"id", 1}, {"value", zero}}})}};
+		args["time"] = {{"tend", 0.5}, {"dt", 0.1}};
+		args["solver"]["advanced"]["bernstein_validity"]["element_weight"] = "volume";
+		if (damped)
+			args["solver"]["rayleigh_damping"] = json::array({{{"form", "elasticity"}, {"stiffness_ratio", 0.5}}});
+		args["output"]["advanced"]["save_time_sequence"] = false;
+
+		State state;
+		state.init(args, true);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		state.solve(sol);
+		return Eigen::VectorXd(sol.col(0));
+	};
+
+	const bool damping = GENERATE(false, true);
+	CAPTURE(damping);
+	const Eigen::VectorXd expected = solve("AMIPS", damping), u = solve("JensenAMIPS", damping);
+	REQUIRE(u.size() == expected.size());
+	REQUIRE(expected.lpNorm<Eigen::Infinity>() > 1e-3);
+	const double error = (u - expected).lpNorm<Eigen::Infinity>() / expected.lpNorm<Eigen::Infinity>();
+	CHECK(error < 1e-3);
 }
 
 // ---- The smooth AMIPS bound and the isometric bound (JensenIsometric) at every order

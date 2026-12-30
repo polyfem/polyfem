@@ -429,6 +429,19 @@ TEST_CASE("Bernstein validity form derivatives", "[form][form_derivatives][berns
 	}
 }
 
+TEST_CASE("Inverted elements are rejected at any depth", "[bernstein_validity]")
+{
+	const int dim = GENERATE(2, 3);
+	const Params p; // the default depth: visiting every leaf of an inverted element would not end
+	const OneElement el(dim, Rest::Curved, p);
+	Eigen::MatrixXd U = Eigen::MatrixXd::Zero(el.n, dim);
+	for (int i = 0; i < el.n; ++i)
+		U(i, 0) = -2 * el.geom[0].bases[i].global()[0].node(0); // x -> -x
+	const auto form = el.make_form(p);
+	CHECK_THROWS(form->init(node_major(U)));
+	CHECK_NOTHROW(el.make_form(p)->init(Eigen::VectorXd::Zero(el.n * dim)));
+}
+
 TEST_CASE("Smooth AMIPS bound Hessians", "[bernstein_validity]")
 {
 	const int dim = GENERATE(2, 3);

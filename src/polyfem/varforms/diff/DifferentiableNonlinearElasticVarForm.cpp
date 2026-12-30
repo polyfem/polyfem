@@ -322,11 +322,6 @@ namespace polyfem::varform
 
 		save_subsolve(0, step, solution);
 
-		std::shared_ptr<polysolve::nonlinear::Solver> nl_solver =
-			polysolve::nonlinear::Solver::create(
-				args["solver"]["augmented_lagrangian"]["nonlinear"],
-				args["solver"]["linear"], units.characteristic_length(), logger());
-
 		solver::ALSolver al_solver(
 			solve_data_.al_form,
 			args["solver"]["augmented_lagrangian"]["initial_weight"],
@@ -341,7 +336,7 @@ namespace polyfem::varform
 			stats.solver_info.push_back(
 				{{"type", al_weight > 0 ? "al" : "rc"},
 				 {"t", step},
-				 {"info", nl_solver->info()}});
+				 {"info", al_solver.last_solver_info()}});
 			if (al_weight > 0)
 				stats.solver_info.back()["weight"] = al_weight;
 			save_subsolve(stats.solver_info.size(), step, solution);

@@ -96,7 +96,7 @@ namespace polyfem::solver
 			/// Deepest leaf the refinement after a step may create.
 			int max_depth = 3;
 			/// Deepest leaf the initial certification may create.
-			int certify_depth = 5;
+			int certify_depth = 16;
 			/// Split a leaf whose bound minus quadrature estimate exceeds rel_tol times the element's energy.
 			double rel_tol = 0.02;
 			/// Refine after accepted steps.

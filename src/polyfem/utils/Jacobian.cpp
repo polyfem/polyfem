@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cfenv>
 #include <limits>
 #include <mutex>
 #include <numeric>
@@ -434,8 +435,14 @@ namespace polyfem::utils
 		/// routines are parallelized.
 		struct FPUGuard
 		{
+			const int previous = std::fegetround();
 			FPUGuard() { RealInterval::init(); }
-			~FPUGuard() { RealInterval::deinit(); }
+			~FPUGuard()
+			{
+				RealInterval::deinit();
+				if (previous >= 0 && previous != FE_TONEAREST)
+					std::fesetround(previous);
+			}
 			FPUGuard(const FPUGuard &) = delete;
 			FPUGuard &operator=(const FPUGuard &) = delete;
 		};

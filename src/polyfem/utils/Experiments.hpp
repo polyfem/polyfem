@@ -56,8 +56,7 @@ namespace polyfem::experiments
 		/// left to refine) lets the line search back off along the current
 		/// direction, as the continuous check would cap the step. Needs
 		/// polysolve with Problem::direction_needs_recompute and
-		/// Problem::rejection_kept_problem (cmake/patches/
-		/// polysolve_direction_recompute.patch).
+		/// Problem::rejection_kept_problem.
 		struct CheckInversionRetry
 		{
 			bool enabled = false;

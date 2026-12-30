@@ -1550,9 +1550,11 @@ namespace polyfem::solver
 						}
 						if ((int)leaf.path.size() >= params_.certify_depth)
 						{
+							// A single uncertified leaf rejects the element. Keep it for
+							// diagnostics and avoid exponential work on inverted elements.
 							failed_flag[e] = 1;
 							done.push_back(std::move(leaf));
-							continue;
+							break;
 						}
 						++splits[e];
 						for (int c = 0; c < (1 << dim_); ++c)

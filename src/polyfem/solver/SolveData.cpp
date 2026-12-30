@@ -684,7 +684,7 @@ namespace polyfem::solver
 		{
 			// Map from form name to form so RayleighDampingForm::create can get the correct form to damp
 			const std::unordered_map<std::string, std::shared_ptr<Form>> possible_forms_to_damp = {
-				{"elasticity", elastic_form},
+				{"elasticity", elastic_energy_ptr()},
 				{"contact", contact_form},
 			};
 
@@ -712,7 +712,7 @@ namespace polyfem::solver
 
 		Eigen::VectorXd grad_energy = Eigen::VectorXd::Zero(x.size());
 		const std::array<std::shared_ptr<Form>, 4> energy_forms{
-			{elastic_form, inertia_form, body_form, pressure_form}};
+			{elastic_energy_ptr(), inertia_form, body_form, pressure_form}};
 		for (const std::shared_ptr<Form> &form : energy_forms)
 		{
 			if (form == nullptr || !form->enabled())
@@ -732,7 +732,7 @@ namespace polyfem::solver
 			return;
 
 		const std::array<std::shared_ptr<Form>, 6> energy_forms{
-			{elastic_form, body_form, pressure_form, damping_form, contact_form, friction_form}};
+			{elastic_energy_ptr(), body_form, pressure_form, damping_form, contact_form, friction_form}};
 		for (const std::shared_ptr<Form> &form : energy_forms)
 		{
 			if (form == nullptr)
@@ -743,9 +743,16 @@ namespace polyfem::solver
 
 	const solver::Form *SolveData::elastic_energy_form() const
 	{
+		return elastic_energy_ptr().get();
+	}
+
+	std::shared_ptr<solver::Form> SolveData::elastic_energy_ptr() const
+	{
+		// Jensen materials use a separate form to support degenerate corners.
+		// Include it in time scaling, Rayleigh damping and contact stiffness.
 		if (elastic_form)
-			return elastic_form.get();
-		return bernstein_form.get();
+			return elastic_form;
+		return bernstein_form;
 	}
 
 	std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> SolveData::named_forms() const

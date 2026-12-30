@@ -189,6 +189,7 @@ namespace polyfem::solver
 		/// The form of the elastic energy: elastic_form, or bernstein_form with the
 		/// JensenAMIPS or JensenIsometric material. Null if there is none.
 		const solver::Form *elastic_energy_form() const;
+		std::shared_ptr<solver::Form> elastic_energy_ptr() const;
 
 	public:
 		std::shared_ptr<assembler::RhsAssembler> rhs_assembler;
