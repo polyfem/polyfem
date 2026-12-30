@@ -67,9 +67,8 @@ namespace polyfem::solver
 
 			nl_problem.init(sol);
 			update_barrier_stiffness(sol);
-			// The AL phase (use_full_size) keeps the Dirichlet dofs free, so upstream solved on sol itself. With dof
-			// identifications the solver's vector is the structural one (one entry per group of identified dofs), which
-			// full_to_reduced gives in this phase; without identifications it is still sol.
+			// The AL phase solves on the full vector, or with dof identifications on the structural one (one entry per
+			// group of identified dofs); full_to_reduced gives it, the identity without identifications.
 			tmp_sol = nl_problem.full_to_reduced(sol);
 
 			std::shared_ptr<polysolve::nonlinear::Solver> nl_solver;
@@ -93,8 +92,8 @@ namespace polyfem::solver
 			}
 			record_solver_info(nl_solver);
 
-			// Back to the full vector. Upstream copied tmp_sol, which was already full; with dof identifications the AL solve
-			// ran on the structural vector and the collapsed control points are filled from their corner here.
+			// Back to the full vector: with dof identifications the collapsed control points are filled from their corner,
+			// without them tmp_sol is already full.
 			sol = nl_problem.reduced_to_full(tmp_sol);
 
 			current_error = 0;
