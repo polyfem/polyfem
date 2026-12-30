@@ -21,6 +21,7 @@
 
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/utils/Jacobian.hpp>
 
 namespace polyfem::time_integrator
 {
@@ -38,6 +39,7 @@ namespace polyfem::solver
 {
 	class NLProblem;
 	class Form;
+	class InversionCheckForm;
 	class ContactForm;
 	class PeriodicContactForm;
 	class MacroStrainALForm;
@@ -194,6 +196,8 @@ namespace polyfem::solver
 		std::shared_ptr<solver::ContactForm> contact_form;
 		std::shared_ptr<solver::ElasticForm> damping_form;
 		std::shared_ptr<solver::ElasticForm> elastic_form;
+		/// The conservative check of check_inversion (none if Discrete).
+		std::shared_ptr<solver::InversionCheckForm> inversion_check_form;
 		std::shared_ptr<solver::FrictionForm> friction_form;
 		std::shared_ptr<solver::InertiaForm> inertia_form;
 		std::shared_ptr<solver::PressureForm> pressure_form;

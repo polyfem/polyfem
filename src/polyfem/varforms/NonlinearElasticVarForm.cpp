@@ -26,6 +26,7 @@
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/lagrangian/MacroStrainLagrangianForm.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 #include <polyfem/solver/forms/GCPContactForm.hpp>
 #include <polyfem/solver/forms/TangentialAdhesionForm.hpp>
@@ -1102,6 +1103,9 @@ namespace polyfem::varform
 			// Boundary-ID periodic constraints
 			mesh_.get(), &boundary_.total_local_boundary,
 			args["boundary_conditions"]["periodic"], /*fe_space_id=*/-1);
+
+		if (degenerate_mesh_)
+			solve_data_.inversion_check_form->set_degenerate(degenerate_mesh_);
 
 		for (const auto &form : forms)
 			form->set_output_dir(output_path);

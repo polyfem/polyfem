@@ -904,11 +904,9 @@ namespace polyfem::varform
 			auxiliary_form_->add_block(mesh_interface_multiplier_ndof());
 		}
 
-		const solver::ElementInversionCheck check = args["solver"]["advanced"]["check_inversion"];
 		mesh_elastic_form_ = std::make_shared<solver::ElasticForm>(
 			mesh_displacement_space_.n_bases, *mesh_displacement_space_.bases, space_.geometry_basis_list(),
-			*mesh_elastic_assembler_, mesh_displacement_ass_vals_cache_, t, dt, mesh_->is_volume(),
-			args["solver"]["advanced"]["jacobian_threshold"], check);
+			*mesh_elastic_assembler_, mesh_displacement_ass_vals_cache_, t, dt, mesh_->is_volume());
 		auxiliary_form_->add(mesh_block, mesh_elastic_form_);
 
 		fluid_zero_rhs_ = Eigen::MatrixXd::Zero(primary_ndof(), 1);

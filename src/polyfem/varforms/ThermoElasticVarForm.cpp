@@ -741,8 +741,7 @@ namespace polyfem::varform
 
 		temperature_form_ = std::make_shared<solver::ElasticForm>(
 			temperature_space_.n_bases, *temperature_space_.bases, temperature_space_.geometry_basis_list(),
-			*temperature_assembler_, temperature_ass_vals_cache_, t, form_dt, mesh_->is_volume(),
-			/*jacobian_threshold=*/0.0, solver::ElementInversionCheck::Discrete);
+			*temperature_assembler_, temperature_ass_vals_cache_, t, form_dt, mesh_->is_volume());
 		stacked_form_->add(temperature_block, temperature_form_);
 
 		assert(thermoelastic_assembler_);

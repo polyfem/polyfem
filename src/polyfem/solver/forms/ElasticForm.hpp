@@ -6,7 +6,6 @@
 #include <polyfem/assembler/Assembler.hpp>
 #include <polyfem/assembler/AssemblyValsCache.hpp>
 
-#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/MatrixCache.hpp>
 #include <polyfem/utils/Types.hpp>
 
@@ -16,15 +15,36 @@
 
 namespace polyfem::solver
 {
+	/// @brief Strategy used to keep elements from inverting
+	/// (solver/advanced/check_inversion). The conservative strategies run in
+	/// solver::InversionCheckForm.
 	enum class ElementInversionCheck
 	{
+		/// @brief No geometric check: inversion is only noticed indirectly,
+		/// when the energy/gradient sampled at the quadrature points turns
+		/// non-finite. Cheap, but blind to inversion between sample points.
 		Discrete,
-		Conservative,
+		/// @brief Certify that each step the line search accepts is
+		/// inversion-free over the whole element (utils::is_valid); a step
+		/// that is not is rejected and the line search backtracks.
+		ConservativeStatic,
+		/// @brief Certify the whole segment between two configurations and
+		/// return the largest inversion-free step (utils::max_time_step).
+		/// Caps the step before the line search instead of testing a point.
+		ConservativeContinuous,
 	};
 	NLOHMANN_JSON_SERIALIZE_ENUM(
 		polyfem::solver::ElementInversionCheck,
 		{{ElementInversionCheck::Discrete, "Discrete"},
-		 {ElementInversionCheck::Conservative, "Conservative"}})
+		 {ElementInversionCheck::ConservativeStatic, "ConservativeStatic"},
+		 {ElementInversionCheck::ConservativeContinuous, "ConservativeContinuous"}})
+
+	/// @brief Does this strategy certify validity, rather than relying on
+	/// sampled quantities turning non-finite?
+	inline bool is_conservative(const ElementInversionCheck check)
+	{
+		return check != ElementInversionCheck::Discrete;
+	}
 
 	/// @brief Form of the elasticity potential and forces
 	class ElasticForm : public Form
@@ -40,10 +60,7 @@ namespace polyfem::solver
 					const assembler::Assembler &assembler,
 					assembler::AssemblyValsCache &ass_vals_cache,
 					const double t, const double dt,
-					const bool is_volume,
-					const double jacobian_threshold = 0.,
-					const ElementInversionCheck check_inversion = ElementInversionCheck::Discrete,
-					const unsigned conservative_max_iter = 100000);
+					const bool is_volume);
 
 		std::string name() const override { return "elastic"; }
 
@@ -75,10 +92,6 @@ namespace polyfem::solver
 		/// @return True if the step is allowed
 		bool is_step_valid(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
-		/// @brief Checks if the step is inversion free
-		/// @return True if the step is inversion free else false
-		bool is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
-
 		/// @brief Update time-dependent fields
 		/// @param t Current time
 		/// @param x Current solution at time t
@@ -87,12 +100,6 @@ namespace polyfem::solver
 			t_ = t;
 			x_prev_ = x;
 		}
-
-		/// @brief Determine the maximum step size allowable between the current and next solution
-		/// @param x0 Current solution (step size = 0)
-		/// @param x1 Next solution (step size = 1)
-		/// @return Maximum allowable step size
-		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
 	protected:
 		const int n_bases_;
@@ -105,9 +112,6 @@ namespace polyfem::solver
 	private:
 		assembler::AssemblyValsCache &ass_vals_cache_;
 		double t_;
-		const double jacobian_threshold_;
-		const ElementInversionCheck check_inversion_;
-		const unsigned conservative_max_iter_;
 		const double dt_;
 
 		StiffnessMatrix cached_stiffness_;                      ///< Cached stiffness matrix for linear elasticity
@@ -117,9 +121,5 @@ namespace polyfem::solver
 		void compute_cached_stiffness();
 
 		Eigen::VectorXd x_prev_;
-
-		/// @brief Rest positions of the control points (utils::rest_nodes),
-		/// computed once so every conservative check sees the same numbers.
-		Eigen::MatrixXd rest_nodes_;
 	};
 } // namespace polyfem::solver
