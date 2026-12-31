@@ -1072,7 +1072,8 @@ namespace polyfem::varform
 				solid_varform_->advance_for_embedding(
 					sol.middleRows(solid_displacement_offset(), solid_displacement_ndof()));
 			update_transient_form_weights();
-			fsi_problem_->update_quantities(t0 + (step + 1) * dt, sol);
+			if (step < time_steps) // prepare the next step
+				fsi_problem_->update_quantities(t0 + (step + 1) * dt, sol);
 			save_fsi_timestep(time, step, sol);
 			save_step_state(t0, dt, step, sol, time_integrator.get());
 			notify_time_step(step, time_steps, t0, dt);

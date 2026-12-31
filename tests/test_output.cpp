@@ -1,8 +1,21 @@
+////////////////////////////////////////////////////////////////////////////////
+#ifdef POLYFEM_WITH_PYTHON
+// See ExpressionValue.cpp for the NDEBUG workaround.
+#if defined(_MSC_VER) && !defined(NDEBUG) && !defined(PYBIND11_HANDLE_REF_DEBUG)
+#define POLYFEM_RESTORE_NDEBUG_AFTER_PYBIND11
+#define NDEBUG
+#endif
+#include <pybind11/embed.h>
+#ifdef POLYFEM_RESTORE_NDEBUG_AFTER_PYBIND11
+#undef NDEBUG
+#undef POLYFEM_RESTORE_NDEBUG_AFTER_PYBIND11
+#endif
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
-////////////////////////////////////////////////////////////////////////////////
 
 #include <polyfem/State.hpp>
 #include <polyfem/Common.hpp>
@@ -33,6 +46,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <regex>
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -421,7 +435,9 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 {
 	const std::string material = GENERATE("NeoHookean", "LinearElasticity");
 	const bool fail = GENERATE(false, true);
-	CAPTURE(material, fail);
+	// A program that embeds PolyFEM can hold Python's lock during the solve.
+	const bool holds_lock = GENERATE(false, true);
+	CAPTURE(material, fail, holds_lock);
 	const auto output_dir = test::unique_temp_path("polyfem_python_output_" + material + (fail ? "_failure" : ""));
 	std::filesystem::create_directories(output_dir);
 	const auto python_file = output_dir / "material.py";
@@ -430,9 +446,10 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 		REQUIRE(file.good());
 		file << "import threading\n"
 			 << "caller = threading.get_ident()\n"
-			 << "def value(x, y, z, t, index):\n"
-			 << "    if threading.get_ident() != caller:\n"
-			 << "        raise RuntimeError('material evaluated on output worker')\n";
+			 << "def value(x, y, z, t, index):\n";
+		if (holds_lock)
+			file << "    if threading.get_ident() != caller:\n"
+				 << "        raise RuntimeError('material evaluated on output worker')\n";
 		if (fail)
 			file << "    if t > 0.5:\n"
 				 << "        raise RuntimeError('material output failure')\n";
@@ -464,7 +481,10 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 	Eigen::MatrixXd solution(debug.n_bases * 2, 1);
 	for (int i = 0; i < solution.rows(); ++i)
 		solution(i) = 0.01 * std::sin(i * 0.37);
-	REQUIRE(utils::python_gil_held());
+	REQUIRE(!utils::python_gil_held());
+	std::optional<pybind11::gil_scoped_acquire> lock;
+	if (holds_lock)
+		lock.emplace();
 	state.set_max_threads(2);
 	std::string synchronous_vtu;
 	for (const bool asynchronous : {false, true})

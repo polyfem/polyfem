@@ -464,6 +464,18 @@ TEST_CASE("ResourceIO filesystem and HDF5 backends", "[hdf5][resource_io]")
 	CHECK(yaml.config == json{{"value", 17}});
 	CHECK(yaml.resources->read_string("resource.txt") == "resource contents");
 
+	{
+		std::ofstream out(directory / "nested" / "types.yaml");
+		out << "empty_list: []\nempty_object: {}\n"
+			   "quoted: \"1\"\nsingle: '2.5'\nletter: \"y\"\nword: 'true'\nblock: |-\n  3\ntagged: !!str 4\n"
+			   "integer: 1\nfloat: 2.5\nbool: true\ntext: abc\nlist: [1, \"1\"]\n";
+	}
+	CHECK(io::load_yaml_input(directory / "nested" / "types.yaml").config == R"({
+		"empty_list": [], "empty_object": {},
+		"quoted": "1", "single": "2.5", "letter": "y", "word": "true", "block": "3", "tagged": "4",
+		"integer": 1, "float": 2.5, "bool": true, "text": "abc", "list": [1, "1"]
+	})"_json);
+
 	const fs::path bundle = directory / "bundle.h5";
 	{
 		h5pp::File file(bundle.string(), h5pp::FileAccess::REPLACE);

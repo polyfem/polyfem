@@ -47,7 +47,8 @@ namespace polyfem
 			void set_num_threads(const int max_threads)
 			{
 				const unsigned int tmp = max_threads <= 0 ? std::numeric_limits<int>::max() : max_threads;
-				const unsigned int num_threads = std::min(tmp, std::thread::hardware_concurrency());
+				// hardware_concurrency() is 0 if the number of cores is unknown.
+				const unsigned int num_threads = std::min(tmp, std::max(1u, std::thread::hardware_concurrency()));
 
 				num_threads_ = num_threads;
 #if defined(POLYFEM_WITH_TBB) || defined(POLYFEM_WITH_CPP_THREADS)

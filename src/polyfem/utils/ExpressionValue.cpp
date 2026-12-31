@@ -92,6 +92,9 @@ namespace polyfem
 #else
 						guard_ = new py::scoped_interpreter();
 #endif
+						// Creating the interpreter leaves its lock with this thread. Release it: every
+						// use below acquires it again, and other threads evaluate expressions as well.
+						PyEval_SaveThread();
 					}
 				}
 
@@ -270,16 +273,20 @@ namespace polyfem
 				return;
 			}
 
+			std::string file_error; // why an existing file of this name is not a matrix
 			try
 			{
 				if (resources.exists(expr) && !resources.is_group(expr))
 				{
+					file_error = "unknown error";
 					mat_ = resources.read_matrix(expr);
 					return;
 				}
 			}
-			catch (const std::exception &)
+			catch (const std::exception &e)
 			{
+				if (!file_error.empty())
+					file_error = e.what();
 			}
 
 			expr_ = expr;
@@ -306,6 +313,8 @@ namespace polyfem
 
 			int err;
 			te_expr *tmp = te_compile(expr.c_str(), vars.data(), vars.size(), &err);
+			if (!tmp && !file_error.empty())
+				log_and_throw_error("Unable to read a matrix from the file '{}': {}", expr, file_error);
 			if (!tmp)
 			{
 				logger().error("Unable to parse: {}", expr);

@@ -6,6 +6,7 @@
 
 #include <Eigen/Dense>
 
+#include <spdlog/details/periodic_worker.h>
 #include <spdlog/spdlog.h>
 
 #include <functional>
@@ -99,6 +100,8 @@ namespace polyfem
 		/// logger sink to stdout
 		spdlog::sink_ptr console_sink_ = nullptr;
 		spdlog::sink_ptr file_sink_ = nullptr;
+		/// writes the buffered messages to the log file every few seconds
+		std::unique_ptr<spdlog::details::periodic_worker> file_flusher_;
 
 	public:
 		/// solves the problem, call other methods

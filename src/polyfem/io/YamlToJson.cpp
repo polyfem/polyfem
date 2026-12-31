@@ -17,6 +17,10 @@ namespace polyfem::io
 			bool b;
 			std::string s;
 
+			// Quoted scalars and block scalars have the tag "!": they are strings whatever they contain.
+			if (node.Tag() == "!" || node.Tag() == "tag:yaml.org,2002:str")
+				return node.Scalar();
+
 			// handle special bool values in YAML: y, yes, on, n, no, off
 			if (YAML::convert<std::string>::decode(node, s) && s == "y")
 				log_and_throw_error("ambiguous yaml value: {} could be bool or string", s);
@@ -45,10 +49,12 @@ namespace polyfem::io
 			case YAML::NodeType::Scalar:
 				return parse_scalar(root);
 			case YAML::NodeType::Sequence:
+				j = nlohmann::json::array();
 				for (auto &&node : root)
 					j.emplace_back(yaml_to_json(node));
 				break;
 			case YAML::NodeType::Map:
+				j = nlohmann::json::object();
 				for (auto &&it : root)
 					j[it.first.as<std::string>()] = yaml_to_json(it.second);
 				break;

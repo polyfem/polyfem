@@ -267,4 +267,22 @@ namespace polyfem::io
 	{
 		return mesh::MeshLoader(*io_).load_fem(path, non_conforming);
 	}
+
+	json continuation_config(const CheckpointReader &checkpoint, const json &input)
+	{
+		std::string ignored;
+		for (const auto &[key, value] : input.items())
+			if (key != "input" && key != "root_path")
+				ignored += (ignored.empty() ? "" : ", ") + key;
+		if (!ignored.empty())
+			logger().warn(
+				"The simulation continues with the settings stored in the checkpoint {}; ignoring in the input: {}.",
+				checkpoint.path().string(), ignored);
+
+		json config = checkpoint.config();
+		const auto reorder = "/input/checkpoint/reorder"_json_pointer;
+		config["/input/checkpoint/path"_json_pointer] = "";
+		config[reorder] = input.contains(reorder) && input.at(reorder).get<bool>();
+		return config;
+	}
 } // namespace polyfem::io

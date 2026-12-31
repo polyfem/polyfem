@@ -50,9 +50,9 @@ namespace spdlog::level
 		 {spdlog::level::level_enum::debug, 1},
 		 {spdlog::level::level_enum::info, 2},
 		 {spdlog::level::level_enum::warn, 3},
-		 {spdlog::level::level_enum::err, 3},
-		 {spdlog::level::level_enum::critical, 4},
-		 {spdlog::level::level_enum::off, 5}})
+		 {spdlog::level::level_enum::err, 4},
+		 {spdlog::level::level_enum::critical, 5},
+		 {spdlog::level::level_enum::off, 6}})
 }
 
 namespace polyfem
@@ -381,6 +381,9 @@ namespace polyfem
 		const bool is_quiet)
 	{
 		std::vector<spdlog::sink_ptr> sinks;
+		console_sink_ = nullptr;
+		file_sink_ = nullptr;
+		file_flusher_ = nullptr;
 
 		if (!is_quiet)
 		{
@@ -394,15 +397,20 @@ namespace polyfem
 			// Set the file sink separately from the console so it can save all messages
 			file_sink_->set_level(file_log_level);
 			sinks.push_back(file_sink_);
+			// spdlog::flush_every only reaches registered loggers, which ours is not.
+			file_flusher_ = std::make_unique<spdlog::details::periodic_worker>(
+				[sink = file_sink_] { sink->flush(); }, std::chrono::seconds(3));
 		}
 
 		init_logger(sinks, log_level);
-		spdlog::flush_every(std::chrono::seconds(3));
 	}
 
 	void OptState::init_logger(std::ostream &os, const spdlog::level::level_enum log_level)
 	{
 		std::vector<spdlog::sink_ptr> sinks;
+		console_sink_ = nullptr;
+		file_sink_ = nullptr;
+		file_flusher_ = nullptr;
 		sinks.emplace_back(std::make_shared<spdlog::sinks::ostream_sink_mt>(os, false));
 		init_logger(sinks, log_level);
 	}
@@ -415,14 +423,17 @@ namespace polyfem
 
 		// Set the logger at the lowest level, so all messages are passed to the sinks
 		adjoint_logger().set_level(spdlog::level::trace);
+		// An error often ends the program: write it to the log file right away.
+		adjoint_logger().flush_on(spdlog::level::err);
 		set_log_level(log_level);
 	}
 
 	void OptState::set_log_level(const spdlog::level::level_enum log_level)
 	{
-		adjoint_logger().set_level(log_level);
 		if (console_sink_)
-			console_sink_->set_level(log_level); // Shared by all loggers
+			console_sink_->set_level(log_level);
+		else if (!file_sink_) // the file has its own level
+			adjoint_logger().set_level(log_level);
 	}
 
 	void OptState::init(const json &p_args_in, const bool strict_validation)
@@ -491,6 +502,9 @@ namespace polyfem
 			json cur_args = state_args[i];
 			if (!args["output"]["log"].empty())
 				cur_args["output"]["log"].merge_patch(args["output"]["log"]);
+			// The simulations fall back to an available linear solver if the optimization does.
+			if (args["solver"]["linear"]["enable_overwrite_solver"].get<bool>())
+				cur_args["/solver/linear/enable_overwrite_solver"_json_pointer] = true;
 			varforms.push_back(from_json::build_differentiable_varform(cur_args, *state_resources.at(i), threads));
 		}
 

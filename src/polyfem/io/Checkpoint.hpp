@@ -93,4 +93,9 @@ namespace polyfem::io
 		json config_;
 		CheckpointMetadata metadata_;
 	};
+
+	/// The configuration that continues a checkpoint named in an input file (/input/checkpoint/path).
+	/// It comes from the checkpoint; of the input only /input/checkpoint/reorder has an effect,
+	/// and other settings in it are reported with a warning.
+	json continuation_config(const CheckpointReader &checkpoint, const json &input);
 } // namespace polyfem::io

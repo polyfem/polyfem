@@ -1222,7 +1222,8 @@ namespace polyfem::varform
 				split_solution(sol, velocity, pressure);
 				time_integrator->update_quantities(velocity.col(0));
 				update_transient_form_weights();
-				nl_problem_->update_quantities(t0 + (step + 1) * dt, sol);
+				if (step < time_steps) // prepare the next step
+					nl_problem_->update_quantities(t0 + (step + 1) * dt, sol);
 
 				save_timestep(time, step, t0, dt, sol);
 				save_step_state(t0, dt, step, sol, time_integrator.get());

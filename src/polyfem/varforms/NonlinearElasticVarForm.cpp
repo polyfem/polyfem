@@ -987,10 +987,12 @@ namespace polyfem::varform
 				if (solve_data_.time_integrator)
 					solve_data_.time_integrator->update_quantities(sol);
 
-				solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, sol);
-
 				solve_data_.update_dt();
-				solve_data_.update_barrier_stiffness(sol);
+				if (t < time_steps) // prepare the next step
+				{
+					solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, sol);
+					solve_data_.update_barrier_stiffness(sol);
+				}
 			}
 
 			logger().info("{}/{}  t={}", t, time_steps, t0 + dt * t);

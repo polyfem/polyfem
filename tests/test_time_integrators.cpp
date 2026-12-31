@@ -41,12 +41,13 @@ TEST_CASE("time integrator", "[time_integrator]")
 	}
 	SECTION("BDF")
 	{
-		time_integrator = std::make_shared<ImplicitNewmark>();
+		time_integrator = std::make_shared<BDF>();
 		params = R"({
 	        "steps": 2
 	    })"_json;
 	}
 
+	time_integrator->set_parameters(params);
 	time_integrator->init(x_prev, v_prev, a_prev, dt);
 
 	CHECK(time_integrator->dt() == dt);
@@ -149,6 +150,73 @@ TEST_CASE("first order BDF", "[time_integrator]")
 	time_integrator.update_quantities(x);
 	CHECK((time_integrator.x_prev() - x).norm() < 1e-12);
 	CHECK(time_integrator.a_prev().norm() < 1e-12);
+}
+
+TEST_CASE("BDF velocity derivatives", "[time_integrator]")
+{
+	const int order = GENERATE(1, 2, 3, 4, 5, 6);
+	const auto dynamic_order = GENERATE(
+		ImplicitTimeIntegrator::DynamicOrder::First, ImplicitTimeIntegrator::DynamicOrder::Second);
+	const double dt = 0.1;
+	const int n = 3;
+	CAPTURE(order, int(dynamic_order));
+
+	// Velocity at x with the given previous solutions, newest first.
+	const auto velocity = [&](const std::vector<Eigen::VectorXd> &history, const Eigen::VectorXd &x) -> Eigen::VectorXd {
+		Eigen::MatrixXd x_prevs(n, history.size());
+		for (int i = 0; i < history.size(); ++i)
+			x_prevs.col(i) = history[i];
+		const Eigen::MatrixXd zero = Eigen::MatrixXd::Zero(n, history.size());
+		BDF integrator(order, dynamic_order);
+		integrator.init(x_prevs, zero, zero, dt);
+		return integrator.compute_velocity(x);
+	};
+
+	std::vector<Eigen::VectorXd> history = {Eigen::VectorXd::LinSpaced(n, 1, 2)};
+	BDF integrator(order, dynamic_order);
+	integrator.init(history[0], Eigen::VectorXd::Zero(n), Eigen::VectorXd::Zero(n), dt);
+
+	// The history grows to its full length and then stays there.
+	for (int step = 0; step < order + 2; ++step)
+	{
+		CAPTURE(step);
+		REQUIRE(integrator.steps() == std::min(step + 1, order));
+		REQUIRE(history.size() == integrator.steps());
+
+		const Eigen::VectorXd x = Eigen::VectorXd::LinSpaced(n, 3, 4 + step);
+		CHECK((velocity(history, x) - integrator.compute_velocity(x)).norm() < 1e-10);
+
+		// The velocity is linear in all solutions, so the step can be large.
+		const Eigen::VectorXd h = Eigen::VectorXd::Constant(n, 0.5);
+		double sum = 0;
+		for (int i = 0; i <= integrator.steps(); ++i)
+		{
+			CAPTURE(i);
+			std::vector<Eigen::VectorXd> plus = history, minus = history;
+			Eigen::VectorXd x_plus = x, x_minus = x;
+			(i == 0 ? x_plus : plus[i - 1]) += h;
+			(i == 0 ? x_minus : minus[i - 1]) -= h;
+			const Eigen::VectorXd expected = velocity(plus, x_plus) - velocity(minus, x_minus);
+
+			CHECK((Eigen::VectorXd::Constant(n, integrator.dv_dx(i)) - expected).norm() < 1e-9 / dt);
+			sum += integrator.dv_dx(i);
+		}
+		CHECK(std::abs(sum) < 1e-10 / dt); // no velocity if all solutions are the same
+		CHECK(integrator.dv_dx(integrator.steps() + 1) == 0);
+
+		integrator.update_quantities(x);
+		history.insert(history.begin(), x);
+		if (history.size() > order)
+			history.pop_back();
+	}
+}
+
+TEST_CASE("Newmark parameters", "[time_integrator]")
+{
+	ImplicitNewmark integrator;
+	CHECK_NOTHROW(integrator.set_parameters(R"({"gamma": 0.5, "beta": 0.25})"_json));
+	CHECK_THROWS(integrator.set_parameters(R"({"gamma": 0.5, "beta": 0})"_json));
+	CHECK_THROWS(integrator.set_parameters(R"({"gamma": 0, "beta": 0.25})"_json));
 }
 
 TEST_CASE("time integrator factories", "[time_integrator]")

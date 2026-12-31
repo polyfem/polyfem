@@ -487,6 +487,26 @@ namespace polyfem::solver
 		{
 			const bool use_adaptive_barrier_stiffness = !barrier_stiffness.is_number();
 
+			const auto check_positive = [](const std::string &option, const double value) {
+				if (!(value > 0))
+					log_and_throw_error("{} must be positive (is {}).", option, value);
+			};
+			check_positive("/contact/dhat", dhat);
+			if (use_adaptive_barrier_stiffness)
+				check_positive("/solver/contact/initial_barrier_stiffness", initial_barrier_stiffness);
+			else
+				check_positive("/solver/contact/barrier_stiffness", barrier_stiffness.get<double>());
+			if (friction_coefficient != 0)
+				check_positive("/contact/epsv", epsv);
+			if (adhesion_enabled)
+			{
+				check_positive("/contact/adhesion/dhat_p", dhat_p);
+				if (!(dhat_a > dhat_p))
+					log_and_throw_error("/contact/adhesion/dhat_a must be larger than dhat_p (dhat_a={}, dhat_p={}).", dhat_a, dhat_p);
+				if (tangential_adhesion_coefficient != 0)
+					check_positive("/contact/adhesion/epsa", epsa);
+			}
+
 			if (periodic_contact)
 			{
 				periodic_contact_form = std::make_shared<PeriodicContactForm>(
@@ -501,8 +521,6 @@ namespace polyfem::solver
 				}
 				else
 				{
-					assert(barrier_stiffness.is_number());
-					assert(barrier_stiffness.get<double>() > 0);
 					periodic_contact_form->set_barrier_stiffness(barrier_stiffness);
 					// logger().debug("Using fixed barrier stiffness of {}", contact_form->barrier_stiffness());
 				}
@@ -539,8 +557,6 @@ namespace polyfem::solver
 				}
 				else
 				{
-					assert(barrier_stiffness.is_number());
-					assert(barrier_stiffness.get<double>() > 0);
 					contact_form->set_barrier_stiffness(barrier_stiffness);
 					// logger().debug("Using fixed barrier stiffness of {}", contact_form->barrier_stiffness());
 				}

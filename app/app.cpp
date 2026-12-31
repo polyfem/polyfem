@@ -6,7 +6,10 @@
 #include <SDL3/SDL.h>
 #include <tinyfiledialogs.h>
 
+#include <atomic>
+#include <cstdlib>
 #include <iostream>
+#include <mutex>
 #include <optional>
 #include <thread>
 #include <exception>
@@ -57,6 +60,13 @@ std::string openFileName(const std::string &defaultPath,
 	}
 }
 
+// Shows the messages of the logger in the window; its other outputs stay as they are.
+void add_sink(spdlog::logger &logger, const spdlog::sink_ptr &sink)
+{
+	logger.sinks().push_back(sink);
+	logger.set_level(spdlog::level::trace); // every sink has its own level
+}
+
 int run_varform_polyfem(std::shared_ptr<State> state)
 {
 	try
@@ -80,11 +90,12 @@ int run_varform_polyfem(std::shared_ptr<State> state)
 }
 
 #ifdef POLYFEM_WITH_OPTIMIZATION
-int run_opt(std::shared_ptr<OptState> opt_state)
+int run_opt(std::shared_ptr<OptState> opt_state, const spdlog::sink_ptr &sink)
 {
 	try
 	{
 		opt_state->create_varforms(opt_state->args["solver"]["max_threads"].get<int>());
+		add_sink(logger(), sink); // the simulations have set up a new logger
 		opt_state->init_variables();
 		opt_state->create_problem();
 
@@ -111,6 +122,7 @@ int run_opt(std::shared_ptr<OptState> opt_state)
 void display_log(
 	bool is_opt,
 	const std::string &title,
+	std::mutex &log_mutex,
 	const std::vector<std::string> &nlogs,
 	const std::vector<std::string> &adj_logs,
 	int r, int g, int b)
@@ -130,11 +142,14 @@ void display_log(
 			show_opt_logs = true;
 	}
 
-	const std::vector<std::string> logs =
+	const std::vector<std::string> &logs =
 		(is_opt && show_opt_logs) ? adj_logs : nlogs;
 	ImGui::BeginChild("Scrolling");
-	for (const auto &log : logs)
-		ImGui::Text("%s", log.c_str());
+	{
+		std::lock_guard<std::mutex> lock(log_mutex);
+		for (const auto &log : logs)
+			ImGui::Text("%s", log.c_str());
+	}
 	ImGui::EndChild();
 	ImGui::End();
 }
@@ -204,6 +219,7 @@ int main(int argc, char **argv)
 
 	ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
+	std::mutex log_mutex; // the simulation writes the messages from its own thread
 	std::vector<std::string> info;
 	std::vector<std::string> warning;
 	std::vector<std::string> debug;
@@ -217,6 +233,7 @@ int main(int argc, char **argv)
 	std::vector<std::string> opt_trace;
 
 	auto clear_logs = [&]() {
+		std::lock_guard<std::mutex> lock(log_mutex);
 		info.clear();
 		warning.clear();
 		debug.clear();
@@ -231,7 +248,8 @@ int main(int argc, char **argv)
 	};
 
 	auto callback_sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
-		[&info, &warning, &debug, &error, &trace](const spdlog::details::log_msg &msg) {
+		[&log_mutex, &info, &warning, &debug, &error, &trace](const spdlog::details::log_msg &msg) {
+			std::lock_guard<std::mutex> lock(log_mutex);
 			time_t time = std::chrono::system_clock::to_time_t(msg.time);
 			const auto str = fmt::format("[{}] {}",
 										 fmt::streamed(std::put_time(std::localtime(&time), "%F %T")), msg.payload);
@@ -247,6 +265,7 @@ int main(int argc, char **argv)
 				debug.push_back(str);
 				break;
 			case spdlog::level::err:
+			case spdlog::level::critical:
 				error.push_back(str);
 				break;
 			case spdlog::level::trace:
@@ -258,7 +277,8 @@ int main(int argc, char **argv)
 		});
 
 	auto opt_callback_sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
-		[&opt_info, &opt_warning, &opt_debug, &opt_error, &opt_trace](const spdlog::details::log_msg &msg) {
+		[&log_mutex, &opt_info, &opt_warning, &opt_debug, &opt_error, &opt_trace](const spdlog::details::log_msg &msg) {
+			std::lock_guard<std::mutex> lock(log_mutex);
 			time_t time = std::chrono::system_clock::to_time_t(msg.time);
 			const auto str = fmt::format("[{}] {}",
 										 fmt::streamed(std::put_time(std::localtime(&time), "%F %T")), msg.payload);
@@ -274,6 +294,7 @@ int main(int argc, char **argv)
 				opt_debug.push_back(str);
 				break;
 			case spdlog::level::err:
+			case spdlog::level::critical:
 				opt_error.push_back(str);
 				break;
 			case spdlog::level::trace:
@@ -293,7 +314,8 @@ int main(int argc, char **argv)
 #ifdef POLYFEM_WITH_OPTIMIZATION
 	std::shared_ptr<OptState> opt_state;
 #endif
-	std::shared_ptr<std::thread> worker;
+	std::thread worker;
+	std::atomic<bool> finished = false; // set by the worker at its end
 
 	// Main loop
 	bool done = false;
@@ -323,8 +345,20 @@ int main(int argc, char **argv)
 		output_dir = in_args["/output/directory"_json_pointer].get<std::string>();
 	};
 
-	int t = 0, time_steps = 0;
-	double tt = 0.0, tend = 0.0;
+	// written by the worker
+	std::atomic<int> t = 0, time_steps = 0;
+	std::atomic<double> tt = 0.0, tend = 0.0;
+
+	const auto start_worker = [&](auto &&function) {
+		t = time_steps = 0;
+		tt = tend = 0;
+		finished = false;
+		worker = std::thread([&finished, function] {
+			function();
+			finished = true;
+		});
+		running = true;
+	};
 
 	static const char *log_levels[] = {
 		"Trace",
@@ -356,10 +390,10 @@ int main(int argc, char **argv)
 			continue;
 		}
 
-		if (running && worker && !worker->joinable())
+		if (running && finished)
 		{
+			worker.join();
 			running = false;
-			// is_opt = false;
 		}
 
 		// Start the Dear ImGui frame
@@ -425,7 +459,8 @@ int main(int argc, char **argv)
 				ImGui::BeginDisabled(!input_loaded);
 				if (ImGui::Button("Run"))
 				{
-					running = false;
+					callback_sink->set_level(static_cast<spdlog::level::level_enum>(log_level));
+					opt_callback_sink->set_level(static_cast<spdlog::level::level_enum>(opt_log_level));
 					is_opt = false;
 					try
 					{
@@ -447,25 +482,15 @@ int main(int argc, char **argv)
 							// 		tend = tendin;
 							// 	};
 
-							set_logger(std::make_shared<spdlog::logger>(logger));
-							set_adjoint_logger(std::make_shared<spdlog::logger>(opt_logger));
+							// init sets up a new logger
+							add_sink(polyfem::adjoint_logger(), opt_callback_sink);
 
-							polyfem::logger().set_level(static_cast<spdlog::level::level_enum>(log_level));
-							polyfem::adjoint_logger().set_level(static_cast<spdlog::level::level_enum>(log_level));
-
-							running = true;
 							is_opt = true;
-
-							worker = std::make_shared<std::thread>(run_opt, opt_state);
-							worker->detach();
+							start_worker([opt_state, callback_sink] { run_opt(opt_state, callback_sink); });
 #endif
 						}
 						else
 						{
-							set_logger(std::make_shared<spdlog::logger>(logger));
-							polyfem::logger().set_level(static_cast<spdlog::level::level_enum>(log_level));
-							running = true;
-
 							const auto callback =
 								[&t, &time_steps, &tt, &tend](int tin, int time_stepsin, double ttin, double tendin) {
 									t = tin;
@@ -484,25 +509,19 @@ int main(int argc, char **argv)
 																	   ? std::filesystem::path(checkpoint_path)
 																	   : input_resources->host_directory() / checkpoint_path;
 								checkpoint.emplace(path.lexically_normal());
-								json continuation = checkpoint->config();
-								continuation["input"]["checkpoint"]["path"] = "";
-								continuation["input"]["checkpoint"]["reorder"] =
-									in_args.contains("/input/checkpoint/reorder"_json_pointer)
-										? in_args["/input/checkpoint/reorder"_json_pointer].get<bool>()
-										: false;
+								const json continuation = io::continuation_config(*checkpoint, in_args);
 								state = std::make_shared<State>();
 								state->init(continuation, *checkpoint, true);
-								state->time_callback = callback;
-								worker = std::make_shared<std::thread>(run_varform_polyfem, state);
 							}
 							else
 							{
 								state = std::make_shared<State>();
 								state->init(in_args, *input_resources, true);
-								state->time_callback = callback;
-								worker = std::make_shared<std::thread>(run_varform_polyfem, state);
 							}
-							worker->detach();
+							state->time_callback = callback;
+							// init sets up a new logger
+							add_sink(polyfem::logger(), callback_sink);
+							start_worker([state] { run_varform_polyfem(state); });
 						}
 					}
 					catch (const std::exception &e)
@@ -523,37 +542,41 @@ int main(int argc, char **argv)
 				{
 					ImGui::Text("Running...");
 				}
-				ImGui::ProgressBar(float(t) / float(time_steps), ImVec2(-1, 0), fmt::format("{}/{}, {:.2}s/{:.2}s", t, time_steps, tt, tend).c_str());
+				const int n_steps = time_steps;
+				ImGui::ProgressBar(
+					n_steps > 0 ? float(t) / float(n_steps) : 0.f, ImVec2(-1, 0),
+					fmt::format("{}/{}, {:.2}s/{:.2}s", t.load(), n_steps, tt.load(), tend.load()).c_str());
+
+				// In the window that opens it: the name of a popup is relative to the window.
+				if (ImGui::BeginPopupModal("Error"))
+				{
+					ImGui::Text("%s", error_msg.c_str());
+					if (ImGui::Button("Close"))
+						ImGui::CloseCurrentPopup();
+					ImGui::EndPopup();
+				}
 			}
 			ImGui::End();
 
-			if (ImGui::BeginPopupModal("Error"))
-			{
-				ImGui::Text("%s", error_msg.c_str());
-				if (ImGui::Button("Close"))
-					ImGui::CloseCurrentPopup();
-				ImGui::EndPopup();
-			}
-
 			ImGui::SetNextWindowSize(ImVec2(width / 2, height * 3. / 8));
 			ImGui::SetNextWindowPos(ImVec2(0, height / 4));
-			display_log(is_opt, "Info", info, opt_info, 39, 174, 96);
+			display_log(is_opt, "Info", log_mutex, info, opt_info, 39, 174, 96);
 
 			ImGui::SetNextWindowSize(ImVec2(width / 2, height * 3. / 8));
 			ImGui::SetNextWindowPos(ImVec2(width / 2, height / 4));
-			display_log(is_opt, "Warning", warning, opt_warning, 230, 126, 34);
+			display_log(is_opt, "Warning", log_mutex, warning, opt_warning, 230, 126, 34);
 
 			ImGui::SetNextWindowSize(ImVec2(width / 2, height * 3. / 8));
 			ImGui::SetNextWindowPos(ImVec2(0, height / 4 + height * 3. / 8));
-			display_log(is_opt, "Error", error, opt_error, 192, 57, 43);
+			display_log(is_opt, "Error", log_mutex, error, opt_error, 192, 57, 43);
 
 			ImGui::SetNextWindowSize(ImVec2(width / 2, height * 3. / 16));
 			ImGui::SetNextWindowPos(ImVec2(width / 2, height / 4 + height * 3. / 8));
-			display_log(is_opt, "Debug", debug, opt_debug, 52, 152, 219);
+			display_log(is_opt, "Debug", log_mutex, debug, opt_debug, 52, 152, 219);
 
 			ImGui::SetNextWindowSize(ImVec2(width / 2, height * 3. / 16));
 			ImGui::SetNextWindowPos(ImVec2(width / 2, height / 4 + height * 3. / 8 + height * 3. / 16));
-			display_log(is_opt, "Trace", trace, opt_trace, 155, 89, 182);
+			display_log(is_opt, "Trace", log_mutex, trace, opt_trace, 155, 89, 182);
 		}
 
 		// Rendering
@@ -590,6 +613,17 @@ int main(int argc, char **argv)
 
 		// Submit the command buffer
 		SDL_SubmitGPUCommandBuffer(command_buffer);
+	}
+
+	if (worker.joinable())
+	{
+		if (!finished)
+		{
+			// Closing the window ends the simulation, which cannot be interrupted.
+			polyfem::logger().flush();
+			std::_Exit(EXIT_SUCCESS);
+		}
+		worker.join();
 	}
 
 	// Cleanup

@@ -1027,8 +1027,11 @@ namespace polyfem::varform
 				solve_data_.time_integrator->update_quantities(displacement);
 				temperature_time_integrator_->update_quantities(temperature);
 				update_transient_form_weights();
-				solve_data_.update_barrier_stiffness(displacement);
-				solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, sol);
+				if (t < time_steps) // prepare the next step
+				{
+					solve_data_.update_barrier_stiffness(displacement);
+					solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, sol);
+				}
 
 				logger().info("{}/{}  t={}", t, time_steps, time);
 				notify_time_step(t, time_steps, t0, dt);

@@ -33,10 +33,12 @@
 
 #include <igl/Timer.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 namespace spdlog::level
@@ -54,9 +56,9 @@ namespace spdlog::level
 		 {spdlog::level::level_enum::debug, 1},
 		 {spdlog::level::level_enum::info, 2},
 		 {spdlog::level::level_enum::warn, 3},
-		 {spdlog::level::level_enum::err, 3},
-		 {spdlog::level::level_enum::critical, 4},
-		 {spdlog::level::level_enum::off, 5}})
+		 {spdlog::level::level_enum::err, 4},
+		 {spdlog::level::level_enum::critical, 5},
+		 {spdlog::level::level_enum::off, 6}})
 }
 
 namespace polyfem
@@ -111,6 +113,12 @@ namespace polyfem
 			return args["contact"]["enabled"];
 		}
 
+		void check_dt(const double dt)
+		{
+			if (!(dt > 0))
+				log_and_throw_error("The time step size must be positive (dt={}).", dt);
+		}
+
 		void init_time(json &args, Units &units)
 		{
 			if (!is_param_valid(args, "time"))
@@ -133,13 +141,19 @@ namespace polyfem
 				if (is_param_valid(args["time"], "tend"))
 				{
 					tend = Units::convert(args["time"]["tend"], units.time());
-					assert(tend > t0);
+					if (!(tend > t0))
+						log_and_throw_error("The final time must be larger than the initial time (t0={}, tend={}).", t0, tend);
 					if (is_param_valid(args["time"], "dt"))
 					{
 						dt = Units::convert(args["time"]["dt"], units.time());
-						assert(dt > 0);
-						time_steps = int(std::ceil((tend - t0) / dt));
-						assert(time_steps > 0);
+						check_dt(dt);
+						// The quotient of two decimal numbers can be a rounding error above an integer,
+						// for example 0.07 / 0.01: that must not add a step.
+						const double steps = (tend - t0) / dt;
+						const double rounded_steps = std::max(1.0, std::ceil(steps - 1e-9 * std::max(1.0, steps)));
+						if (rounded_steps > std::numeric_limits<int>::max())
+							log_and_throw_error("Too many time steps ({}), increase dt.", rounded_steps);
+						time_steps = int(rounded_steps);
 					}
 					else if (is_param_valid(args["time"], "time_steps"))
 					{
@@ -147,7 +161,6 @@ namespace polyfem
 						if (time_steps <= 0)
 							log_and_throw_error("A positive number of time steps is required to infer dt from tend.");
 						dt = (tend - t0) / time_steps;
-						assert(dt > 0);
 					}
 					else
 					{
@@ -159,7 +172,7 @@ namespace polyfem
 					assert(is_param_valid(args["time"], "time_steps"));
 
 					dt = Units::convert(args["time"]["dt"], units.time());
-					assert(dt > 0);
+					check_dt(dt);
 
 					time_steps = args["time"]["time_steps"];
 					// A completed checkpoint has a known dt and zero remaining steps.
@@ -178,6 +191,9 @@ namespace polyfem
 				tend = Units::convert(args["time"]["tend"], units.time());
 				dt = Units::convert(args["time"]["dt"], units.time());
 				time_steps = args["time"]["time_steps"];
+				check_dt(dt);
+				if (time_steps < 0)
+					log_and_throw_error("The number of time steps cannot be negative.");
 
 				if (std::abs(t0 + dt * time_steps - tend) > 1e-12)
 					log_and_throw_error("Exactly two of (tend, dt, time_steps) must be specified");
@@ -202,6 +218,9 @@ namespace polyfem
 		const bool is_quiet)
 	{
 		std::vector<spdlog::sink_ptr> sinks;
+		console_sink_ = nullptr;
+		file_sink_ = nullptr;
+		file_flusher_ = nullptr;
 
 		if (!is_quiet)
 		{
@@ -214,15 +233,20 @@ namespace polyfem
 			file_sink_ = std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_file, /*truncate=*/true);
 			file_sink_->set_level(file_log_level);
 			sinks.push_back(file_sink_);
+			// spdlog::flush_every only reaches registered loggers, which ours is not.
+			file_flusher_ = std::make_unique<spdlog::details::periodic_worker>(
+				[sink = file_sink_] { sink->flush(); }, std::chrono::seconds(3));
 		}
 
 		init_logger(sinks, log_level);
-		spdlog::flush_every(std::chrono::seconds(3));
 	}
 
 	void State::init_logger(std::ostream &os, const spdlog::level::level_enum log_level)
 	{
 		std::vector<spdlog::sink_ptr> sinks;
+		console_sink_ = nullptr;
+		file_sink_ = nullptr;
+		file_flusher_ = nullptr;
 		sinks.emplace_back(std::make_shared<spdlog::sinks::ostream_sink_mt>(os, false));
 		init_logger(sinks, log_level);
 	}
@@ -238,6 +262,10 @@ namespace polyfem
 		logger().set_level(spdlog::level::trace);
 		ipc::logger().set_level(spdlog::level::trace);
 
+		// An error often ends the program: write it to the log file right away.
+		logger().flush_on(spdlog::level::err);
+		ipc::logger().flush_on(spdlog::level::err);
+
 		set_log_level(log_level);
 	}
 
@@ -248,7 +276,7 @@ namespace polyfem
 		{
 			console_sink_->set_level(log_level);
 		}
-		else
+		else if (!file_sink_) // the file has its own level
 		{
 			logger().set_level(log_level);
 			ipc::logger().set_level(log_level);

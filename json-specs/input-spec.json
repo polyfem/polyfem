@@ -3052,7 +3052,7 @@
         "pointer": "/input/checkpoint/path",
         "default": "",
         "type": "file",
-        "doc": "Self-contained HDF5 checkpoint."
+        "doc": "Self-contained HDF5 checkpoint to continue from. The simulation uses the settings that are stored in the checkpoint; of this input, only reorder has an effect. Command line options are applied."
     },
     {
         "pointer": "/input/checkpoint/reorder",

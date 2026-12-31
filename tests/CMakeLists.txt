@@ -115,3 +115,8 @@ catch_discover_tests(unit_tests ADD_TAGS_AS_LABELS EXTRA_ARGS --rng-seed 1)
 
 add_test(NAME package_json_hdf5
   COMMAND "${POLYFEM_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_package_json_hdf5.py")
+
+if(TARGET PolyFEM_bin)
+  add_test(NAME command_line
+    COMMAND "${POLYFEM_TEST_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_command_line.py" "$<TARGET_FILE:PolyFEM_bin>")
+endif()

@@ -15,6 +15,9 @@ namespace polyfem::time_integrator
 	{
 		gamma_ = params.at("gamma");
 		beta_ = params.at("beta");
+		// The velocity and the acceleration divide by both.
+		if (!(gamma_ > 0) || !(beta_ > 0))
+			log_and_throw_error("ImplicitNewmark needs gamma > 0 and beta > 0 (gamma={}, beta={}).", gamma_, beta_);
 	}
 
 	void ImplicitNewmark::update_quantities(const Eigen::VectorXd &x)
