@@ -184,6 +184,18 @@ namespace polyfem::utils
 #ifdef POLYFEM_WITH_MISO
 	namespace
 	{
+		// Every element is checked as a map of this order, which contains the lower ones.
+		int max_order(const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases)
+		{
+			// Bases at the interface of two orders have no order of their own: look at all of them.
+			int order = 1;
+			for (const auto *list : {&bases, &gbases})
+				for (const basis::ElementBases &element : *list)
+					for (const basis::Basis &b : element.bases)
+						order = std::max(order, b.order());
+			return order;
+		}
+
 		void build_tree(Tree &tree, const std::vector<unsigned> &path, unsigned n_spatial)
 		{
 			// Space-time child i maps to spatial child i/2 (even=lower t, odd=upper t).
@@ -215,10 +227,10 @@ namespace polyfem::utils
 #ifdef POLYFEM_WITH_MISO
 		// The interval arithmetic needs upward rounding; the caller's mode comes back at the end.
 		tight::roundUpward([&] {
-			const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
-			const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
+			const int order = max_order(bases, gbases);
 			const Eigen::MatrixXd cp = extract_nodes(dim, bases, gbases, u, order);
 			const int n_elem = static_cast<int>(bases.size());
+			const int n_per = cp.rows() / n_elem;
 
 			auto run_solve = [&](auto problem, int e) {
 				Parameters params;
@@ -295,10 +307,10 @@ namespace polyfem::utils
 #ifdef POLYFEM_WITH_MISO
 		// The interval arithmetic needs upward rounding; the caller's mode comes back at the end.
 		return tight::roundUpward([&]() -> std::tuple<bool, int, Tree> {
-			const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
-			const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
+			const int order = max_order(bases, gbases);
 			const Eigen::MatrixXd cp = extract_nodes(dim, bases, gbases, u, order);
 			const int n_elem = static_cast<int>(bases.size());
+			const int n_per = cp.rows() / n_elem;
 
 			auto run_solve = [threshold, max_iter](auto problem, int e) {
 				Parameters params;
@@ -382,11 +394,11 @@ namespace polyfem::utils
 #ifdef POLYFEM_WITH_MISO
 		// The interval arithmetic needs upward rounding; the caller's mode comes back at the end.
 		return tight::roundUpward([&]() -> std::tuple<double, int, double, Tree> {
-			const int order = std::max(bases[0].bases.front().order(), gbases[0].bases.front().order());
-			const int n_per = std::max(bases[0].bases.size(), gbases[0].bases.size());
+			const int order = max_order(bases, gbases);
 			const Eigen::MatrixXd cp1 = extract_nodes(dim, bases, gbases, u1, order);
 			const Eigen::MatrixXd cp2 = extract_nodes(dim, bases, gbases, u2, order);
 			const int n_elem = static_cast<int>(bases.size());
+			const int n_per = cp1.rows() / n_elem;
 
 			double step = 1.0;
 			int invalid_id = -1;

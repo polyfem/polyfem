@@ -93,7 +93,9 @@ namespace polyfem::varform
 			const std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> &named_forms,
 			const solver::Form *elastic_form,
 			const solver::ContactForm *contact_form = nullptr,
-			const ElasticOutputState *output_state = nullptr) const;
+			const ElasticOutputState *output_state = nullptr,
+			const FESpace *pressure_space = nullptr,
+			const Eigen::MatrixXd *pressure = nullptr) const;
 		void append_primary_output_fields(
 			std::vector<io::OutputField> &fields,
 			const io::OutputSample &sample,
@@ -106,6 +108,9 @@ namespace polyfem::varform
 			const Eigen::MatrixXd &solution) const;
 
 		virtual int n_obstacle_vertices() const { return 0; }
+
+		/// Stress of the files output/data/stress_mat and output/data/mises
+		virtual void compute_stress_at_quadrature_points(const Eigen::MatrixXd &solution, const double t, Eigen::MatrixXd &stress, Eigen::VectorXd &von_mises) const;
 
 		FESpace space_;
 		VarFormBoundaryState boundary_;

@@ -8,6 +8,13 @@
 
 namespace polyfem::assembler
 {
+	// Active stress along a fibre a, with the energy
+	//
+	//   psi = -Tmax * activation / 2 * (I4bar - 1),   I4bar = a . Cbar a,
+	//
+	// activation clamped to [0, 1]. Sign convention: the stress along the fibre
+	// is d psi / d lambda = -Tmax * activation * lambda, so a positive Tmax pushes
+	// (an activated fibre lengthens) and a negative Tmax pulls (it shortens).
 	class ActiveFiber : public GenericFiber<ActiveFiber>
 	{
 	public:

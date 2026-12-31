@@ -10,6 +10,8 @@ namespace polyfem::assembler
 	void HGOFiber::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
 	{
 		assert(size() == 2 || size() == 3);
+		if (!params.contains("fiber_direction") || params["fiber_direction"].empty())
+			log_and_throw_error("{} needs a fiber_direction", name());
 
 		GenericFiber<HGOFiber>::add_multimaterial(index, params, units, resources);
 

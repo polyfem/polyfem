@@ -56,6 +56,8 @@ namespace polyfem::varform
 
 		void build_rhs_assembler() override;
 
+		void compute_stress_at_quadrature_points(const Eigen::MatrixXd &solution, const double t, Eigen::MatrixXd &stress, Eigen::VectorXd &von_mises) const override;
+
 		FESpace pressure_space_;
 		int displacement_space_id_ = -1;
 		int pressure_space_id_ = -1;

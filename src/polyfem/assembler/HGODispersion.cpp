@@ -3,7 +3,7 @@
 namespace polyfem::assembler
 {
 	HGODispersion::HGODispersion()
-		: k1_("k1"), k2_("k2"), kappa_("kappa")
+		: k1_("k1"), k2_("k2"), kappa_("kappa"), k_chi_("k_chi")
 	{
 	}
 
@@ -16,7 +16,11 @@ namespace polyfem::assembler
 		k1_.add_multimaterial(index, params, units.stress(), resources);
 		k2_.add_multimaterial(index, params, "", resources);
 		kappa_.add_multimaterial(index, params, "", resources); // dimensionless; absent => 0
-		k_chi_ = params.value("k_chi", 100.0);                  // absent => 100 (manuscript)
+
+		if (params.contains("k_chi"))
+			k_chi_.add_multimaterial(index, params, "", resources);
+		else
+			k_chi_.add_multimaterial(index, {{"k_chi", 100.0}}, "", resources); // manuscript
 	}
 
 	std::map<std::string, Assembler::ParamFunc> HGODispersion::parameters() const

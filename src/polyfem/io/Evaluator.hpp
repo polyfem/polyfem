@@ -35,6 +35,8 @@ namespace polyfem::io
 		/// @param[in] fun function to use
 		/// @param[out] result output displacement
 		/// @param[out] von_mises output von mises
+		/// @param[in] pressure_bases bases of the pressure of a mixed formulation
+		/// @param[in] pressure pressure of a mixed formulation
 		static void compute_stress_at_quadrature_points(
 			const mesh::Mesh &mesh,
 			const bool is_problem_scalar,
@@ -46,7 +48,9 @@ namespace polyfem::io
 			const Eigen::MatrixXd &fun,
 			const double t,
 			Eigen::MatrixXd &result,
-			Eigen::VectorXd &von_mises);
+			Eigen::VectorXd &von_mises,
+			const std::vector<basis::ElementBases> *pressure_bases = nullptr,
+			const Eigen::MatrixXd *pressure = nullptr);
 
 		/// interpolate the function fun.
 		/// @param[in] mesh mesh

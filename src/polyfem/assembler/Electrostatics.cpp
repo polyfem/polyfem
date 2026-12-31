@@ -39,8 +39,9 @@ namespace polyfem::assembler
 														  Eigen::MatrixXd &stress,
 														  Eigen::MatrixXd &result) const
 	{
-		stress = data.grad_u_i;
-		result = mat;
+		const double epsilon = epsilon_(data.global_pts, data.t, data.el_id);
+		stress = epsilon * data.grad_u_i;
+		result = epsilon * mat;
 	}
 
 	void Electrostatics::compute_stiffness_value(const double t,
@@ -55,10 +56,11 @@ namespace polyfem::assembler
 
 		for (long p = 0; p < local_pts.rows(); ++p)
 		{
+			const double epsilon = epsilon_(vals.val.row(p), t, vals.element_id);
 			for (int i = 0, idx = 0; i < dim; i++)
 				for (int j = 0; j < dim; j++)
 				{
-					tensor(p, idx) = delta(i, j);
+					tensor(p, idx) = epsilon * delta(i, j);
 					idx++;
 				}
 		}

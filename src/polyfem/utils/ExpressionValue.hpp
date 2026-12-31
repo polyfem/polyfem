@@ -3,6 +3,7 @@
 #include <polyfem/Common.hpp>
 #include <polyfem/io/ResourceIO.hpp>
 #include <map>
+#include <memory>
 
 #include <units/units.hpp>
 
@@ -53,7 +54,7 @@ namespace polyfem
 			/// formulas are conservative (e.g. "exp" contains 'x').
 			bool is_constant() const
 			{
-				return expr_.find_first_of("xyzt") == std::string::npos && mat_.size() == 0 && mat_expr_.empty()
+				return expr_.find_first_of("xyzt") == std::string::npos && mat_size() == 0 && mat_expr_.empty()
 					   && t_index_.empty() && !sfunc_ && !tfunc_;
 			}
 
@@ -71,11 +72,11 @@ namespace polyfem
 
 			bool is_zero() const
 			{
-				return expr_.empty() && mat_.size() == 0 && mat_expr_.empty() && !sfunc_ && !tfunc_ && fabs(value_) < 1e-10;
+				return expr_.empty() && mat_size() == 0 && mat_expr_.empty() && !sfunc_ && !tfunc_ && fabs(value_) < 1e-10;
 			}
 			bool is_mat() const
 			{
-				if (expr_.empty() && mat_.size() > 0)
+				if (expr_.empty() && mat_size() > 0)
 					return true;
 				return false;
 			}
@@ -89,15 +90,15 @@ namespace polyfem
 			const Eigen::MatrixXd &get_mat() const
 			{
 				assert(is_mat());
-				return mat_;
+				return *mat_;
 			}
 
 			void set_mat(const Eigen::MatrixXd &mat)
 			{
 				assert(is_mat());
-				assert(mat_.rows() == mat.rows());
-				assert(mat_.cols() == mat.cols());
-				mat_ = mat;
+				assert(mat_->rows() == mat.rows());
+				assert(mat_->cols() == mat.cols());
+				mat_ = std::make_shared<Eigen::MatrixXd>(mat);
 			}
 
 			double get_val() const
@@ -109,6 +110,7 @@ namespace polyfem
 			/// Position in the list of values, from the time table or the element index.
 			int list_index(const double t, const int index) const;
 			void check_time_table() const;
+			Eigen::Index mat_size() const { return mat_ ? mat_->size() : 0; }
 
 			std::function<double(double x, double y, double z, double t, int index)> sfunc_;
 			std::function<Eigen::MatrixXd(double x, double y, double z, double t)> tfunc_;
@@ -116,7 +118,7 @@ namespace polyfem
 
 			std::string expr_;
 			double value_;
-			Eigen::MatrixXd mat_;
+			std::shared_ptr<const Eigen::MatrixXd> mat_; ///< values by index or time, shared if read from the same file
 			std::vector<ExpressionValue> mat_expr_;
 			std::map<double, int> t_index_; ///< position in the list of values for every time
 			double t_tolerance_ = 0;

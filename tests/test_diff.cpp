@@ -509,7 +509,8 @@ TEST_CASE("damping-transient", EXPENSIVE_TEST_LABEL)
 	constexpr uint64_t SEED = BASE_SEED + 13;
 	constexpr int REPEAT = 3;
 	constexpr double TOL = 2.5e-6;
-	run_test1("damping-transient-opt.json", 1e-3, TOL, 1.0, 1.0, SEED, REPEAT);
+	// The derivative is about 4e-9, with a smaller step the error of the forward solve is larger than TOL.
+	run_test1("damping-transient-opt.json", 1e-1, TOL, 1.0, 1.0, SEED, REPEAT);
 }
 
 TEST_CASE("material-transient", "[opt_gradient]")
@@ -517,7 +518,22 @@ TEST_CASE("material-transient", "[opt_gradient]")
 	constexpr uint64_t SEED = BASE_SEED + 14;
 	constexpr int REPEAT = 3;
 	constexpr double TOL = 5.3e-6;
-	run_test1("material-transient-opt.json", 1e-5, TOL, 1e3, 1e3, SEED, REPEAT);
+	TestContext ctx{"material-transient-opt.json"};
+
+	// The derivative is small, so a small FD step, or the scene's grad_norm_tol
+	// of 3e-8, leaves enough of the forward-solve error to exceed TOL.
+	for (auto &varform : ctx.opt.varforms)
+		varform->get_args()["solver"]["nonlinear"]["grad_norm_tol"] = 1e-11;
+
+	Eigen::VectorXd x;
+	ctx.opt.initial_guess(x);
+
+	std::mt19937_64 rng(SEED);
+	for (int i = 0; i < REPEAT; ++i)
+	{
+		Eigen::MatrixXd velocity = uniform_random_matrix(x.size(), 1, rng, 1e3, 1e3);
+		verify_adjoint(*ctx.opt.nl_problem, x, velocity, 1e-2, TOL, "material-transient", i, SEED);
+	}
 }
 
 TEST_CASE("shape-transient-friction", "[opt_gradient]")

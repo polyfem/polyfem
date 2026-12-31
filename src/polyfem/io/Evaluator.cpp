@@ -366,7 +366,9 @@ namespace polyfem::io
 		const Eigen::MatrixXd &fun,
 		const double t,
 		Eigen::MatrixXd &result,
-		Eigen::VectorXd &von_mises)
+		Eigen::VectorXd &von_mises,
+		const std::vector<basis::ElementBases> *pressure_bases,
+		const Eigen::MatrixXd *pressure)
 	{
 		// if (!mesh)
 		// {
@@ -445,8 +447,9 @@ namespace polyfem::io
 
 			std::vector<std::pair<std::string, Eigen::MatrixXd>> tmp_s, tmp_t;
 
-			assembler.compute_scalar_value(OutputData(t, e, bases[e], gbases[e], quadr.points, fun), tmp_s);
-			assembler.compute_tensor_value(OutputData(t, e, bases[e], gbases[e], quadr.points, fun), tmp_t);
+			const OutputData data(t, e, bases[e], gbases[e], quadr.points, fun, pressure_bases ? &(*pressure_bases)[e] : nullptr, pressure);
+			assembler.compute_scalar_value(data, tmp_s);
+			assembler.compute_tensor_value(data, tmp_t);
 
 			local_mises = tmp_s[0].second;
 			local_val = tmp_t[0].second;

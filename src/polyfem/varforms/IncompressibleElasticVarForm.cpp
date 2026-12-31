@@ -7,6 +7,7 @@
 #include <polyfem/assembler/AssemblerUtils.hpp>
 #include <polyfem/basis/LagrangeBasis2d.hpp>
 #include <polyfem/basis/LagrangeBasis3d.hpp>
+#include <polyfem/io/Evaluator.hpp>
 #include <polyfem/mesh/mesh2D/Mesh2D.hpp>
 #include <polyfem/mesh/mesh3D/Mesh3D.hpp>
 #include <polyfem/time_integrator/BDF.hpp>
@@ -460,6 +461,16 @@ namespace polyfem::varform
 		logger().info(" took {}s", timings.solving_time);
 	}
 
+	void IncompressibleElasticVarForm::compute_stress_at_quadrature_points(const Eigen::MatrixXd &solution, const double t, Eigen::MatrixXd &stress, Eigen::VectorXd &von_mises) const
+	{
+		Eigen::MatrixXd displacement, pressure;
+		split_solution(solution, displacement, pressure);
+		io::Evaluator::compute_stress_at_quadrature_points(
+			*mesh_, problem->is_scalar(), space_.basis_list(), space_.geometry_basis_list(),
+			space_.disc_orders, space_.disc_ordersq, *primary_assembler_, displacement, t,
+			stress, von_mises, &pressure_space_.basis_list(), &pressure);
+	}
+
 	std::vector<io::OutputField> IncompressibleElasticVarForm::output_fields(
 		const io::OutputSample &sample,
 		const Eigen::MatrixXd &solution,
@@ -469,7 +480,8 @@ namespace polyfem::varform
 		split_solution(solution, displacement, pressure);
 		const std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> named_forms;
 		auto fields = elastic_output_fields(
-			sample, displacement, options, nullptr, time_integrator.get(), named_forms, nullptr);
+			sample, displacement, options, nullptr, time_integrator.get(), named_forms, nullptr, nullptr, nullptr,
+			&pressure_space_, &pressure);
 		const bool export_pressure_gradient =
 			!options.fields.empty() && options.export_field("pressure_gradient");
 		if (mesh_ && (options.export_field("pressure") || export_pressure_gradient))

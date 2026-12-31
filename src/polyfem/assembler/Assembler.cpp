@@ -415,6 +415,8 @@ namespace polyfem::assembler
 
 		for (int bid : missing)
 		{
+			if (needs_all_materials())
+				log_and_throw_error("Missing material parameters for body {}", bid);
 			logger().warn("Missing material parameters for body {}", bid);
 		}
 	}

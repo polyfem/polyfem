@@ -52,38 +52,13 @@ namespace polyfem::assembler
 	{
 		assert(size() == 2 || size() == 3);
 
-		if (!params.contains("elasticity_tensor") || params["elasticity_tensor"].empty())
-		{
-			if (params.count("young"))
-			{
-				if (params["young"].is_number() && params["nu"].is_number())
-					elasticity_tensor_.set_from_young_poisson(params["young"], params["nu"], units.stress(), resources);
-			}
-			else if (params.count("E"))
-			{
-				if (params["E"].is_number() && params["nu"].is_number())
-					elasticity_tensor_.set_from_young_poisson(params["E"], params["nu"], units.stress(), resources);
-			}
-			else if (params.count("lambda"))
-			{
-				if (params["lambda"].is_number() && params["mu"].is_number())
-					elasticity_tensor_.set_from_lambda_mu(params["lambda"], params["mu"], units.stress(), resources);
-			}
-		}
-		else
-		{
-			std::vector<double> entries = params["elasticity_tensor"];
-			elasticity_tensor_.set_from_entries(entries, units.stress(), resources);
-		}
-		if (params.contains("fiber_direction"))
-			fiber_direction_.add_multimaterial(index, params["fiber_direction"], units.length(), resources);
+		elasticity_tensor_.add_multimaterial(index, params, units, resources);
 	}
 
 	void HookeLinearElasticity::set_size(const int size)
 	{
 		Assembler::set_size(size);
 		elasticity_tensor_.resize(size);
-		fiber_direction_.resize(size);
 	}
 
 	Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 9, 1>
@@ -103,18 +78,8 @@ namespace polyfem::assembler
 		{
 			Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 9, 1> res_k(size() * size());
 
-			ElasticityTensor elasticity_tensor;
-			if (fiber_direction_.has_rotation())
-			{
-				const auto fdir_mtx_voigt = fiber_direction_.stiffness_rotation_voigt(data.vals.quadrature.points.row(k), data.vals.val.row(k), data.t, data.vals.element_id);
-
-				elasticity_tensor = elasticity_tensor_;
-				elasticity_tensor.rotate_stiffness(fdir_mtx_voigt);
-			}
-			else
-			{
-				elasticity_tensor = elasticity_tensor_;
-			}
+			ElasticityTensor tmp;
+			const ElasticityTensor &elasticity_tensor = elasticity_tensor_(data.vals.val.row(k), data.t, data.vals.element_id, tmp);
 
 			if (size() == 2)
 			{
@@ -216,21 +181,8 @@ namespace polyfem::assembler
 	bool HookeLinearElasticity::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
 													  const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 	{
-		const auto &local_pts = data.local_pts;
-		const auto el_id = data.el_id;
-		const auto t = data.t;
-		ElasticityTensor elasticity_tensor;
-		if (fiber_direction_.has_rotation())
-		{
-			const auto fdir_mtx_voigt = fiber_direction_.stiffness_rotation_voigt(local_pts.row(p), vals.val.row(p), data.t, el_id);
-
-			elasticity_tensor = elasticity_tensor_;
-			elasticity_tensor.rotate_stiffness(fdir_mtx_voigt);
-		}
-		else
-		{
-			elasticity_tensor = elasticity_tensor_;
-		}
+		ElasticityTensor tmp;
+		const ElasticityTensor &elasticity_tensor = elasticity_tensor_(vals.val.row(p), data.t, data.el_id, tmp);
 
 		MatrixNd strain = (displacement_grad + displacement_grad.transpose()) / 2;
 		MatrixNd sigma(size(), size());
@@ -273,9 +225,9 @@ namespace polyfem::assembler
 		Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res;
 
 		if (size() == 2)
-			autogen::hooke_2d_function(pt, elasticity_tensor_, res);
+			autogen::hooke_2d_function(pt, elasticity_tensor_.uniform(name()), res);
 		else if (size() == 3)
-			autogen::hooke_3d_function(pt, elasticity_tensor_, res);
+			autogen::hooke_3d_function(pt, elasticity_tensor_.uniform(name()), res);
 		else
 			assert(false);
 
@@ -285,15 +237,16 @@ namespace polyfem::assembler
 	std::map<std::string, Assembler::ParamFunc> HookeLinearElasticity::parameters() const
 	{
 		std::map<std::string, ParamFunc> res;
-		const auto &elast_tensor = elasticity_tensor();
+		const auto &elast_tensor = elasticity_tensor_;
 		const int size = this->size() == 2 ? 3 : 6;
 
 		for (int i = 0; i < size; ++i)
 		{
 			for (int j = i; j < size; ++j)
 			{
-				res[fmt::format("C_{}{}", i, j)] = [&elast_tensor, i, j](const RowVectorNd &, const RowVectorNd &, double, int) {
-					return elast_tensor(i, j);
+				res[fmt::format("C_{}{}", i, j)] = [&elast_tensor, i, j](const RowVectorNd &, const RowVectorNd &p, double t, int e) {
+					ElasticityTensor tmp;
+					return elast_tensor(p, t, e, tmp)(i, j);
 				};
 			}
 		}
@@ -358,6 +311,9 @@ namespace polyfem::assembler
 		{
 			compute_disp_grad_at_quad(data, local_disp, p, size(), disp_grad);
 
+			ElasticityTensor tmp;
+			const ElasticityTensor &elasticity_tensor = elasticity_tensor_(data.vals.val.row(p), data.t, data.vals.element_id, tmp);
+
 			AutoDiffGradMat strain = strain_from_disp_grad(disp_grad);
 			AutoDiffGradMat stress_tensor(size(), size());
 
@@ -368,8 +324,8 @@ namespace polyfem::assembler
 				eps[1] = strain(1, 1);
 				eps[2] = 2 * strain(0, 1);
 
-				stress_tensor << stress(elasticity_tensor_, eps, 0), stress(elasticity_tensor_, eps, 2),
-					stress(elasticity_tensor_, eps, 2), stress(elasticity_tensor_, eps, 1);
+				stress_tensor << stress(elasticity_tensor, eps, 0), stress(elasticity_tensor, eps, 2),
+					stress(elasticity_tensor, eps, 2), stress(elasticity_tensor, eps, 1);
 			}
 			else
 			{
@@ -381,9 +337,9 @@ namespace polyfem::assembler
 				eps[4] = 2 * strain(0, 2);
 				eps[5] = 2 * strain(0, 1);
 
-				stress_tensor << stress(elasticity_tensor_, eps, 0), stress(elasticity_tensor_, eps, 5), stress(elasticity_tensor_, eps, 4),
-					stress(elasticity_tensor_, eps, 5), stress(elasticity_tensor_, eps, 1), stress(elasticity_tensor_, eps, 3),
-					stress(elasticity_tensor_, eps, 4), stress(elasticity_tensor_, eps, 3), stress(elasticity_tensor_, eps, 2);
+				stress_tensor << stress(elasticity_tensor, eps, 0), stress(elasticity_tensor, eps, 5), stress(elasticity_tensor, eps, 4),
+					stress(elasticity_tensor, eps, 5), stress(elasticity_tensor, eps, 1), stress(elasticity_tensor, eps, 3),
+					stress(elasticity_tensor, eps, 4), stress(elasticity_tensor, eps, 3), stress(elasticity_tensor, eps, 2);
 			}
 
 			energy += (stress_tensor * strain).trace() * data.da(p);

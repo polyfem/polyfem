@@ -90,8 +90,6 @@ namespace polyfem
 	double convert_to_E(const bool is_volume, const double lambda, const double mu);
 	double convert_to_nu(const bool is_volume, const double lambda, const double mu);
 
-	typedef std::array<double, 2> DampingParameters;
-
 	template <typename AutoDiffVect>
 	void get_local_disp(
 		const assembler::NonLinearAssemblerData &data,

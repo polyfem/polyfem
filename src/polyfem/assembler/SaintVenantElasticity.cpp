@@ -27,29 +27,7 @@ namespace polyfem::assembler
 	{
 		assert(size() == 2 || size() == 3);
 
-		if (!params.contains("elasticity_tensor"))
-		{
-			if (params.count("young"))
-			{
-				if (params["young"].is_number() && params["nu"].is_number())
-					elasticity_tensor_.set_from_young_poisson(params["young"], params["nu"], units.stress(), resources);
-			}
-			else if (params.count("E"))
-			{
-				if (params["E"].is_number() && params["nu"].is_number())
-					elasticity_tensor_.set_from_young_poisson(params["E"], params["nu"], units.stress(), resources);
-			}
-			else if (params.count("lambda"))
-			{
-				if (params["lambda"].is_number() && params["mu"].is_number())
-					elasticity_tensor_.set_from_lambda_mu(params["lambda"], params["mu"], units.stress(), resources);
-			}
-		}
-		else
-		{
-			std::vector<double> entries = params["elasticity_tensor"];
-			elasticity_tensor_.set_from_entries(entries, units.stress(), resources);
-		}
+		elasticity_tensor_.add_multimaterial(index, params, units, resources);
 	}
 
 	void SaintVenantElasticity::set_size(const int size)
@@ -76,9 +54,9 @@ namespace polyfem::assembler
 		Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res;
 
 		if (size() == 2)
-			autogen::saint_venant_2d_function(pt, elasticity_tensor_, res);
+			autogen::saint_venant_2d_function(pt, elasticity_tensor_.uniform(name()), res);
 		else if (size() == 3)
-			autogen::saint_venant_3d_function(pt, elasticity_tensor_, res);
+			autogen::saint_venant_3d_function(pt, elasticity_tensor_.uniform(name()), res);
 		else
 			assert(false);
 
@@ -129,6 +107,9 @@ namespace polyfem::assembler
 	bool SaintVenantElasticity::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
 													  const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 	{
+		ElasticityTensor tmp;
+		const ElasticityTensor &elasticity_tensor = elasticity_tensor_(vals.val.row(p), data.t, data.el_id, tmp);
+
 		MatrixNd strain = strain_from_disp_grad(displacement_grad);
 		MatrixNd stress_tensor(size(), size());
 
@@ -139,8 +120,8 @@ namespace polyfem::assembler
 			eps[1] = strain(1, 1);
 			eps[2] = 2 * strain(0, 1);
 
-			stress_tensor << stress(elasticity_tensor_, eps, 0), stress(elasticity_tensor_, eps, 2),
-				stress(elasticity_tensor_, eps, 2), stress(elasticity_tensor_, eps, 1);
+			stress_tensor << stress(elasticity_tensor, eps, 0), stress(elasticity_tensor, eps, 2),
+				stress(elasticity_tensor, eps, 2), stress(elasticity_tensor, eps, 1);
 		}
 		else
 		{
@@ -152,9 +133,9 @@ namespace polyfem::assembler
 			eps[4] = 2 * strain(0, 2);
 			eps[5] = 2 * strain(0, 1);
 
-			stress_tensor << stress(elasticity_tensor_, eps, 0), stress(elasticity_tensor_, eps, 5), stress(elasticity_tensor_, eps, 4),
-				stress(elasticity_tensor_, eps, 5), stress(elasticity_tensor_, eps, 1), stress(elasticity_tensor_, eps, 3),
-				stress(elasticity_tensor_, eps, 4), stress(elasticity_tensor_, eps, 3), stress(elasticity_tensor_, eps, 2);
+			stress_tensor << stress(elasticity_tensor, eps, 0), stress(elasticity_tensor, eps, 5), stress(elasticity_tensor, eps, 4),
+				stress(elasticity_tensor, eps, 5), stress(elasticity_tensor, eps, 1), stress(elasticity_tensor, eps, 3),
+				stress(elasticity_tensor, eps, 4), stress(elasticity_tensor, eps, 3), stress(elasticity_tensor, eps, 2);
 		}
 
 		if (output.needs_energy)
@@ -164,6 +145,7 @@ namespace polyfem::assembler
 		stress_tensor = (MatrixNd::Identity(size(), size()) + displacement_grad) * stress_tensor;
 
 		output.native = stress_tensor;
+		output.native_type = ElasticityTensorType::PK1;
 		return true;
 	}
 
@@ -191,14 +173,8 @@ namespace polyfem::assembler
 		{
 			compute_disp_grad_at_quad(data, local_disp, p, size(), disp_grad);
 
-			// AutoDiffGradMat fdir_mtx_voigt_ad(fdir_mtx_voigt.rows(), fdir_mtx_voigt.cols());
-			// for (int i = 0; i < fdir_mtx_voigt.rows(); ++i)
-			// {
-			// 	for (int j = 0; j < fdir_mtx_voigt.cols(); ++j)
-			// 	{
-			// 		fdir_mtx_voigt_ad(i, j) = T(fdir_mtx_voigt(i, j));
-			// 	}
-			// }
+			ElasticityTensor tmp;
+			const ElasticityTensor &elasticity_tensor = elasticity_tensor_(data.vals.val.row(p), data.t, data.vals.element_id, tmp);
 
 			AutoDiffGradMat strain = strain_from_disp_grad(disp_grad);
 			AutoDiffGradMat stress_tensor(size(), size());
@@ -210,8 +186,8 @@ namespace polyfem::assembler
 				eps[1] = strain(1, 1);
 				eps[2] = 2 * strain(0, 1);
 
-				stress_tensor << stress(elasticity_tensor_, eps, 0), stress(elasticity_tensor_, eps, 2),
-					stress(elasticity_tensor_, eps, 2), stress(elasticity_tensor_, eps, 1);
+				stress_tensor << stress(elasticity_tensor, eps, 0), stress(elasticity_tensor, eps, 2),
+					stress(elasticity_tensor, eps, 2), stress(elasticity_tensor, eps, 1);
 			}
 			else
 			{
@@ -223,9 +199,9 @@ namespace polyfem::assembler
 				eps[4] = 2 * strain(0, 2);
 				eps[5] = 2 * strain(0, 1);
 
-				stress_tensor << stress(elasticity_tensor_, eps, 0), stress(elasticity_tensor_, eps, 5), stress(elasticity_tensor_, eps, 4),
-					stress(elasticity_tensor_, eps, 5), stress(elasticity_tensor_, eps, 1), stress(elasticity_tensor_, eps, 3),
-					stress(elasticity_tensor_, eps, 4), stress(elasticity_tensor_, eps, 3), stress(elasticity_tensor_, eps, 2);
+				stress_tensor << stress(elasticity_tensor, eps, 0), stress(elasticity_tensor, eps, 5), stress(elasticity_tensor, eps, 4),
+					stress(elasticity_tensor, eps, 5), stress(elasticity_tensor, eps, 1), stress(elasticity_tensor, eps, 3),
+					stress(elasticity_tensor, eps, 4), stress(elasticity_tensor, eps, 3), stress(elasticity_tensor, eps, 2);
 			}
 
 			energy += (stress_tensor * strain).trace() * data.da(p);
@@ -245,8 +221,9 @@ namespace polyfem::assembler
 		{
 			for (int j = i; j < size; ++j)
 			{
-				res[fmt::format("C_{}{}", i, j)] = [&elast_tensor, i, j](const RowVectorNd &, const RowVectorNd &, double, int) {
-					return elast_tensor(i, j);
+				res[fmt::format("C_{}{}", i, j)] = [&elast_tensor, i, j](const RowVectorNd &, const RowVectorNd &p, double t, int e) {
+					ElasticityTensor tmp;
+					return elast_tensor(p, t, e, tmp)(i, j);
 				};
 			}
 		}

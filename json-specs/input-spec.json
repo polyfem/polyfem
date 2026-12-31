@@ -1779,7 +1779,7 @@
         "pointer": "/solver/advanced/jacobian_threshold",
         "type": "float",
         "default": 0,
-        "doc": "."
+        "doc": "Must be 0: check_inversion only distinguishes positive Jacobians from the others, any other value is an error."
     },
     {
         "pointer": "/solver/advanced/conservative_max_iter",
@@ -1961,7 +1961,7 @@
         "pointer": "/materials/*/models",
         "type": "list",
         "default": [],
-        "doc": "List of models"
+        "doc": "List of models summed by a MaterialSum, which cannot be one of them"
     },
     {
         "pointer": "/materials/*/models/*",

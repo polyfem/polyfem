@@ -1,7 +1,13 @@
 #include "SumModel.hpp"
 #include "MatParams.hpp"
 
+#include <polyfem/utils/ElasticityUtils.hpp>
+#include <polyfem/utils/Logger.hpp>
+
 #include <jse/jse.h>
+
+#include <algorithm>
+#include <set>
 
 // #include <polyfem/basis/Basis.hpp>
 // #include <polyfem/autogen/auto_elasticity_rhs.hpp>
@@ -31,10 +37,18 @@ namespace polyfem::assembler
 				assemblers_.emplace_back(std::dynamic_pointer_cast<NLAssembler>(assembler));
 				assert(assemblers_.back() != nullptr);
 				assemblers_.back()->set_size(size());
+				if (use_robust_jacobian)
+					std::dynamic_pointer_cast<ElasticityAssembler>(assembler)->set_use_robust_jacobian();
 			}
 		}
 
-		assert(assemblers_.size() == models.size());
+		// The children are shared by all bodies.
+		bool same_models = assemblers_.size() == models.size();
+		for (size_t i = 0; same_models && i < assemblers_.size(); ++i)
+			same_models = assemblers_[i]->name() == models[i]["type"];
+		if (!same_models)
+			log_and_throw_error("All bodies with MaterialSum must have the same types of models in the same order, but {} differs from the previous ones", models.dump());
+
 		for (size_t i = 0; i < assemblers_.size(); ++i)
 		{
 			json model = models[i];
@@ -44,14 +58,19 @@ namespace polyfem::assembler
 		}
 	}
 
+	void SumModel::set_use_robust_jacobian()
+	{
+		ElasticityAssembler::set_use_robust_jacobian();
+		if (!use_robust_jacobian)
+			return;
+		for (const auto &assembler : assemblers_)
+			std::dynamic_pointer_cast<ElasticityAssembler>(assembler)->set_use_robust_jacobian();
+	}
+
 	Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1>
 	SumModel::compute_rhs(const AutodiffHessianPt &pt) const
 	{
-		assert(pt.size() == size());
-		Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res;
-		assert(false);
-
-		return res;
+		log_and_throw_error("Exact solutions are not supported for {}, use one of its models", name());
 	}
 
 	Eigen::VectorXd
@@ -97,11 +116,6 @@ namespace polyfem::assembler
 		Eigen::MatrixXd &all,
 		const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const
 	{
-		all.resize(data.local_pts.rows(), all_size);
-		all.setZero();
-
-		Eigen::MatrixXd tmp;
-
 		if (type == ElasticityTensorType::F)
 		{
 			std::dynamic_pointer_cast<assembler::ElasticityAssembler>(assemblers_.front())
@@ -109,10 +123,28 @@ namespace polyfem::assembler
 			return;
 		}
 
+		// fun can be nonlinear (von Mises), so it is applied to the sum of the parts.
+		Eigen::MatrixXd sum, part;
 		for (const auto &assembler : assemblers_)
 		{
-			std::dynamic_pointer_cast<assembler::ElasticityNLAssembler>(assembler)->assign_stress_tensor(data, all_size, type, tmp, fun);
-			all += tmp;
+			const auto material = std::dynamic_pointer_cast<ElasticityAssembler>(assembler);
+			if (type == ElasticityTensorType::ENERGY)
+				material->compute_energy_density(data, part);
+			else
+				material->compute_stress_tensor(data, type, part);
+
+			if (sum.size() == 0)
+				sum = part;
+			else
+				sum += part;
+		}
+
+		const int n = type == ElasticityTensorType::ENERGY ? 1 : size();
+		all.resize(data.local_pts.rows(), all_size);
+		for (Eigen::Index p = 0; p < sum.rows(); ++p)
+		{
+			const Eigen::MatrixXd total = sum.row(p).reshaped(n, n);
+			all.row(p) = fun(total);
 		}
 	}
 
@@ -122,40 +154,50 @@ namespace polyfem::assembler
 		if (!scalar && !tensor)
 			return;
 		assert(!assemblers_.empty());
-		std::vector<NamedMatrix> scalar_part, tensor_part;
+
+		// Stresses and energies add up, von Mises stresses do not.
+		std::vector<NamedMatrix> sum, part;
 		for (size_t i = 0; i < assemblers_.size(); ++i)
 		{
 			const auto material = std::dynamic_pointer_cast<ElasticityAssembler>(assemblers_[i]);
-			material->compute_output_values(data, scalar ? &scalar_part : nullptr, tensor ? &tensor_part : nullptr);
-			if (scalar)
-			{
-				if (i == 0)
-					*scalar = std::move(scalar_part);
-				else
-					for (size_t k = 0; k < scalar_part.size(); ++k)
-						(*scalar)[k].second += scalar_part[k].second;
-			}
-			if (tensor)
-			{
-				if (i == 0)
-					*tensor = std::move(tensor_part);
-				else
-					for (size_t k = 0; k < tensor_part.size(); ++k)
-						if (tensor_part[k].first != "F")
-							(*tensor)[k].second += tensor_part[k].second;
-			}
+			material->compute_output_values(data, nullptr, i == 0 ? &sum : &part);
+			if (i == 0)
+				continue;
+			for (size_t k = 0; k < part.size(); ++k)
+				if (part[k].first != "F")
+					sum[k].second += part[k].second;
 		}
+
+		if (scalar)
+		{
+			const auto cauchy = std::find_if(sum.begin(), sum.end(), [](const NamedMatrix &m) { return m.first == "cauchy_stess"; });
+			assert(cauchy != sum.end());
+			Eigen::MatrixXd von_mises(cauchy->second.rows(), 1);
+			for (Eigen::Index p = 0; p < von_mises.rows(); ++p)
+			{
+				const Eigen::MatrixXd stress = cauchy->second.row(p).reshaped(size(), size());
+				von_mises(p) = von_mises_stress_for_stress_tensor(stress);
+			}
+			scalar->clear();
+			scalar->emplace_back("von_mises", std::move(von_mises));
+		}
+		if (tensor)
+			*tensor = std::move(sum);
 	}
 
 	std::map<std::string, Assembler::ParamFunc> SumModel::parameters() const
 	{
 		std::map<std::string, Assembler::ParamFunc> params;
-		for (const auto &a : assemblers_)
+		std::set<std::string> names;
+		for (size_t i = 0; i < assemblers_.size(); ++i)
 		{
+			const auto &a = assemblers_[i];
+			// Several models can have the same type, e.g., two fiber families.
+			const std::string name = names.insert(a->name()).second ? a->name() : fmt::format("{}_{}", a->name(), i);
 			auto p = a->parameters();
 			for (auto &it : p)
 			{
-				params[a->name() + "/" + it.first] = it.second;
+				params[name + "/" + it.first] = it.second;
 			}
 		}
 		return params;

@@ -1888,7 +1888,7 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 	{
 		ElasticityTensor tensor;
 		tensor.resize(2);
-		tensor.set_from_lambda_mu(2, 3, "", test_resources());
+		tensor.set_from_lambda_mu(2, 3);
 		REQUIRE(tensor(0, 0) == Catch::Approx(8));
 		REQUIRE(tensor(1, 0) == Catch::Approx(2));
 		REQUIRE(tensor(2, 2) == Catch::Approx(3));
@@ -1896,7 +1896,7 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 		const std::array<double, 3> strain = {{1, 2, 3}};
 		REQUIRE(tensor.compute_stress<3>(strain, 0) == Catch::Approx(12));
 
-		tensor.set_from_entries({10, 2, 0, 20, 0, 5}, "", test_resources());
+		tensor.set_from_entries({10, 2, 0, 20, 0, 5});
 		REQUIRE(tensor(0, 0) == Catch::Approx(10));
 		REQUIRE(tensor(0, 1) == Catch::Approx(2));
 		REQUIRE(tensor(2, 2) == Catch::Approx(5));
@@ -1908,12 +1908,12 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 		tensor.unrotate_stiffness();
 		REQUIRE(tensor(0, 0) == Catch::Approx(10));
 
-		tensor.set_from_young_poisson(100, 0.25, "", test_resources());
+		tensor.set_from_young_poisson(100, 0.25);
 		REQUIRE(tensor(0, 0) == Catch::Approx(100.0 / (1 - 0.25 * 0.25)));
 
 		ElasticityTensor tensor3d;
 		tensor3d.resize(3);
-		tensor3d.set_from_lambda_mu(2, 3, "", test_resources());
+		tensor3d.set_from_lambda_mu(2, 3);
 		REQUIRE(tensor3d(0, 0) == Catch::Approx(8));
 		REQUIRE(tensor3d(0, 2) == Catch::Approx(2));
 		REQUIRE(tensor3d(5, 5) == Catch::Approx(3));
@@ -1924,13 +1924,13 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 		FiberDirection identity;
 		identity.resize(3);
 		identity.add_multimaterial(0, json::array(), "", test_resources());
-		REQUIRE_FALSE(identity.has_rotation());
+		REQUIRE_FALSE(identity.has_rotation(0));
 		REQUIRE(identity(0, 0, 0, 0, 0, 0, 0, 0).isApprox(Eigen::Matrix3d::Identity()));
 
 		FiberDirection fibers;
 		fibers.resize(3);
 		fibers.add_multimaterial(0, json::array({0, 1, 0, 1, 0, 0, 0, 0, 1}), "", test_resources());
-		REQUIRE(fibers.has_rotation());
+		REQUIRE(fibers.has_rotation(0));
 		const auto direction = fibers(0, 0, 0, 0, 0, 0, 0, 0);
 		REQUIRE(direction(0, 1) == Catch::Approx(1));
 		REQUIRE(direction(1, 0) == Catch::Approx(1));

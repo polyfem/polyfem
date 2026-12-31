@@ -40,11 +40,7 @@ namespace polyfem::assembler
 		assert(pt.size() == size());
 		Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res(size());
 
-		Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> val(size());
-		for (int d = 0; d < size(); ++d)
-			val(d) = pt(d).getValue();
-
-		const auto nu = viscosity_(val, 0, 0);
+		const double nu = viscosity_.uniform(name());
 		for (int d = 0; d < size(); ++d)
 		{
 			res(d) = nu * pt(d).getHessian().trace();

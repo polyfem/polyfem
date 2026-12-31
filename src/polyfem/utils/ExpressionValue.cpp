@@ -243,7 +243,7 @@ namespace polyfem
 		void ExpressionValue::clear()
 		{
 			expr_ = "";
-			mat_.resize(0, 0);
+			mat_ = nullptr;
 			mat_expr_ = {};
 			sfunc_ = nullptr;
 			tfunc_ = nullptr;
@@ -262,7 +262,7 @@ namespace polyfem
 		{
 			clear();
 
-			mat_ = val;
+			mat_ = std::make_shared<Eigen::MatrixXd>(val);
 		}
 
 		void ExpressionValue::init(const std::string &expr, const io::ResourceIO &resources)
@@ -280,7 +280,7 @@ namespace polyfem
 				if (resources.exists(expr) && !resources.is_group(expr))
 				{
 					file_error = "unknown error";
-					mat_ = resources.read_matrix(expr);
+					mat_ = resources.read_shared_matrix(expr);
 					return;
 				}
 			}
@@ -342,14 +342,15 @@ namespace polyfem
 			{
 				if (vals.empty() || vals[0].is_number())
 				{
-					mat_.resize(vals.size(), 1);
+					auto mat = std::make_shared<Eigen::MatrixXd>(vals.size(), 1);
 
-					for (int i = 0; i < mat_.size(); ++i)
+					for (int i = 0; i < mat->size(); ++i)
 					{
 						if (!vals[i].is_number())
 							log_and_throw_error("Expression arrays must contain either only numbers or only expressions.");
-						mat_(i) = vals[i].get<double>();
+						(*mat)(i) = vals[i].get<double>();
 					}
+					mat_ = mat;
 				}
 				else
 				{
@@ -472,14 +473,14 @@ namespace polyfem
 
 		void ExpressionValue::check_time_table() const
 		{
-			const size_t n_values = mat_.size() + mat_expr_.size();
+			const size_t n_values = mat_size() + mat_expr_.size();
 			if (n_values > 0 && !t_index_.empty() && t_index_.size() != n_values)
 				log_and_throw_error("'time_reference' has {} different times for {} values.", t_index_.size(), n_values);
 		}
 
 		int ExpressionValue::list_index(const double t, const int index) const
 		{
-			const int n_values = mat_.size() + mat_expr_.size();
+			const int n_values = mat_size() + mat_expr_.size();
 			int i = index_ >= 0 ? index_ : index;
 			if (!t_index_.empty())
 			{
@@ -504,8 +505,8 @@ namespace polyfem
 			double result;
 			if (expr_.empty())
 			{
-				if (mat_.size() > 0)
-					result = mat_(list_index(t, index));
+				if (mat_size() > 0)
+					result = (*mat_)(list_index(t, index));
 				else if (!mat_expr_.empty())
 					result = mat_expr_[list_index(t, index)](x, y, z, t, index);
 				else if (sfunc_)

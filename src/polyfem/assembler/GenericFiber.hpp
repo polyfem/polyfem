@@ -91,6 +91,16 @@ namespace polyfem::assembler
 			// return tmp;
 		}
 
+		/// (exp(k2 * x) - 1) / k2, which is x for k2 = 0.
+		template <typename T>
+		static T scaled_exponential(const double k2, const T &x)
+		{
+			const T y = k2 * x;
+			if (y > T(-1e-3) && y < T(1e-3))
+				return x * (1. + y * (1. / 2 + y * (1. / 6 + y * (1. / 24 + y * (1. / 120)))));
+			return (exp(y) - 1.0) / k2;
+		}
+
 		FiberDirection fiber_direction_;
 	};
 } // namespace polyfem::assembler

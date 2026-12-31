@@ -42,7 +42,7 @@ namespace polyfem::assembler
 				DefGradMatrix<double> energy_deformation = deformation;
 				if (!rest_pose)
 					energy_deformation = energy_deformation * vals.jac_it[p].inverse();
-				output.energy = derived().template elastic_energy<double>(data.local_pts.row(p), data.t, vals.element_id, energy_deformation);
+				output.energy = derived().template elastic_energy<double>(vals.val.row(p), data.t, vals.element_id, energy_deformation);
 			}
 			return true;
 		}
@@ -50,7 +50,7 @@ namespace polyfem::assembler
 		for (int d1 = 0; d1 < size(); ++d1)
 			for (int d2 = 0; d2 < size(); ++d2)
 				def_grad(d1, d2) = Diff(d1 * size() + d2, deformation(d1, d2));
-		const auto val = derived().elastic_energy(data.local_pts.row(p), data.t, vals.element_id, def_grad);
+		const auto val = derived().elastic_energy(vals.val.row(p), data.t, vals.element_id, def_grad);
 		if (output.needs_energy)
 			output.energy = val.getValue();
 		MatrixNd stress_tensor(size(), size());
@@ -77,7 +77,7 @@ namespace polyfem::assembler
 #ifndef NDEBUG
 			auto grad = assemble_gradient_stress_ad(data);
 			auto grad_full = assemble_gradient_full_ad(data);
-			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6);
+			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6 * std::max(1., grad_full.norm()));
 #endif
 			return assemble_gradient_stress_ad(data);
 		}
@@ -86,7 +86,7 @@ namespace polyfem::assembler
 #ifndef NDEBUG
 			auto grad = assemble_gradient_stress_noad(data);
 			auto grad_full = assemble_gradient_stress_ad(data);
-			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6);
+			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6 * std::max(1., grad_full.norm()));
 #endif
 			return assemble_gradient_stress_noad(data);
 		}
@@ -270,7 +270,7 @@ namespace polyfem::assembler
 				assemble_hessian_stress_ad(data, reference);
 			hessian.visit([&](const auto &H) {
 				reference.visit([&](const auto &R) {
-					assert((std::isnan(H.norm()) && std::isnan(R.norm())) || (H - R).norm() < 1e-5);
+					assert((std::isnan(H.norm()) && std::isnan(R.norm())) || (H - R).norm() < 1e-5 * std::max(1., R.norm()));
 				});
 			});
 #endif

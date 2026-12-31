@@ -200,8 +200,8 @@ namespace polyfem
 			// per body lame parameter dont work here!
 			params_.lambda_mu(0, 0, 0, 0, 0, 0, 0, 0, lambda, mu);
 
-			// convert to nu!
-			nu = lambda / (lambda * (dim - 1) + 2 * mu);
+			// The 2D formula is the plane strain one, which uses the nu of 3D.
+			nu = lambda / (2 * (lambda + mu));
 
 			if (dim == 2)
 			{

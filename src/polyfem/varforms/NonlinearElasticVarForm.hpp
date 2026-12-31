@@ -81,6 +81,8 @@ namespace polyfem::varform
 			const std::string &state_prefix,
 			const InitialConditionOverride *initial_condition_override = nullptr);
 		virtual void init_forms(const json &args, int dim, Eigen::MatrixXd &sol, double t);
+		/// Throws if a material that needs its bound on every element is mixed with others.
+		void check_material_mix(const json &args) const;
 		bool has_macro_strain() const;
 		Eigen::VectorXd init_homogenization_solve(
 			Eigen::MatrixXd &solution,

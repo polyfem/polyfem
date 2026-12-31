@@ -1009,6 +1009,17 @@ namespace polyfem::varform
 		logger().info(" took {}s", timings.solving_time);
 	}
 
+	void NonlinearElasticVarForm::check_material_mix(const json &args) const
+	{
+		// Mixed with other types, the materials become MultiModels, which would evaluate
+		// JensenAMIPS (JensenIsometric) pointwise: the bound covers every element or none.
+		for (const std::string bernstein : {"JensenAMIPS", "JensenIsometric"})
+			if (primary_assembler_->name() != bernstein)
+				for (const json &m : utils::json_as_array(args["materials"]))
+					if (m.is_object() && m.value("type", std::string()) == bernstein)
+						log_and_throw_error("{} cannot be mixed with other material types (its bound replaces the elastic energy on every element)", bernstein);
+	}
+
 	void NonlinearElasticVarForm::init_forms(const json &args, const int dim, Eigen::MatrixXd &sol, const double t)
 	{
 		damping_assembler_ = std::make_shared<assembler::ViscousDamping>();
@@ -1021,13 +1032,7 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
-		// Mixed with other types, the materials become MultiModels, which would evaluate
-		// JensenAMIPS (JensenIsometric) pointwise: the bound covers every element or none.
-		for (const std::string bernstein : {"JensenAMIPS", "JensenIsometric"})
-			if (primary_assembler_->name() != bernstein)
-				for (const json &m : utils::json_as_array(args["materials"]))
-					if (m.is_object() && m.value("type", std::string()) == bernstein)
-						log_and_throw_error("{} cannot be mixed with other material types (its bound replaces the elastic energy on every element)", bernstein);
+		check_material_mix(args);
 		BernsteinValidityForm::Params bernstein_params;
 		if (primary_assembler_->name() == "JensenAMIPS" || primary_assembler_->name() == "JensenIsometric")
 			bernstein_params = read_bernstein_params(args["solver"]["advanced"]["bernstein_validity"]);

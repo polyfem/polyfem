@@ -1,4 +1,4 @@
-from sympy import symbols, trace, det, log, Pow, Rational, MatrixSymbol, Matrix, ccode
+from sympy import symbols, trace, det, log, Pow, Rational, MatrixSymbol, Matrix, ccode, diag
 from pretty_print import C99_print_tensor
 import re
 
@@ -18,14 +18,16 @@ def optimizations(s):
 
 
 def mr_energy(F_):
+    # In 2D (plane strain), extend by a unit stretch out of the plane
+    F3 = F_ if F_.rows == 3 else diag(F_, 1)
     # Right cauchy green tensor
-    RCG = F_ @ F_.T
-    def first(X): return Pow(det(F_), Rational(-2, dim)) * trace(X)
+    RCG = F3 @ F3.T
+    def first(X): return Pow(det(F_), Rational(-2, 3)) * trace(X)
 
-    def second(X): return Pow(det(F_), Rational(-4, dim)) * \
+    def second(X): return Pow(det(F_), Rational(-4, 3)) * \
         Rational(1, 2) * (trace(X)*trace(X) - trace(X*X))
-    energy = c1 * (first(RCG) - dim) + c2 * (second(RCG) - dim) + c3 * \
-        (first(RCG) - dim) * (second(RCG) - dim) + \
+    energy = c1 * (first(RCG) - 3) + c2 * (second(RCG) - 3) + c3 * \
+        (first(RCG) - 3) * (second(RCG) - 3) + \
         d1 * log(det(F_)) * log(det(F_))
     return energy
 

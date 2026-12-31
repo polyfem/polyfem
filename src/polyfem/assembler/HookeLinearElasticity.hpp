@@ -36,8 +36,6 @@ namespace polyfem::assembler
 		// sets the elasticty tensor
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 
-		const ElasticityTensor &elasticity_tensor() const { return elasticity_tensor_; }
-
 		virtual bool is_linear() const override { return true; }
 		bool allow_inversion() const override { return true; }
 		std::string name() const override { return "HookeLinearElasticity"; }
@@ -47,8 +45,7 @@ namespace polyfem::assembler
 								   Eigen::Index point, const MatrixNd &displacement_gradient, OutputStress &stress) const override;
 
 	private:
-		ElasticityTensor elasticity_tensor_;
-		FiberDirection fiber_direction_;
+		ElasticityTensorField elasticity_tensor_;
 
 		// aux function that computes energy
 		// double compute_energy is the same with T=double

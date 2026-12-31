@@ -10,7 +10,7 @@ namespace polyfem::assembler
 	{
 		assert(size() == 2 || size() == 3);
 
-		params_.add_multimaterial(index, params, false, units.stress(), resources);
+		params_.add_multimaterial(index, params, size() == 3, units.stress(), resources);
 	}
 
 	std::map<std::string, Assembler::ParamFunc> IsochoricNeoHookean::parameters() const

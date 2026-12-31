@@ -192,8 +192,11 @@ namespace polyfem::assembler
 			const basis::ElementBases &bs,
 			const basis::ElementBases &gbs,
 			const Eigen::MatrixXd &local_pts,
-			const Eigen::MatrixXd &fun)
-			: t(t), el_id(el_id), bs(bs), gbs(gbs), local_pts(local_pts), fun(fun)
+			const Eigen::MatrixXd &fun,
+			const basis::ElementBases *pressure_bs = nullptr,
+			const Eigen::MatrixXd *pressure = nullptr)
+			: t(t), el_id(el_id), bs(bs), gbs(gbs), local_pts(local_pts), fun(fun),
+			  pressure_bs(pressure_bs), pressure(pressure)
 		{
 		}
 
@@ -203,5 +206,8 @@ namespace polyfem::assembler
 		const basis::ElementBases &gbs;
 		const Eigen::MatrixXd &local_pts;
 		const Eigen::MatrixXd &fun;
+		/// Pressure unknown of a mixed formulation, null otherwise.
+		const basis::ElementBases *pressure_bs;
+		const Eigen::MatrixXd *pressure;
 	};
 } // namespace polyfem::assembler

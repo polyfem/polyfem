@@ -2,18 +2,23 @@
 
 namespace polyfem::assembler
 {
-	void ViscousDamping::compute_stress_aux(const Eigen::MatrixXd &F, const Eigen::MatrixXd &dFdt, Eigen::MatrixXd &dRdF, Eigen::MatrixXd &dRdFdot) const
+	ViscousDamping::ViscousDamping()
+		: psi_("psi"), phi_("phi")
+	{
+	}
+
+	void ViscousDamping::compute_stress_aux(const double psi, const double phi, const Eigen::MatrixXd &F, const Eigen::MatrixXd &dFdt, Eigen::MatrixXd &dRdF, Eigen::MatrixXd &dRdFdot) const
 	{
 		const int size = F.rows();
 
 		Eigen::MatrixXd dEdt = 0.5 * (dFdt.transpose() * F + F.transpose() * dFdt);
 
-		Eigen::MatrixXd tmp = 2 * damping_params_[0] * dEdt + damping_params_[1] * dEdt.trace() * Eigen::MatrixXd::Identity(size, size);
+		Eigen::MatrixXd tmp = 2 * psi * dEdt + phi * dEdt.trace() * Eigen::MatrixXd::Identity(size, size);
 		dRdF = dFdt * tmp;
 		dRdFdot = F * tmp; // Fdot is dFdt
 	}
 
-	void ViscousDamping::compute_stress_grad_aux(const Eigen::MatrixXd &F, const Eigen::MatrixXd &dFdt, Eigen::MatrixXd &d2RdF2, Eigen::MatrixXd &d2RdFdFdot, Eigen::MatrixXd &d2RdFdot2) const
+	void ViscousDamping::compute_stress_grad_aux(const double psi, const double phi, const Eigen::MatrixXd &F, const Eigen::MatrixXd &dFdt, Eigen::MatrixXd &d2RdF2, Eigen::MatrixXd &d2RdFdFdot, Eigen::MatrixXd &d2RdFdot2) const
 	{
 		const int size = F.rows();
 
@@ -46,13 +51,13 @@ namespace polyfem::assembler
 				const int idx = i * size + j;
 				for (size_t k = 0; k < size; ++k)
 				{
-					d2RdF2.row(idx) += (2 * damping_params_[0]) * dFdt(i, k) * dEdotdF.row(k * size + j) + damping_params_[1] * dFdt(i, j) * dEdotdF.row(k * size + k);
+					d2RdF2.row(idx) += (2 * psi) * dFdt(i, k) * dEdotdF.row(k * size + j) + phi * dFdt(i, j) * dEdotdF.row(k * size + k);
 
-					d2RdFdot2.row(idx) += (2 * damping_params_[0]) * F(i, k) * dEdotdFdot.row(k * size + j) + damping_params_[1] * F(i, j) * dEdotdFdot.row(k * size + k);
+					d2RdFdot2.row(idx) += (2 * psi) * F(i, k) * dEdotdFdot.row(k * size + j) + phi * F(i, j) * dEdotdFdot.row(k * size + k);
 
-					d2RdFdFdot(idx, i * size + k) += 2 * damping_params_[0] * dEdt(k, j);
-					d2RdFdFdot.row(idx) += (2 * damping_params_[0]) * (dFdt(i, k) * dEdotdFdot.row(k * size + j)) + damping_params_[1] * (dEdotdFdot.row(k * size + k) * dFdt(i, j));
-					d2RdFdFdot(idx, idx) += damping_params_[1] * dEdt(k, k);
+					d2RdFdFdot(idx, i * size + k) += 2 * psi * dEdt(k, j);
+					d2RdFdFdot.row(idx) += (2 * psi) * (dFdt(i, k) * dEdotdFdot.row(k * size + j)) + phi * (dEdotdFdot.row(k * size + k) * dFdt(i, j));
+					d2RdFdFdot(idx, idx) += phi * dEdt(k, k);
 				}
 			}
 		}
@@ -60,13 +65,21 @@ namespace polyfem::assembler
 
 	void ViscousDamping::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
 	{
-		// TODO add units
 		assert(size() == 2 || size() == 3);
 
-		if (params.contains("psi"))
-			damping_params_[0] = params["psi"];
-		if (params.contains("phi"))
-			damping_params_[1] = params["phi"];
+		for (const auto &[name, param] : {std::make_pair("psi", &psi_), std::make_pair("phi", &phi_)})
+		{
+			param->add_multimaterial(index, params, units.viscosity(), resources);
+			if (param->is_constant(index))
+			{
+				const double value = (*param)(0, 0, 0, 0, index);
+				if (value < 0)
+					log_and_throw_error("The viscosity {} must not be negative, {} given", name, value);
+				is_valid_ = is_valid_ || value > 0;
+			}
+			else
+				is_valid_ = true;
+		}
 	}
 
 	// E := 0.5(F^T F - I), Compute \int F * (2\psi dE/dt + \phi Tr(dE/dt) I) : gradv du
@@ -111,8 +124,10 @@ namespace polyfem::assembler
 			def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(size(), size());
 			vel_def_grad = local_vel.transpose() * delF_delU;
 
-			compute_stress_aux(def_grad, vel_def_grad, dRdF, dRdFdot);
-			G -= delF_delU * dRdFdot * (data.da(p) / data.dt);
+			const double psi = psi_(data.vals.val.row(p), data.t, data.vals.element_id);
+			const double phi = phi_(data.vals.val.row(p), data.t, data.vals.element_id);
+			compute_stress_aux(psi, phi, def_grad, vel_def_grad, dRdF, dRdFdot);
+			G -= delF_delU * dRdFdot * data.da(p);
 		}
 
 		G.transposeInPlace();
@@ -166,8 +181,10 @@ namespace polyfem::assembler
 			dEdt = dFdt.transpose() * def_grad;
 			dEdt = (dEdt + dEdt.transpose()).eval() / 2.;
 
-			Eigen::MatrixXd tmp = (2 * damping_params_[0]) * dEdt + (damping_params_[1] * dEdt.trace()) * Eigen::MatrixXd::Identity(size(), size());
-			G += delF_delU * ((dFdt + def_grad / data.dt) * tmp).transpose() * data.da(p);
+			const double psi = psi_(data.vals.val.row(p), data.t, data.vals.element_id);
+			const double phi = phi_(data.vals.val.row(p), data.t, data.vals.element_id);
+			Eigen::MatrixXd tmp = (2 * psi) * dEdt + (phi * dEdt.trace()) * Eigen::MatrixXd::Identity(size(), size());
+			G += delF_delU * ((data.dt * dFdt + def_grad) * tmp).transpose() * data.da(p);
 		}
 
 		G.transposeInPlace();
@@ -219,8 +236,10 @@ namespace polyfem::assembler
 				def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(size(), size());
 				dFdt = local_vel.transpose() * delF_delU;
 
-				compute_stress_grad_aux(def_grad, dFdt, d2RdF2, d2RdFdFdot, d2RdFdot2);
-				hessian_temp = d2RdF2 + (1. / data.dt) * (d2RdFdFdot + d2RdFdFdot.transpose()) + (1. / data.dt / data.dt) * d2RdFdot2;
+				const double psi = psi_(data.vals.val.row(p), data.t, data.vals.element_id);
+				const double phi = phi_(data.vals.val.row(p), data.t, data.vals.element_id);
+				compute_stress_grad_aux(psi, phi, def_grad, dFdt, d2RdF2, d2RdFdFdot, d2RdFdot2);
+				hessian_temp = data.dt * d2RdF2 + d2RdFdFdot + d2RdFdFdot.transpose() + (1. / data.dt) * d2RdFdot2;
 
 				delF_delU_tensor = Eigen::MatrixXd::Zero(size() * size(), grad.size());
 				for (size_t i = 0; i < local_disp.rows(); ++i)
@@ -275,8 +294,10 @@ namespace polyfem::assembler
 				def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(size(), size());
 				dFdt = local_vel.transpose() * delF_delU;
 
-				compute_stress_grad_aux(def_grad, dFdt, d2RdF2, d2RdFdFdot, d2RdFdot2);
-				stress_grad_Ut_temp = -(1. / data.dt) * d2RdFdFdot - (1. / data.dt / data.dt) * d2RdFdot2;
+				const double psi = psi_(data.vals.val.row(p), data.t, data.vals.element_id);
+				const double phi = phi_(data.vals.val.row(p), data.t, data.vals.element_id);
+				compute_stress_grad_aux(psi, phi, def_grad, dFdt, d2RdF2, d2RdFdFdot, d2RdFdot2);
+				stress_grad_Ut_temp = -d2RdFdFdot - (1. / data.dt) * d2RdFdot2;
 
 				delF_delU_tensor = Eigen::MatrixXd::Zero(size() * size(), grad.size());
 				for (size_t i = 0; i < local_disp.rows(); ++i)
@@ -289,7 +310,7 @@ namespace polyfem::assembler
 		});
 	}
 
-	// E := 0.5(F^T F - I), Compute Energy = \int \psi \| \frac{\partial E}{\partial t} \|^2 + 0.5 \phi (Tr(\frac{\partial E}{\partial t}))^2 du
+	// E := 0.5(F^T F - I), Compute Energy = dt \int \psi \| \frac{\partial E}{\partial t} \|^2 + 0.5 \phi (Tr(\frac{\partial E}{\partial t}))^2 du
 	double ViscousDamping::compute_energy(const NonLinearAssemblerData &data) const
 	{
 		if (data.x_prev.size() != data.x.size())
@@ -329,11 +350,13 @@ namespace polyfem::assembler
 			dEdt = dFdt.transpose() * def_grad;
 			dEdt = (dEdt + dEdt.transpose()).eval() / 2.;
 
-			double val = damping_params_[0] * dEdt.squaredNorm() + 0.5 * damping_params_[1] * pow(dEdt.trace(), 2);
+			const double psi = psi_(data.vals.val.row(p), data.t, data.vals.element_id);
+			const double phi = phi_(data.vals.val.row(p), data.t, data.vals.element_id);
+			double val = psi * dEdt.squaredNorm() + 0.5 * phi * pow(dEdt.trace(), 2);
 			energy += val * data.da(p);
 		}
 
-		return energy;
+		return data.dt * energy;
 	}
 
 	void ViscousDamping::compute_stress_grad(
@@ -352,11 +375,13 @@ namespace polyfem::assembler
 		Eigen::MatrixXd dEdt = Fdot.transpose() * F;
 		dEdt = (dEdt + dEdt.transpose()).eval() / 2.;
 
-		Eigen::MatrixXd tmp = (2 * damping_params_[0]) * dEdt + (damping_params_[1] * dEdt.trace()) * Eigen::MatrixXd::Identity(size(), size());
-		stress = (Fdot + (1. / dt) * F) * tmp;
+		const double psi = psi_(data.global_pts, data.t, data.el_id);
+		const double phi = phi_(data.global_pts, data.t, data.el_id);
+		Eigen::MatrixXd tmp = (2 * psi) * dEdt + (phi * dEdt.trace()) * Eigen::MatrixXd::Identity(size(), size());
+		stress = (dt * Fdot + F) * tmp;
 
-		compute_stress_grad_aux(F, Fdot, d2RdF2, d2RdFdFdot, d2RdFdot2);
-		result = d2RdF2 + (1. / dt) * (d2RdFdFdot + d2RdFdFdot.transpose()) + (1. / dt / dt) * d2RdFdot2;
+		compute_stress_grad_aux(psi, phi, F, Fdot, d2RdF2, d2RdFdFdot, d2RdFdot2);
+		result = dt * d2RdF2 + d2RdFdFdot + d2RdFdFdot.transpose() + (1. / dt) * d2RdFdot2;
 	}
 
 	void ViscousDamping::compute_stress_prev_grad(
@@ -371,8 +396,10 @@ namespace polyfem::assembler
 		const Eigen::MatrixXd def_grad_fd = (grad_u_i - prev_grad_u_i) / dt;
 		Eigen::MatrixXd d2RdF2, d2RdFdFdot, d2RdFdot2;
 
-		compute_stress_grad_aux(def_grad, def_grad_fd, d2RdF2, d2RdFdFdot, d2RdFdot2);
-		result = -(1. / dt) * d2RdFdFdot - (1. / dt / dt) * d2RdFdot2;
+		const double psi = psi_(data.global_pts, data.t, data.el_id);
+		const double phi = phi_(data.global_pts, data.t, data.el_id);
+		compute_stress_grad_aux(psi, phi, def_grad, def_grad_fd, d2RdF2, d2RdFdFdot, d2RdFdot2);
+		result = -d2RdFdFdot - (1. / dt) * d2RdFdot2;
 	}
 
 	void ViscousDamping::compute_dstress_dpsi_dphi(
@@ -388,7 +415,7 @@ namespace polyfem::assembler
 		const Eigen::MatrixXd dFdt = (grad_u_i - prev_grad_u_i) / dt;
 		const Eigen::MatrixXd dEdt = 0.5 * (dFdt.transpose() * F + F.transpose() * dFdt);
 
-		dstress_dpsi = 2 * (dFdt + F / dt) * dEdt;
-		dstress_dphi = dEdt.trace() * (dFdt + F / dt);
+		dstress_dpsi = 2 * (dt * dFdt + F) * dEdt;
+		dstress_dphi = dEdt.trace() * (dt * dFdt + F);
 	}
 } // namespace polyfem::assembler

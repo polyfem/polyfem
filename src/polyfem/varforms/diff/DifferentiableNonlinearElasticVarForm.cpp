@@ -227,6 +227,7 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		check_material_mix(args);
 		if (primary_assembler_->name() == "JensenAMIPS" || primary_assembler_->name() == "JensenIsometric")
 			log_and_throw_error("The {} material is not supported in differentiable mode (no shape derivatives)", primary_assembler_->name());
 

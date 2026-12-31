@@ -27,7 +27,7 @@ namespace polyfem::assembler
 		for (int d = 0; d < size(); ++d)
 			val(d) = pt(d).getValue();
 
-		const auto nu = viscosity_(val, 0, 0);
+		const double nu = viscosity_.uniform(name());
 		for (int d = 0; d < size(); ++d)
 		{
 			res(d) = -val.dot(pt(d).getGradient()) + nu * pt(d).getHessian().trace();

@@ -149,6 +149,8 @@ namespace polyfem::solver
 		  conservative_max_iter_(conservative_max_iter),
 		  dt_(dt)
 	{
+		if (jacobian_threshold_ != 0)
+			log_and_throw_error("solver/advanced/jacobian_threshold must be 0, the inversion check only tells whether the Jacobian is positive");
 		if (assembler_.is_linear())
 			compute_cached_stiffness();
 		// mat_cache_ = std::make_unique<utils::DenseMatrixCache>();

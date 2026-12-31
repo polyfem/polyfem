@@ -1,8 +1,7 @@
 #include "ElasticVarForm.hpp"
 
+#include <polyfem/assembler/AssemblerUtils.hpp>
 #include <polyfem/assembler/ElementAssemblyValues.hpp>
-
-#include <polyfem/assembler/MultiModel.hpp>
 
 #include <polyfem/autogen/auto_p_bases.hpp>
 #include <polyfem/autogen/auto_q_bases.hpp>
@@ -141,23 +140,6 @@ namespace polyfem::varform
 		pure_mass_assembler_->set_size(mass_assembler_->size());
 
 		problem->init(mesh);
-
-		if (assembler::MultiModel *mm = dynamic_cast<assembler::MultiModel *>(primary_assembler_.get()))
-		{
-			assert(args["materials"].is_array());
-
-			std::vector<std::string> materials(mesh.n_elements());
-
-			std::map<int, std::string> mats;
-
-			for (const auto &m : args["materials"])
-				mats[m["id"].get<int>()] = m["type"];
-
-			for (int i = 0; i < materials.size(); ++i)
-				materials[i] = mats.at(mesh.get_body_id(i));
-
-			mm->init_multimodels(materials);
-		}
 	}
 
 	void ElasticVarForm::build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args)
@@ -514,7 +496,8 @@ namespace polyfem::varform
 		const time_integrator::ImplicitTimeIntegrator *time_integrator,
 		const std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> &named_forms,
 		const solver::Form *elastic_form,
-		const solver::ContactForm *contact_form, const ElasticOutputState *output_state) const
+		const solver::ContactForm *contact_form, const ElasticOutputState *output_state,
+		const FESpace *pressure_space, const Eigen::MatrixXd *pressure) const
 	{
 		std::vector<io::OutputField> fields;
 		if (!mesh_ || !problem || solution.size() <= 0)
@@ -534,6 +517,11 @@ namespace polyfem::varform
 		const bool scalar_values = paraview_options["scalar_values"];
 		const bool use_spline = args["space"]["basis_type"] == "Spline";
 		const bool explicit_fields = !options.fields.empty();
+		const auto output_data = [&](const int e, const Eigen::MatrixXd &local_pts) {
+			return assembler::OutputData(
+				sample.time, e, space_.basis_list()[e], space_.geometry_basis_list()[e], local_pts, solution,
+				pressure_space ? &pressure_space->basis_list()[e] : nullptr, pressure);
+		};
 		StiffnessMatrix interpolation;
 		const auto get_interpolation = [&]() -> const StiffnessMatrix & {
 			if (interpolation.rows() != sample.local_points.rows())
@@ -656,9 +644,7 @@ namespace polyfem::varform
 					if (element_id >= 0)
 					{
 						const Eigen::MatrixXd local_points = sample.local_points.middleRows(begin, end - begin);
-						const assembler::OutputData data(sample.time, element_id,
-														 space_.basis_list()[element_id], space_.geometry_basis_list()[element_id], local_points, solution);
-						primary_assembler_->compute_output_values(data,
+						primary_assembler_->compute_output_values(output_data(element_id, local_points),
 																  sample_scalar ? &local_scalar : nullptr, sample_tensor ? &local_tensor : nullptr);
 						scatter_values(local_scalar, sampled_scalar, begin, end - begin);
 						scatter_values(local_tensor, sampled_tensor, begin, end - begin);
@@ -836,7 +822,7 @@ namespace polyfem::varform
 				if ((scalar_values && !reuse_scalar) || (tensor_values && !reuse_tensor))
 				{
 					primary_assembler_->compute_output_values(
-						assembler::OutputData(sample.time, e, bs, gbs, local_pts, solution),
+						output_data(e, local_pts),
 						scalar_values && !reuse_scalar ? &tmp_s : nullptr,
 						tensor_values && !reuse_tensor ? &tmp_t : nullptr);
 					// Energy uses the per-element mean assembled with the raw samples.
@@ -1027,7 +1013,7 @@ namespace polyfem::varform
 				}
 
 				std::vector<assembler::Assembler::NamedMatrix> tensor_flat;
-				primary_assembler_->compute_tensor_value(assembler::OutputData(sample.time, e, bs, gbs, points, solution), tensor_flat);
+				primary_assembler_->compute_tensor_value(output_data(e, points), tensor_flat);
 
 				for (long n = 0; n < vals.basis_values.size(); ++n)
 				{
@@ -1061,9 +1047,8 @@ namespace polyfem::varform
 						continue;
 
 					std::vector<assembler::Assembler::NamedMatrix> tensor_flat;
-					primary_assembler_->compute_tensor_value(
-						assembler::OutputData(sample.time, element_id, space_.basis_list()[element_id], space_.geometry_basis_list()[element_id], sample.local_points.row(i), solution),
-						tensor_flat);
+					const Eigen::MatrixXd local_point = sample.local_points.row(i);
+					primary_assembler_->compute_tensor_value(output_data(element_id, local_point), tensor_flat);
 
 					assert(tensor_flat[0].first == "cauchy_stess");
 					Eigen::Map<Eigen::MatrixXd> tensor(tensor_flat[0].second.data(), actual_dim, actual_dim);
@@ -1446,15 +1431,20 @@ namespace polyfem::varform
 		{
 			Eigen::MatrixXd stress;
 			Eigen::VectorXd mises;
-			io::Evaluator::compute_stress_at_quadrature_points(
-				*mesh_, problem->is_scalar(), space_.basis_list(), space_.geometry_basis_list(),
-				space_.disc_orders, space_.disc_ordersq, *primary_assembler_, solution, tend,
-				stress, mises);
+			compute_stress_at_quadrature_points(solution, tend, stress, mises);
 			if (!stress_path.empty())
 				io::write_matrix(stress_path, stress);
 			if (!mises_path.empty())
 				io::write_matrix(mises_path, mises);
 		}
+	}
+
+	void ElasticVarForm::compute_stress_at_quadrature_points(const Eigen::MatrixXd &solution, const double t, Eigen::MatrixXd &stress, Eigen::VectorXd &von_mises) const
+	{
+		io::Evaluator::compute_stress_at_quadrature_points(
+			*mesh_, problem->is_scalar(), space_.basis_list(), space_.geometry_basis_list(),
+			space_.disc_orders, space_.disc_ordersq, *primary_assembler_, solution, t,
+			stress, von_mises);
 	}
 
 	void ElasticVarForm::save_json(const Eigen::MatrixXd &solution, std::ostream &out) const

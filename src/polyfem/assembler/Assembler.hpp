@@ -204,6 +204,8 @@ namespace polyfem::assembler
 
 		void set_materials(const std::vector<int> &body_ids, const json &body_params, const Units &units, const io::ResourceIO &resources);
 		virtual void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) {}
+		/// Bodies without material parameters are an error instead of a warning.
+		virtual bool needs_all_materials() const { return false; }
 
 		virtual void update_lame_params(const Eigen::MatrixXd &lambdas, const Eigen::MatrixXd &mus)
 		{
@@ -432,7 +434,8 @@ namespace polyfem::assembler
 		ElasticityAssembler() {}
 		virtual ~ElasticityAssembler() = default;
 
-		void set_use_robust_jacobian();
+		/// Evaluate det F with the robust method, also in the models this one is made of.
+		virtual void set_use_robust_jacobian();
 
 		void compute_scalar_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
 		void compute_tensor_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;

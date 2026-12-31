@@ -25,6 +25,7 @@ namespace polyfem
 		std::string permittivity() const { return fmt::format("{}/{}", capacitance(), length_); }
 
 		std::string stress() const { return fmt::format("{}/({}*{}^2)", mass_, length_, time_); }
+		std::string one_over_stress() const { return fmt::format("{}*{}^2/{}", length_, time_, mass_); }
 		std::string density() const { return fmt::format("{}/{}^3", mass_, length_); }
 		std::string velocity() const { return fmt::format("{}/{}", length_, time_); }
 		std::string acceleration() const { return fmt::format("{}/{}^2", length_, time_); }
