@@ -261,7 +261,7 @@ namespace polyfem
 			io::MshWriter::write(
 				path.string(), remeshed_vertices, remeshed_elements,
 				std::vector<int>(remeshed_elements.rows(), body_id),
-				opt_state.varforms[state]->get_mesh().is_volume(), false);
+				opt_state.varforms[state]->get_mesh().is_volume(), /*binary=*/true);
 			return true;
 		}
 	} // namespace

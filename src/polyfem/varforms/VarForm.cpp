@@ -3,6 +3,7 @@
 #include <polyfem/assembler/AssemblerUtils.hpp>
 
 #include <polyfem/io/Evaluator.hpp>
+#include <polyfem/io/MatrixIO.hpp>
 #include <polyfem/io/OutputWriter.hpp>
 #include <polyfem/varforms/VarFormUtils.hpp>
 
@@ -246,6 +247,10 @@ namespace polyfem::varform
 
 		this->output_path = out_path;
 		output_sampler_initialized_ = false;
+
+		const json::json_pointer save_nl_solve_sequence("/output/advanced/save_nl_solve_sequence");
+		if (args.contains(save_nl_solve_sequence) && args[save_nl_solve_sequence].get<bool>())
+			logger().warn("save_nl_solve_sequence is not implemented, no files are written for the nonlinear iterations.");
 	}
 
 	void VarForm::validate_time_dependence() const
@@ -649,6 +654,10 @@ namespace polyfem::varform
 		prepare();
 		if (checkpoint_reader_)
 			deserialize_checkpoint(checkpoint_reader_->get(), sol);
+		if (args["output"]["stats"].get<bool>() && !writes_solver_stats())
+			logger().warn("Option output/stats is ignored, energy.csv and stats.csv are only written for transient nonlinear elasticity.");
+		if (args["output"]["paraview"]["options"]["jacobian_validity"].get<bool>() && problem->is_scalar())
+			logger().warn("Option jacobian_validity is ignored, the solution is not a displacement.");
 		bool asynchronous = args["output"]["advanced"]["save_time_sequence"].get<bool>()
 							&& args["output"]["paraview"].value("async", true);
 		if (asynchronous && args["output"]["paraview"]["options"]["use_hdf5"].get<bool>())
@@ -1039,10 +1048,12 @@ namespace polyfem::varform
 
 	Eigen::VectorXi VarForm::checkpoint_ordering(const FESpace &space) const
 	{
-		if (!space.mesh_nodes || space.mesh_nodes->n_nodes() != space.n_bases)
+		// The obstacle vertices follow the mesh nodes in the order of the obstacle, they are never reordered.
+		const int n_nodes = space.n_bases - space.n_obstacle_nodes;
+		if (!space.mesh_nodes || space.mesh_nodes->n_nodes() != n_nodes)
 			return {};
 
-		std::vector<int> nodes(space.n_bases);
+		std::vector<int> nodes(n_nodes);
 		std::iota(nodes.begin(), nodes.end(), 0);
 		std::stable_sort(nodes.begin(), nodes.end(), [&space](const int lhs, const int rhs) {
 			const RowVectorNd left = space.mesh_nodes->node_position(lhs);
@@ -1079,7 +1090,9 @@ namespace polyfem::varform
 		const std::string path = "/checkpoint/state/orderings/" + name;
 		if (!reader.exists(path))
 		{
-			if (checkpoint_reorder_enabled() || current_ordering.size() != 0)
+			if (!checkpoint_reorder_enabled() && space.n_obstacle_nodes > 0)
+				logger().warn("The checkpoint has no {}: cannot check that the nodes are numbered in the same way.", path);
+			else if (checkpoint_reorder_enabled() || current_ordering.size() != 0)
 				log_and_throw_error("Checkpoint reordering requires {}.", path);
 			return;
 		}
@@ -1147,8 +1160,9 @@ namespace polyfem::varform
 			const std::string vtu_path = resolve_output_path(fmt::format(step_name + "{:d}.vtu", global_t));
 			const std::string vtm_path = resolve_output_path(fmt::format(step_name + "{:d}.vtm", global_t));
 			const std::string pvd_path = resolve_output_path(args["output"]["paraview"]["file_name"]);
+			const double first_time = first_output_time(t0, dt);
 			const auto opts = export_options(current_space);
-			output_writer_->enqueue([&, current_space, opts, global_t, skip_frame, step_name, vtu_path, vtm_path, pvd_path] {
+			output_writer_->enqueue([&, current_space, opts, global_t, first_time, skip_frame, step_name, vtu_path, vtm_path, pvd_path] {
 				auto space = current_space;
 				auto obstacle = space.obstacle ? std::make_shared<mesh::Obstacle>(*space.obstacle) : nullptr;
 				space.obstacle = obstacle.get();
@@ -1163,7 +1177,7 @@ namespace polyfem::varform
 				if (!fields)
 					output_geometry_.save_vtu(vtu_path, space, output_field_function(solution, opts), time, dt, opts, *vtm, "", &writes);
 				return [this, space, obstacle, fields = std::move(fields), writes = std::move(writes), vtm = std::move(vtm),
-						time, dt, t0, opts, global_t, skip_frame, step_name, vtu_path, vtm_path, pvd_path]() mutable {
+						time, dt, first_time, opts, global_t, skip_frame, step_name, vtu_path, vtm_path, pvd_path]() mutable {
 					if (fields)
 						output_geometry_.save_vtu(vtu_path, space, fields, time, dt, opts, *vtm, "");
 					else
@@ -1171,7 +1185,7 @@ namespace polyfem::varform
 							write();
 					vtm->save(vtm_path);
 					if (!pvd_path.empty())
-						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, t0, dt, skip_frame);
+						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, first_time, dt, skip_frame);
 				};
 			});
 			return;
@@ -1187,7 +1201,7 @@ namespace polyfem::varform
 		output_geometry_.save_pvd(
 			resolve_output_path(args["output"]["paraview"]["file_name"]),
 			[step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); },
-			global_t, t0, dt, args["output"]["paraview"]["skip_frame"].get<int>());
+			global_t, first_output_time(t0, dt), dt, args["output"]["paraview"]["skip_frame"].get<int>());
 	}
 
 	void VarForm::flush_output() const
@@ -1224,19 +1238,18 @@ namespace polyfem::varform
 		return true;
 	}
 
-	void VarForm::save_subsolve(const int i, const int t, const Eigen::MatrixXd &solution) const
+	void VarForm::save_subsolve(const int i, const int step, const Eigen::MatrixXd &solution) const
 	{
 		const io::OutputSpace space = output_space();
 		if (!space.mesh || !args["output"]["advanced"]["save_solve_sequence_debug"].get<bool>())
 			return;
 
 		const bool has_time = args.contains("time") && !args["time"].is_null();
-		double dt = 1;
-		double time = t;
+		double time = 1, dt = 1; // static problems are solved at time 1
 		if (has_time)
 		{
 			dt = args["time"]["dt"];
-			time = args["time"]["t0"].get<double>() + t * dt;
+			time = args["time"]["t0"].get<double>() + step * dt;
 		}
 
 		ensure_output_sampler();
@@ -1245,6 +1258,47 @@ namespace polyfem::varform
 			resolve_output_path(fmt::format("solve_{:d}.vtu", i)),
 			space, output_field_function(solution, opts), time, dt,
 			opts);
+	}
+
+	void VarForm::export_nodal_data(const FESpace &space, const int value_dim, const Eigen::MatrixXd &solution, const bool reorder) const
+	{
+		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
+		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
+
+		Eigen::VectorXi input_to_node; // node of every input vertex, -1 without node
+		if (reorder && !(solution_path.empty() && nodes_path.empty()))
+		{
+			const Eigen::VectorXi &map = space.space_in_node_to_node;
+			if (map.size() == 0)
+				logger().warn("The order of the input vertices is not available for this space, the solution and the nodes are written in the order of polyfem.");
+			else
+			{
+				// The map ends with the last vertex that has a node.
+				input_to_node.setConstant(std::max<int>(map.size(), mesh_->n_vertices()), -1);
+				input_to_node.head(map.size()) = map;
+			}
+		}
+
+		if (!solution_path.empty())
+		{
+			const Eigen::MatrixXd primary = solution.topRows(std::min<int>(solution.rows(), space.n_bases * value_dim));
+			if (input_to_node.size() > 0)
+				io::write_matrix(solution_path, utils::unreorder_matrix(utils::unflatten(primary, value_dim), input_to_node, input_to_node.size()));
+			else
+				io::write_matrix(solution_path, primary);
+		}
+
+		if (!nodes_path.empty())
+		{
+			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space.n_bases, mesh_->dimension());
+			for (const basis::ElementBases &element_bases : space.basis_list())
+				for (const basis::Basis &basis : element_bases.bases)
+					for (const auto &global : basis.global())
+						nodes.row(global.index) = global.node;
+			if (input_to_node.size() > 0)
+				nodes = utils::unreorder_matrix(nodes, input_to_node, input_to_node.size());
+			io::write_matrix(nodes_path, nodes);
+		}
 	}
 
 	void VarForm::notify_time_step(const int t, const int time_steps, const double t0, const double dt) const
@@ -1256,6 +1310,11 @@ namespace polyfem::varform
 	int VarForm::output_file_index(const int t) const
 	{
 		return t + output_index_offset_;
+	}
+
+	double VarForm::first_output_time(const double t0, const double dt) const
+	{
+		return t0 - output_index_offset_ * dt;
 	}
 
 	std::string VarForm::resolve_output_path(const std::string &path) const

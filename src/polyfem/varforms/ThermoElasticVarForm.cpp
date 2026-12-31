@@ -263,8 +263,8 @@ namespace polyfem::varform
 		temperature_problem_->set_parameters(bc, resources_);
 		problem->set_parameters(args["initial_conditions"], resources_);
 		temperature_problem_->set_parameters(args["initial_conditions"], resources_);
+		// The reference solution is the displacement, the temperature has none.
 		problem->set_parameters(args["output"], resources_);
-		temperature_problem_->set_parameters(args["output"], resources_);
 
 		problem->set_units(*primary_assembler_, units);
 		temperature_problem_->set_units(*temperature_assembler_, units);
@@ -392,6 +392,7 @@ namespace polyfem::varform
 
 		const int n_fe_bases = space_.n_bases;
 		space_.n_bases += obstacle.n_vertices();
+		space_.n_obstacle_nodes = obstacle.n_vertices();
 
 		if (is_contact_enabled())
 		{

@@ -3,6 +3,7 @@
 #include <polyfem/Common.hpp>
 
 #include <polyfem/assembler/ElementAssemblyValues.hpp>
+#include <polyfem/assembler/Problem.hpp>
 #include <polyfem/basis/ElementBases.hpp>
 #include <polyfem/io/Evaluator.hpp>
 #include <polyfem/io/OutputData.hpp>
@@ -100,14 +101,33 @@ namespace polyfem::varform::internal
 		expanded.makeCompressed();
 	}
 
-	inline bool write_matrix_market(const json &args, const StiffnessMatrix &stiffness)
+	/// Append the reference solution at the samples and the distance of the sampled solution from it.
+	inline void append_exact_solution(
+		const assembler::Problem &problem,
+		const io::OutputSample &sample,
+		const io::OutputFieldOptions &options,
+		const Eigen::MatrixXd &values,
+		std::vector<io::OutputField> &fields)
 	{
-		const std::string full_mat_path = args["output"]["data"]["full_mat"];
-		if (full_mat_path.empty())
-			return false;
+		if (!problem.has_exact_sol() || sample.points.rows() != values.rows())
+			return;
 
-		Eigen::saveMarket(stiffness, full_mat_path);
-		return true;
+		Eigen::MatrixXd exact;
+		problem.exact(sample.points, sample.time, exact);
+		if (exact.rows() != values.rows() || exact.cols() != values.cols())
+			return;
+
+		if (options.export_field("exact"))
+			fields.push_back({"exact", exact, io::OutputField::Association::Point});
+		if (options.export_field("error"))
+			fields.push_back({"error", (values - exact).rowwise().norm(), io::OutputField::Association::Point});
+	}
+
+	/// Write a matrix in the Matrix Market format, nothing if the path is empty.
+	inline void write_matrix_market(const std::string &path, const StiffnessMatrix &matrix)
+	{
+		if (!path.empty() && !Eigen::saveMarket(matrix, path))
+			logger().error("Failed to write to file: {}", path);
 	}
 
 	/// Throws if an entry of one of these lists of boundary_conditions names the FE space.

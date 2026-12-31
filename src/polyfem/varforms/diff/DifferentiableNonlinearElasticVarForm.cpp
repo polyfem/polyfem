@@ -323,7 +323,9 @@ namespace polyfem::varform
 			logger().info("Lagging iteration 1:");
 		}
 
-		save_subsolve(0, step, solution);
+		// The start of a later step is the result of the last subsolve, which is already saved.
+		if (stats.solver_info.empty())
+			save_subsolve(0, step, solution);
 
 		solver::ALSolver al_solver(
 			solve_data_.al_form,

@@ -343,7 +343,7 @@ namespace polyfem::varform
 		stats.nn_zero = stiffness.nonZeros();
 		stats.num_dofs = stiffness.rows();
 		stats.mat_size = (long long)stiffness.rows() * (long long)stiffness.cols();
-		write_matrix_market(args, stiffness);
+		write_matrix_market(resolve_output_path(args["output"]["data"]["full_mat"]), stiffness);
 	}
 
 	void IncompressibleElasticVarForm::solve_linear_system(
@@ -361,7 +361,7 @@ namespace polyfem::varform
 			boundary_.boundary_nodes,
 			x,
 			primary_ndof(),
-			args["output"]["data"]["stiffness_mat"],
+			resolve_output_path(args["output"]["data"]["stiffness_mat"]),
 			compute_spectrum,
 			/*is_fluid=*/false,
 			/*use_avg_pressure=*/false);

@@ -322,6 +322,7 @@ namespace polyfem::io
 		/// @param[in] mesh mesh
 		/// @param[in] output_orders output cell order per element
 		/// @param[in] bases bases used to map output reference nodes
+		/// @param[in] boundary_only in 3D, build only elements touching the boundary
 		/// @param[out] points mesh points
 		/// @param[out] elements mesh high-order cells
 		/// @param[out] el_id mapping from points to elements id
@@ -330,6 +331,7 @@ namespace polyfem::io
 			const mesh::Mesh &mesh,
 			const Eigen::VectorXi &output_orders,
 			const std::vector<basis::ElementBases> &bases,
+			const bool boundary_only,
 			Eigen::MatrixXd &points,
 			std::vector<paraviewo::CellElement> &elements,
 			Eigen::MatrixXi &el_id,

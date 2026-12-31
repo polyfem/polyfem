@@ -1,11 +1,25 @@
 #include "EdgeSampler.hpp"
 
+#include <array>
 #include <cassert>
+#include <vector>
 
 namespace polyfem
 {
 	namespace utils
 	{
+		namespace
+		{
+			/// Samples the segments between the given points, both ends included.
+			void sample_segments(const int resolution, const std::vector<std::array<Eigen::RowVector3d, 2>> &segments, Eigen::MatrixXd &samples)
+			{
+				samples.resize(segments.size() * resolution, 3);
+				const Eigen::VectorXd t = Eigen::VectorXd::LinSpaced(resolution, 0, 1);
+				for (int e = 0; e < segments.size(); ++e)
+					samples.middleRows(e * resolution, resolution) = (1 - t.array()).matrix() * segments[e][0] + t * segments[e][1];
+			}
+		} // namespace
+
 		void EdgeSampler::sample_2d_cube(const int resolution, Eigen::MatrixXd &samples)
 		{
 			samples.resize(4 * resolution, 2);
@@ -166,6 +180,18 @@ namespace polyfem
 			samples.block(ii * resolution, 0, resolution, 1).setOnes();
 			samples.block(ii * resolution, 1, resolution, 1).setOnes();
 			samples.block(ii * resolution, 2, resolution, 1) = t;
+		}
+
+		void EdgeSampler::sample_3d_prism(const int resolution, Eigen::MatrixXd &samples)
+		{
+			const Eigen::RowVector3d a(0, 0, 0), b(1, 0, 0), c(0, 1, 0), z(0, 0, 1);
+			sample_segments(resolution, {{{a, b}}, {{b, c}}, {{c, a}}, {{a + z, b + z}}, {{b + z, c + z}}, {{c + z, a + z}}, {{a, a + z}}, {{b, b + z}}, {{c, c + z}}}, samples);
+		}
+
+		void EdgeSampler::sample_3d_pyramid(const int resolution, Eigen::MatrixXd &samples)
+		{
+			const Eigen::RowVector3d a(0, 0, 0), b(1, 0, 0), c(1, 1, 0), d(0, 1, 0), apex(0, 0, 1 - 1e-8);
+			sample_segments(resolution, {{{a, b}}, {{b, c}}, {{c, d}}, {{d, a}}, {{a, apex}}, {{b, apex}}, {{c, apex}}, {{d, apex}}}, samples);
 		}
 	} // namespace utils
 } // namespace polyfem

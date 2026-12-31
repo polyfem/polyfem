@@ -363,6 +363,7 @@ namespace polyfem::varform
 		// before constructing collision/contact state.
 		const int n_fe_bases = space_.n_bases;
 		space_.n_bases += obstacle.n_vertices();
+		space_.n_obstacle_nodes = obstacle.n_vertices();
 
 		if (is_contact_enabled())
 		{
@@ -1637,7 +1638,9 @@ namespace polyfem::varform
 			logger().info("Lagging iteration 1:");
 		}
 
-		save_subsolve(0, step, sol);
+		// The start of a later step is the result of the last subsolve, which is already saved.
+		if (stats.solver_info.empty())
+			save_subsolve(0, step, sol);
 
 		ALSolver al_solver(
 			solve_data_.al_form,

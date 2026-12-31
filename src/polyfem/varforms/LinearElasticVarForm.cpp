@@ -7,26 +7,12 @@
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/Timer.hpp>
-
-#include <unsupported/Eigen/SparseExtra>
+#include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <polysolve/linear/FEMSolver.hpp>
 
 namespace polyfem::varform
 {
-	namespace
-	{
-		bool write_matrix_market(const json &args, const StiffnessMatrix &stiffness)
-		{
-			const std::string full_mat_path = args["output"]["data"]["full_mat"];
-			if (full_mat_path.empty())
-				return false;
-
-			Eigen::saveMarket(stiffness, full_mat_path);
-			return true;
-		}
-	} // namespace
-
 	void LinearElasticVarForm::reset()
 	{
 		ElasticVarForm::reset();
@@ -76,7 +62,7 @@ namespace polyfem::varform
 		stats.mat_size = (long long)stiffness.rows() * (long long)stiffness.cols();
 		logger().info("sparsity: {}/{}", stats.nn_zero, stats.mat_size);
 
-		write_matrix_market(args, stiffness);
+		internal::write_matrix_market(resolve_output_path(args["output"]["data"]["full_mat"]), stiffness);
 	}
 
 	void LinearElasticVarForm::solve_linear_system(
@@ -100,7 +86,7 @@ namespace polyfem::varform
 			boundary_.boundary_nodes,
 			x,
 			precond_num,
-			args["output"]["data"]["stiffness_mat"],
+			resolve_output_path(args["output"]["data"]["stiffness_mat"]),
 			compute_spectrum,
 			primary_assembler_->is_fluid(),
 			/*use_avg_pressure=*/true);

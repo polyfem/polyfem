@@ -359,6 +359,9 @@ Eigen::MatrixXd canonical_checkpoint_solution(const std::filesystem::path &path)
 	convert(pressure, 1);
 	convert(mesh_motion, dimension);
 	convert(solid, dimension);
+	// The displacement before the temperature can end with the rows of an obstacle.
+	if (temperature.size() > 0)
+		offset = solution.rows() - temperature.size();
 	convert(temperature, 1);
 	REQUIRE(offset <= solution.rows());
 	return canonical;

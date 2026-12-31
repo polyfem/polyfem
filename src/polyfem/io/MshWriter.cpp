@@ -1,9 +1,32 @@
 #include "MshWriter.hpp"
 
+#include <polyfem/utils/Logger.hpp>
+
 #include <mshio/mshio.h>
 
 namespace polyfem::io
 {
+	namespace
+	{
+		/// Gmsh type of a linear element
+		int gmsh_element_type(const bool is_volume, const int n_vertices)
+		{
+			if (!is_volume && n_vertices == 3)
+				return 2; // triangle
+			if (!is_volume && n_vertices == 4)
+				return 3; // quad
+			if (is_volume && n_vertices == 4)
+				return 4; // tet
+			if (is_volume && n_vertices == 8)
+				return 5; // hex
+			if (is_volume && n_vertices == 6)
+				return 6; // prism
+			if (is_volume && n_vertices == 5)
+				return 7; // pyramid
+			log_and_throw_error("Cannot write a {} element with {} vertices to a Gmsh file.", is_volume ? "3D" : "2D", n_vertices);
+		}
+	} // namespace
+
 	void MshWriter::write(
 		const std::string &path,
 		const mesh::Mesh &mesh,
@@ -11,7 +34,7 @@ namespace polyfem::io
 	{
 		Eigen::MatrixXd points(mesh.n_vertices(), mesh.dimension());
 		for (int i = 0; i < mesh.n_vertices(); ++i)
-			points.col(i) = mesh.point(i);
+			points.row(i) = mesh.point(i);
 
 		std::vector<std::vector<int>> cells(mesh.n_elements());
 		for (int i = 0; i < mesh.n_elements(); ++i)
@@ -93,11 +116,9 @@ namespace polyfem::io
 			block.entity_dim = points.cols(); // The dimension of the elements.
 			block.entity_tag = 1;             // The entity these elements belongs to.
 			const int n_local_v = cells[i].size();
-			// only tet and tri for the moment
-			assert(n_local_v == 3 || n_local_v == 4);
 
-			block.element_type = n_local_v == 3 ? 2 : 4; // See element type table below.
-			block.num_elements_in_block = 1;             // The number of elements in this block.
+			block.element_type = gmsh_element_type(is_volume, n_local_v);
+			block.num_elements_in_block = 1; // The number of elements in this block.
 			block.data.push_back(i + 1);
 			for (int j = 0; j < n_local_v; ++j)
 				block.data.push_back(cells[i][j] + 1); // See more detail below.

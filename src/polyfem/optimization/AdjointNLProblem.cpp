@@ -378,7 +378,7 @@ namespace polyfem::solver
 			varform->get_vertices(V);
 			varform->get_elements(F);
 			if (varform->get_mesh().is_volume())
-				io::MshWriter::write(rest_mesh_path, V, F, varform->get_mesh().get_body_ids(), true, false);
+				io::MshWriter::write(rest_mesh_path, V, F, varform->get_mesh().get_body_ids(), /*is_volume=*/true, /*binary=*/true);
 			else
 				io::OBJWriter::write(rest_mesh_path, V, F);
 		}

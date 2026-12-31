@@ -1035,9 +1035,9 @@ namespace polyfem
 			get_edges(p0, p1);
 			p = p0 - p1;
 			logger().debug("-- edge length after normalization:");
-			logger().debug("   min: ", p.rowwise().norm().minCoeff());
-			logger().debug("   max: ", p.rowwise().norm().maxCoeff());
-			logger().debug("   avg: ", p.rowwise().norm().mean());
+			logger().debug("   min: {}", p.rowwise().norm().minCoeff());
+			logger().debug("   max: {}", p.rowwise().norm().maxCoeff());
+			logger().debug("   avg: {}", p.rowwise().norm().mean());
 		}
 
 		// void CMesh3D::triangulate_faces(Eigen::MatrixXi &tris, Eigen::MatrixXd &pts, std::vector<int> &ranges) const

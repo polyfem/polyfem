@@ -112,8 +112,8 @@ namespace polyfem::varform
 			const Eigen::MatrixXd &displacement, const Eigen::MatrixXd &growth,
 			Eigen::MatrixXd &cauchy, Eigen::MatrixXd &pk1, Eigen::MatrixXd &pk2,
 			Eigen::MatrixXd &von_mises, Eigen::MatrixXd &energy) const;
-		/// The elastic base evaluates von_mises, cauchy_stess_*, pk1_stess_*,
-		/// pk2_stess_* (and the *_avg variants), energy and energy_avg with the
+		/// The elastic base evaluates von_mises, cauchy_stress_*, pk1_stress_*,
+		/// pk2_stress_* (and the *_avg variants), energy and energy_avg with the
 		/// ungrown material at the total F; overwrite the ones it emitted with the
 		/// grown-material values.
 		void replace_stress_fields(

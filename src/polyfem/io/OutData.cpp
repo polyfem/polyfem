@@ -1662,6 +1662,10 @@ namespace polyfem::io
 		std::vector<std::pair<int, int>> edges;
 		std::vector<std::tuple<int, int, int>> tris;
 
+		// The faces of polyhedra are not sampled, and not in the list of boundaries either.
+		const auto &tags = mesh.elements_tag();
+		bool has_skipped_faces = mesh.is_volume() && std::find(tags.begin(), tags.end(), ElementType::BOUNDARY_POLYTOPE) != tags.end();
+
 		for (auto it = total_local_boundary.begin(); it != total_local_boundary.end(); ++it)
 		{
 			const auto &lb = *it;
@@ -1700,13 +1704,10 @@ namespace polyfem::io
 					utils::BoundarySampler::sample_polygon_edge(lb.element_id(), lb.global_primitive_id(k), n_samples, mesh, uv, local_pts);
 					break;
 				case BoundaryType::POLYHEDRON:
-					assert(false);
-					break;
 				case BoundaryType::INVALID:
-					assert(false);
-					break;
 				default:
-					assert(false);
+					has_skipped_faces = true;
+					continue;
 				}
 
 				vertices.emplace_back();
@@ -1816,11 +1817,14 @@ namespace polyfem::io
 			}
 		}
 
-		boundary_vis_vertices.resize(size, vertices.front().cols());
-		boundary_vis_local_vertices.resize(size, vertices.front().cols());
+		if (has_skipped_faces)
+			logger().warn("The surface output does not contain the faces of polyhedra.");
+
+		boundary_vis_vertices.resize(size, mesh.dimension());
+		boundary_vis_local_vertices.resize(size, mesh.dimension());
 		boundary_vis_elements_ids.resize(size, 1);
 		boundary_vis_primitive_ids.resize(size, 1);
-		boundary_vis_normals.resize(size, vertices.front().cols());
+		boundary_vis_normals.resize(size, mesh.dimension());
 
 		if (mesh.is_volume())
 			boundary_vis_elements.resize(tris.size(), 3);
@@ -2043,6 +2047,7 @@ namespace polyfem::io
 		const mesh::Mesh &mesh,
 		const Eigen::VectorXi &output_orders,
 		const std::vector<basis::ElementBases> &bases,
+		const bool boundary_only,
 		Eigen::MatrixXd &points,
 		std::vector<CellElement> &elements,
 		Eigen::MatrixXi &el_id,
@@ -2066,8 +2071,15 @@ namespace polyfem::io
 		elements.resize(bases.size());
 		Eigen::MatrixXd ref_pts;
 
+		const auto is_skipped = [&](const int i) {
+			return boundary_only && mesh.is_volume() && !mesh.is_boundary_element(i);
+		};
+
 		for (size_t i = 0; i < bases.size(); ++i)
 		{
+			if (is_skipped(i))
+				continue;
+
 			const auto &bs = bases[i];
 			if (mesh.is_volume())
 			{
@@ -2119,6 +2131,9 @@ namespace polyfem::io
 
 		for (size_t i = 0; i < bases.size(); ++i)
 		{
+			if (is_skipped(i))
+				continue;
+
 			const auto &bs = bases[i];
 			if (mesh.is_volume())
 			{
@@ -2167,12 +2182,19 @@ namespace polyfem::io
 			{
 				if (mesh.is_volume())
 				{
-					const int n_nodes = elements[i].vertices.size();
-					if (output_orders(i) >= 3)
+					if (output_orders(i) == 3)
 					{
 						std::swap(elements[i].vertices[16], elements[i].vertices[17]);
 						std::swap(elements[i].vertices[17], elements[i].vertices[18]);
 						std::swap(elements[i].vertices[18], elements[i].vertices[19]);
+					}
+					else if (output_orders(i) == 4)
+					{
+						// The nodes inside of the faces: position in p_nodes_3d for every VTK position from 22.
+						static constexpr std::array<int, 12> face_nodes = {{25, 27, 26, 30, 29, 28, 33, 32, 31, 22, 23, 24}};
+						const std::vector<int> vertices(elements[i].vertices.begin(), elements[i].vertices.end());
+						for (int j = 0; j < face_nodes.size(); ++j)
+							elements[i].vertices[22 + j] = vertices[face_nodes[j]];
 					}
 					if (output_orders(i) > 4)
 						error_msg = "Saving high-order meshes not implemented for P5+ elements!";
@@ -2213,12 +2235,12 @@ namespace polyfem::io
 				// 	std::swap(elements[i].vertices[29], elements[i].vertices[31]);  // hack
 				// }
 				if (output_orders(i) > 2)
-					error_msg = "Saving high-order meshes not implemented for Q2+ elements!";
+					error_msg = "Saving high-order meshes not implemented for Q3+ elements!";
 			}
-			else if (output_orders(i) > 1)
+			else if (output_orders(i) > 2)
 			{
 				if (mesh.is_cube(i))
-					error_msg = "Saving high-order meshes not implemented for Q2+ elements!";
+					error_msg = "Saving high-order meshes not implemented for Q3+ elements!";
 			}
 		}
 
@@ -2282,6 +2304,9 @@ namespace polyfem::io
 			expanded_elements.reserve(elements.size());
 			for (size_t i = 0; i < bases.size(); ++i)
 			{
+				if (is_skipped(i))
+					continue;
+
 				if (!mesh.is_pyramid(i) || output_orders(i) == 1)
 				{
 					expanded_elements.push_back(std::move(elements[i]));
@@ -2338,6 +2363,13 @@ namespace polyfem::io
 	OutGeometryData::ExportOptions::ExportOptions(const json &args, const bool is_mesh_linear, const bool mesh_has_prisms, const bool is_problem_scalar)
 	{
 		fields = args["output"]["paraview"]["fields"];
+		// Accept the names of the stress fields as they were spelled before.
+		for (std::string &field : fields)
+		{
+			const size_t position = field.find("_stess");
+			if (position != std::string::npos)
+				field.replace(position, 6, "_stress");
+		}
 
 		volume = args["output"]["paraview"]["volume"];
 		surface = args["output"]["paraview"]["surface"];
@@ -2352,7 +2384,7 @@ namespace polyfem::io
 			use_sampler = false;
 		else
 			use_sampler = !(is_mesh_linear && args["output"]["paraview"]["high_order_mesh"]);
-		boundary_only = use_sampler && args["output"]["advanced"]["vis_boundary_only"];
+		boundary_only = args["output"]["advanced"]["vis_boundary_only"];
 		sol_on_grid = args["output"]["advanced"]["sol_on_grid"] > 0;
 
 		discretization_order = args["output"]["paraview"]["options"]["discretization_order"];
@@ -2485,13 +2517,14 @@ namespace polyfem::io
 		Eigen::MatrixXd local_points;
 		std::vector<CellElement> elements;
 
-		if (opts.use_sampler)
+		// General polyhedra have no cell with nodes, only the sampler splits them into tetrahedra.
+		if (opts.use_sampler || (mesh.is_volume() && mesh.has_poly()))
 			build_vis_mesh(mesh, output_orders, gbases,
 						   polys, polys_3d, opts.boundary_only,
 						   points, tets, el_id, discr, local_points);
 		else
 		{
-			build_high_order_vis_mesh(mesh, output_orders, gbases,
+			build_high_order_vis_mesh(mesh, output_orders, gbases, opts.boundary_only,
 									  points, elements, el_id, discr, local_points);
 		}
 
@@ -2675,7 +2708,7 @@ namespace polyfem::io
 
 		if (opts.export_field("normals"))
 			writer.add_field("normals", boundary_vis_normals);
-		if (opts.export_field("discr"))
+		if (opts.discretization_order && opts.export_field("discr"))
 			writer.add_field("discr", discr);
 		if (opts.export_field("sidesets"))
 			writer.add_field("sidesets", b_sidesets);
@@ -2867,14 +2900,18 @@ namespace polyfem::io
 		const int n = nx * ny * nz;
 
 		grid_points.resize(n, delta.cols());
+		// The points include both ends of every side; a side shorter than the spacing has only its middle.
+		const auto coordinate = [&](const int d, const int count, const int i) {
+			return count > 1 ? (delta[d] / (count - 1)) * i + min[d] : (min[d] + max[d]) / 2;
+		};
 		int index = 0;
 		for (int i = 0; i < nx; ++i)
 		{
-			const double x = (delta[0] / (nx - 1)) * i + min[0];
+			const double x = coordinate(0, nx, i);
 
 			for (int j = 0; j < ny; ++j)
 			{
-				const double y = (delta[1] / (ny - 1)) * j + min[1];
+				const double y = coordinate(1, ny, j);
 
 				if (delta.cols() <= 2)
 				{
@@ -2884,7 +2921,7 @@ namespace polyfem::io
 				{
 					for (int k = 0; k < nz; ++k)
 					{
-						const double z = (delta[2] / (nz - 1)) * k + min[2];
+						const double z = coordinate(2, nz, k);
 						grid_points.row(index++) << x, y, z;
 					}
 				}
@@ -2900,6 +2937,9 @@ namespace polyfem::io
 		bvh.init(boxes);
 
 		const double eps = 1e-6;
+
+		if (!mesh.is_simplicial())
+			logger().warn("sol_on_grid is only implemented for triangles and tetrahedra, the values in the other elements are zero.");
 
 		grid_points_to_elements.resize(grid_points.rows(), 1);
 		grid_points_to_elements.setConstant(-1);
@@ -2925,10 +2965,7 @@ namespace polyfem::io
 			for (const auto cand : candidates)
 			{
 				if (!mesh.is_simplex(cand))
-				{
-					logger().warn("Element {} is not simplex, skipping", cand);
 					continue;
-				}
 
 				Eigen::MatrixXd coords;
 				mesh.barycentric_coords(grid_points.row(i), cand, coords);
@@ -2953,7 +2990,7 @@ namespace polyfem::io
 
 	void OutStatsData::compute_mesh_size(const polyfem::mesh::Mesh &mesh_in, const std::vector<polyfem::basis::ElementBases> &bases_in, const int n_samples, const bool use_curved_mesh_size)
 	{
-		Eigen::MatrixXd samples_simplex, samples_cube, mapped, p0, p1, p;
+		Eigen::MatrixXd samples_simplex, samples_cube, samples_prism, samples_pyramid, mapped, p0, p1, p;
 
 		mesh_size = 0;
 		average_edge_length = 0;
@@ -2978,6 +3015,8 @@ namespace polyfem::io
 		{
 			utils::EdgeSampler::sample_3d_simplex(n_samples, samples_simplex);
 			utils::EdgeSampler::sample_3d_cube(n_samples, samples_cube);
+			utils::EdgeSampler::sample_3d_prism(n_samples, samples_prism);
+			utils::EdgeSampler::sample_3d_pyramid(n_samples, samples_pyramid);
 		}
 		else
 		{
@@ -2996,6 +3035,16 @@ namespace polyfem::io
 			{
 				n_edges = mesh_in.is_volume() ? 6 : 3;
 				bases_in[i].eval_geom_mapping(samples_simplex, mapped);
+			}
+			else if (mesh_in.is_prism(i))
+			{
+				n_edges = 9;
+				bases_in[i].eval_geom_mapping(samples_prism, mapped);
+			}
+			else if (mesh_in.is_pyramid(i))
+			{
+				n_edges = 8;
+				bases_in[i].eval_geom_mapping(samples_pyramid, mapped);
 			}
 			else
 			{
@@ -3020,6 +3069,13 @@ namespace polyfem::io
 				average_edge_length += current_edge;
 				++n;
 			}
+		}
+
+		if (n == 0)
+		{
+			// Only polygons or polyhedra, their edges are straight.
+			compute_mesh_size(mesh_in, bases_in, n_samples, /*use_curved_mesh_size=*/false);
+			return;
 		}
 
 		average_edge_length /= n;
@@ -3052,21 +3108,40 @@ namespace polyfem::io
 			{
 				++n_flipped;
 
-				static const std::vector<std::string> element_type_names{{
-					"Simplex",
-					"RegularInteriorCube",
-					"RegularBoundaryCube",
-					"SimpleSingularInteriorCube",
-					"MultiSingularInteriorCube",
-					"SimpleSingularBoundaryCube",
-					"InterfaceCube",
-					"MultiSingularBoundaryCube",
-					"BoundaryPolytope",
-					"InteriorPolytope",
-					"Undefined",
-				}};
+				const auto type_name = [](const ElementType type) {
+					switch (type)
+					{
+					case ElementType::SIMPLEX:
+						return "Simplex";
+					case ElementType::REGULAR_INTERIOR_CUBE:
+						return "RegularInteriorCube";
+					case ElementType::SIMPLE_SINGULAR_INTERIOR_CUBE:
+						return "SimpleSingularInteriorCube";
+					case ElementType::MULTI_SINGULAR_INTERIOR_CUBE:
+						return "MultiSingularInteriorCube";
+					case ElementType::REGULAR_BOUNDARY_CUBE:
+						return "RegularBoundaryCube";
+					case ElementType::SIMPLE_SINGULAR_BOUNDARY_CUBE:
+						return "SimpleSingularBoundaryCube";
+					case ElementType::MULTI_SINGULAR_BOUNDARY_CUBE:
+						return "MultiSingularBoundaryCube";
+					case ElementType::INTERFACE_CUBE:
+						return "InterfaceCube";
+					case ElementType::INTERIOR_POLYTOPE:
+						return "InteriorPolytope";
+					case ElementType::BOUNDARY_POLYTOPE:
+						return "BoundaryPolytope";
+					case ElementType::PRISM:
+						return "Prism";
+					case ElementType::PYRAMID:
+						return "Pyramid";
+					case ElementType::UNDEFINED:
+						break;
+					}
+					return "Undefined";
+				};
 
-				log_and_throw_error("element {} is flipped, type {}", i, element_type_names[static_cast<int>(els_tag[i])]);
+				log_and_throw_error("element {} is flipped, type {}", i, type_name(els_tag[i]));
 			}
 		}
 
@@ -3165,7 +3240,7 @@ namespace polyfem::io
 			// errors.push_back(err(i));
 
 			linf_err = std::max(linf_err, err.maxCoeff());
-			grad_max_err = std::max(linf_err, err_grad.maxCoeff());
+			grad_max_err = std::max(grad_max_err, err_grad.maxCoeff());
 
 			// {
 			// 	const auto &mesh3d = *dynamic_cast<Mesh3D *>(mesh.get());
@@ -3437,10 +3512,19 @@ namespace polyfem::io
 		if (sol_at_node_id >= 0)
 		{
 			const int node_id = sol_at_node_id;
+			const int n_nodes = std::min<int>(n_bases, sol.size() / actual_dim);
 
-			for (int d = 0; d < actual_dim; ++d)
+			if (node_id < n_nodes)
 			{
-				sol_at_node[d] = sol(node_id * actual_dim + d);
+				for (int d = 0; d < actual_dim; ++d)
+				{
+					sol_at_node[d] = sol(node_id * actual_dim + d);
+				}
+			}
+			else
+			{
+				logger().error("Cannot write the solution at node {} (sol_at_node), there are only {} nodes.", node_id, n_nodes);
+				sol_at_node.clear();
 			}
 		}
 

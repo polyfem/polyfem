@@ -197,9 +197,9 @@ TEST_CASE("elastic output reuses samples without changing fields", "[output]")
 			expected_energy(row) = energy(0, 0);
 			scalar.emplace_back("energy", std::move(energy));
 			const std::vector<std::pair<std::string, ElasticityTensorType>> tensor_types = {
-				{"cauchy_stess", ElasticityTensorType::CAUCHY},
-				{"pk1_stess", ElasticityTensorType::PK1},
-				{"pk2_stess", ElasticityTensorType::PK2},
+				{"cauchy_stress", ElasticityTensorType::CAUCHY},
+				{"pk1_stress", ElasticityTensorType::PK1},
+				{"pk2_stress", ElasticityTensorType::PK2},
 				{"F", ElasticityTensorType::F}};
 			for (const auto &[name, type] : tensor_types)
 			{
@@ -247,7 +247,7 @@ TEST_CASE("elastic output reuses samples without changing fields", "[output]")
 			REQUIRE(saved_energy.size() == 1);
 			CHECK(saved_energy[0].values.isApprox(field_values(name), 1e-10));
 		}
-		const auto averaged = form.output_fields(sample, solution, {{"von_mises_avg", "cauchy_stess_avg", "pk1_stess_avg", "pk2_stess_avg", "F_avg"}});
+		const auto averaged = form.output_fields(sample, solution, {{"von_mises_avg", "cauchy_stress_avg", "pk1_stress_avg", "pk2_stress_avg", "F_avg"}});
 		for (const auto &field : averaged)
 			CHECK(field_values(field.name).isApprox(field.values, 1e-10));
 		const auto gradients = form.output_fields(sample, solution, {{"solution", "solution_gradient"}});
@@ -311,7 +311,7 @@ TEST_CASE("absolute AMIPS output preserves undefined stresses", "[output]")
 	for (const auto &field : form.output_fields(sample, solution, {}))
 	{
 		CAPTURE(field.name);
-		if (field.name.find("stess") != std::string::npos || field.name.find("von_mises") != std::string::npos)
+		if (field.name.find("stress") != std::string::npos || field.name.find("von_mises") != std::string::npos)
 			CHECK(field.values.array().isNaN().all());
 		else
 			CHECK(field.values.allFinite());
@@ -501,7 +501,7 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 		REQUIRE(file.good());
 		const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 		REQUIRE(bytes.find("Name=\"energy\"") != std::string::npos);
-		REQUIRE(bytes.find("Name=\"cauchy_stess_1\"") != std::string::npos);
+		REQUIRE(bytes.find("Name=\"cauchy_stress_1\"") != std::string::npos);
 		if (asynchronous)
 			CHECK(bytes == synchronous_vtu);
 		else

@@ -10,7 +10,6 @@
 #include <polyfem/mesh/mesh3D/Mesh3D.hpp>
 #include <polyfem/problem/ProblemFactory.hpp>
 #include <polyfem/time_integrator/BDF.hpp>
-#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
@@ -264,39 +263,7 @@ namespace polyfem::varform
 		Eigen::MatrixXd value, pressure;
 		split_solution(solution, value, pressure);
 
-		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
-		if (!solution_path.empty())
-		{
-			const int primary_ndof = std::min<int>(value.rows(), space_.n_bases);
-			const Eigen::MatrixXd primary_solution = value.topRows(primary_ndof);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, 1);
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
-
-		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
-		if (!nodes_path.empty())
-		{
-			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space_.n_bases, mesh_->dimension());
-			for (const basis::ElementBases &element_bases : space_.basis_list())
-				for (const basis::Basis &basis : element_bases.bases)
-					for (const auto &global : basis.global())
-						nodes.row(global.index) = global.node;
-			io::write_matrix(nodes_path, nodes);
-		}
+		export_nodal_data(space_, 1, value, opts.reorder_output);
 
 		const std::string stress_path = resolve_output_path(args["output"]["data"]["stress_mat"]);
 		const std::string mises_path = resolve_output_path(args["output"]["data"]["mises"]);
@@ -631,7 +598,7 @@ namespace polyfem::varform
 		stats.nn_zero = stiffness.nonZeros();
 		stats.num_dofs = stiffness.rows();
 		stats.mat_size = (long long)stiffness.rows() * (long long)stiffness.cols();
-		write_matrix_market(args, stiffness);
+		write_matrix_market(resolve_output_path(args["output"]["data"]["full_mat"]), stiffness);
 	}
 
 	void BilaplacianVarForm::solve_linear_system(
@@ -649,7 +616,7 @@ namespace polyfem::varform
 			boundary_.boundary_nodes,
 			x,
 			space_.n_bases,
-			args["output"]["data"]["stiffness_mat"],
+			resolve_output_path(args["output"]["data"]["stiffness_mat"]),
 			compute_spectrum,
 			/*is_fluid=*/false,
 			/*use_avg_pressure=*/false);
@@ -843,21 +810,11 @@ namespace polyfem::varform
 		};
 
 		const auto &paraview_options = args["output"]["paraview"]["options"];
-		if (has_element_samples && problem->has_exact_sol() && sample.points.rows() == output_rows)
+		if (has_element_samples && problem->has_exact_sol())
 		{
-			Eigen::MatrixXd exact;
-			problem->exact(sample.points, sample.time, exact);
-			if (exact.rows() == output_rows)
-			{
-				if (options.export_field("exact"))
-					fields.push_back({"exact", exact, io::OutputField::Association::Point});
-				if (options.export_field("error"))
-				{
-					Eigen::MatrixXd values;
-					if (sample_dof_field(primary_solution, values))
-						fields.push_back({"error", (values - exact).rowwise().norm(), io::OutputField::Association::Point});
-				}
-			}
+			Eigen::MatrixXd values;
+			if (sample_dof_field(primary_solution, values))
+				append_exact_solution(*problem, sample, options, values, fields);
 		}
 
 		if ((paraview_options["nodes"] || (!options.fields.empty() && options.export_field("nodes")))
@@ -869,18 +826,6 @@ namespace polyfem::varform
 			Eigen::MatrixXd values;
 			if (sample_dof_field(dof_ids, values))
 				fields.push_back({"nodes", values, io::OutputField::Association::Point});
-		}
-
-		if ((paraview_options["jacobian_validity"] || (!options.fields.empty() && options.export_field("validity")))
-			&& has_element_samples
-			&& mesh_->dimension() == 1
-			&& sample.primitive_ids.size() == 0)
-		{
-			const auto invalid_elements = utils::count_invalid(mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), primary_solution);
-			Eigen::MatrixXd validity = Eigen::MatrixXd::Zero(output_rows, 1);
-			for (int i = 0; i < sample.element_ids.size(); ++i)
-				validity(i) = std::find(invalid_elements.begin(), invalid_elements.end(), sample.element_ids(i)) != invalid_elements.end();
-			fields.push_back({"validity", validity, io::OutputField::Association::Point});
 		}
 
 		const bool export_solution_gradient =

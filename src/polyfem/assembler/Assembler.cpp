@@ -144,7 +144,7 @@ namespace polyfem::assembler
 		if (tensor)
 		{
 			tensor->clear();
-			for (const char *field : {"cauchy_stess", "pk1_stess", "pk2_stess", "F"})
+			for (const char *field : {"cauchy_stress", "pk1_stress", "pk2_stress", "F"})
 				tensor->emplace_back(field, Eigen::MatrixXd(data.local_pts.rows(), size() * size()));
 			tensor->emplace_back("energy", Eigen::MatrixXd(data.local_pts.rows(), 1));
 		}

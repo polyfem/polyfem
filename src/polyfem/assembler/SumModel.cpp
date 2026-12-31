@@ -170,7 +170,7 @@ namespace polyfem::assembler
 
 		if (scalar)
 		{
-			const auto cauchy = std::find_if(sum.begin(), sum.end(), [](const NamedMatrix &m) { return m.first == "cauchy_stess"; });
+			const auto cauchy = std::find_if(sum.begin(), sum.end(), [](const NamedMatrix &m) { return m.first == "cauchy_stress"; });
 			assert(cauchy != sum.end());
 			Eigen::MatrixXd von_mises(cauchy->second.rows(), 1);
 			for (Eigen::Index p = 0; p < von_mises.rows(); ++p)

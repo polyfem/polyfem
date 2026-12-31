@@ -1351,6 +1351,44 @@ TEST_CASE("FSI with two meshes is only for 2D", "[fsi]")
 	REQUIRE_THROWS_WITH(state.load_mesh(), ContainsSubstring("2D"));
 }
 
+TEST_CASE("the files of the solid of FSI are numbered like those of the fluid", "[fsi][checkpoint]")
+{
+	test::TempDirectory directory;
+	json args = fsi_scene(directory, test::Cell::Triangle);
+	set_time(args, 0.01, 3);
+	args["output"]["directory"] = (directory.path() / "first").string();
+	args["output"]["paraview"]["file_name"] = "sim.pvd";
+	args["output"]["advanced"]["save_time_sequence"] = true;
+	args["output"]["checkpoint"]["path"] = "checkpoint-{:d}.h5";
+	test::run_scene(args);
+
+	const io::CheckpointReader checkpoint((directory.path() / "first" / "checkpoint-2.h5").string());
+	json restart_args = checkpoint.config();
+	restart_args["output"]["directory"] = (directory.path() / "second").string();
+	State restarted;
+	restarted.init(restart_args, checkpoint, true);
+	restarted.load_mesh();
+	Eigen::MatrixXd solution;
+	restarted.solve(solution);
+
+	const auto frames = [&](const std::string &folder, const bool solid) {
+		std::set<std::string> result;
+		for (const auto &file : std::filesystem::recursive_directory_iterator(directory.path() / folder))
+		{
+			const std::string name = file.path().stem().string();
+			const size_t step = name.find("step_");
+			if (file.path().extension() == ".vtu" && step != std::string::npos && (name.find("solid") != std::string::npos) == solid)
+				result.insert(name.substr(step));
+		}
+		return result;
+	};
+	const std::set<std::string> fluid_frames = frames("second", false), solid_frames = frames("second", true);
+	REQUIRE(fluid_frames.count("step_3") == 1);
+	CHECK(solid_frames == fluid_frames);
+	for (const std::string &frame : fluid_frames)
+		CHECK(frames("first", true).count(frame) == 1);
+}
+
 namespace
 {
 	json splitting_scene(const std::string &mesh, const json &velocity, const double rho = 1, const double viscosity = 0.1)

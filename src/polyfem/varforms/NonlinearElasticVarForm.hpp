@@ -139,6 +139,7 @@ namespace polyfem::varform
 		std::string name() const override { return "NonlinearElasticTransient"; }
 
 	private:
+		bool writes_solver_stats() const override { return !has_macro_strain(); }
 		void solve_problem(
 			Eigen::MatrixXd &sol,
 			const InitialConditionOverride *initial_condition_override,

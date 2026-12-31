@@ -78,9 +78,12 @@ namespace polyfem::varform
 			reader, "mesh_motion", mesh_displacement_space_,
 			dim, mesh_displacement_offset(), solution);
 		if (has_solid_)
+		{
 			reorder_checkpoint_block(
 				reader, "solid", solid_varform_->space_,
 				dim, solid_displacement_offset(), solution);
+			solid_varform_->output_index_offset_ = output_index_offset_;
+		}
 	}
 
 	namespace
@@ -1114,18 +1117,19 @@ namespace polyfem::varform
 			const std::string vtm_path = resolve_output_path(fmt::format(step_name + "{:d}.vtm", global_t));
 			const std::string pvd_path = resolve_output_path(args["output"]["paraview"]["file_name"]);
 			const int skip_frame = args["output"]["paraview"]["skip_frame"];
+			const double first_time = first_output_time(t0, dt);
 			output_writer_->enqueue([&] {
 				auto vtm = std::make_shared<paraviewo::VTMWriter>(time);
 				io::OutGeometryData::WriteJobs writes;
 				save_timestep_to_vtm(time, step, dt, solution, *vtm, "Fluid", &writes);
 				solid_varform_->save_timestep_for_embedding(time, step, dt,
 															solution.middleRows(solid_displacement_offset(), solid_displacement_ndof()), *vtm, "Solid", &writes);
-				return [this, vtm, writes = std::move(writes), global_t, step_name, vtm_path, pvd_path, skip_frame, t0 = t0, dt = dt] {
+				return [this, vtm, writes = std::move(writes), global_t, step_name, vtm_path, pvd_path, skip_frame, first_time, dt = dt] {
 					for (const auto &write : writes)
 						write();
 					vtm->save(vtm_path);
 					if (!pvd_path.empty())
-						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, t0, dt, skip_frame);
+						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, first_time, dt, skip_frame);
 				};
 			});
 			return;
@@ -1146,7 +1150,7 @@ namespace polyfem::varform
 		output_geometry_.save_pvd(
 			resolve_output_path(args["output"]["paraview"]["file_name"]),
 			[step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); },
-			global_t, t0, dt, args["output"]["paraview"]["skip_frame"].get<int>());
+			global_t, first_output_time(t0, dt), dt, args["output"]["paraview"]["skip_frame"].get<int>());
 	}
 
 	std::vector<io::OutputField> NavierStokesFSIVarForm::output_fields(

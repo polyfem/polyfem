@@ -706,9 +706,9 @@ TEST_CASE("exported stresses are consistent with the energy", "[materials]")
 				const PointElement element(dim, points.row(p));
 				const Eigen::MatrixXd P = element.stress(*material, F);
 				const double scale = std::max(1., P.norm());
-				const Eigen::MatrixXd cauchy = output.at("cauchy_stess").row(p).reshaped(dim, dim);
-				check_close(output.at("pk1_stess").row(p).reshaped(dim, dim), P, 1e-10 * scale);
-				check_close(output.at("pk2_stess").row(p).reshaped(dim, dim), F.inverse() * P, 1e-10 * scale);
+				const Eigen::MatrixXd cauchy = output.at("cauchy_stress").row(p).reshaped(dim, dim);
+				check_close(output.at("pk1_stress").row(p).reshaped(dim, dim), P, 1e-10 * scale);
+				check_close(output.at("pk2_stress").row(p).reshaped(dim, dim), F.inverse() * P, 1e-10 * scale);
 				check_close(cauchy, P * F.transpose() / F.determinant(), 1e-10 * scale);
 				check_close(cauchy, cauchy.transpose(), 1e-10 * scale);
 				CHECK(output.at("energy")(p) == Catch::Approx(element.energy(*material, F)).margin(1e-12));
@@ -744,7 +744,7 @@ TEST_CASE("exported stresses use the parameters at the point and time of the sam
 			for (int p = 0; p < points.rows(); ++p)
 			{
 				const double factor = 1 + points(p, 0) + 10 * t;
-				for (const std::string field : {"cauchy_stess", "pk1_stess", "energy", "von_mises"})
+				for (const std::string field : {"cauchy_stress", "pk1_stress", "energy", "von_mises"})
 				{
 					CAPTURE(field, p, e);
 					check_close(output.at(field).row(p), factor * expected.at(field).row(p), 1e-10 * factor * (1e-3 + expected.at(field).norm()));
@@ -1413,7 +1413,7 @@ TEST_CASE("the exported stress of incompressible elasticity contains the pressur
 	{
 		CAPTURE(field.name, field.values);
 		for (int d = 0; d < 3; ++d)
-			if (field.name == "cauchy_stess_" + std::to_string(d + 1))
+			if (field.name == "cauchy_stress_" + std::to_string(d + 1))
 			{
 				++found;
 				for (int p = 0; p < 6; ++p)

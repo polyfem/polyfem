@@ -520,7 +520,7 @@
         "pointer": "/geometry/*/advanced/refinement_location",
         "type": "float",
         "default": 0.5,
-        "doc": "parametric location of the refinement"
+        "doc": "parametric location of the refinement; only used for polygons with more than four sides and for the edges of 2D obstacles, all other cells are split in the middle"
     },
     {
         "pointer": "/geometry/*/advanced/min_component",
@@ -2644,7 +2644,7 @@
         "pointer": "/output/stats",
         "default": false,
         "type": "bool",
-        "doc": "Saves csv for energy and stats of the non linear solver."
+        "doc": "Saves energy.csv (the energy of every form) and stats.csv (time and memory) with one line per time step. Only for transient nonlinear elasticity without macro strain, all other problems give a warning."
     },
     {
         "pointer": "/output/log",
@@ -2751,7 +2751,7 @@
         "pointer": "/output/paraview/fields",
         "default": [],
         "type": "list",
-        "doc": "list of names of fields to export. If empty, all fields are exported."
+        "doc": "list of names of fields to export. If empty, all fields are exported. Tensor fields are requested without the index of their column: cauchy_stress, pk1_stress, pk2_stress, F, and with _avg for the averages at the nodes."
     },
     {
         "pointer": "/output/paraview/fields/*",
@@ -2884,7 +2884,7 @@
         "pointer": "/output/paraview/options/jacobian_validity",
         "default": false,
         "type": "bool",
-        "doc": "If true, perform robust Jacobian check on the deformed elements and mark elements with non-positive Jacobian."
+        "doc": "If true, perform robust Jacobian check on the deformed elements and mark elements with non-positive Jacobian. Only for problems with a displacement."
     },
     {
         "pointer": "/output/data",
@@ -2905,7 +2905,7 @@
         "pointer": "/output/data/solution",
         "default": "",
         "type": "string",
-        "doc": "Main variable solution. Unrolled [xyz, xyz, ...] using PolyFEM ordering. If reorder_nodes exports the solution with the same order the vertices of the input mesh as a #n x d file"
+        "doc": "Main variable solution. Unrolled [xyz, xyz, ...] using PolyFEM ordering. With reorder_nodes, a #n x d file with one row per vertex of the input mesh, in the order of the input"
     },
     {
         "pointer": "/output/data/full_mat",
@@ -2935,7 +2935,7 @@
         "pointer": "/output/data/nodes",
         "default": "",
         "type": "string",
-        "doc": "Writes the FEM nodes"
+        "doc": "Writes the FEM nodes, one per row. With reorder_nodes, one row per vertex of the input mesh, like the solution"
     },
     {
         "pointer": "/output/data/advanced",
@@ -2950,7 +2950,7 @@
         "pointer": "/output/data/advanced/reorder_nodes",
         "default": false,
         "type": "bool",
-        "doc": "Reorder nodes accodring to input"
+        "doc": "Write the solution and the nodes with one row per vertex of the input mesh, in the order of the input. Vertices without a node (not used by any cell) are nan, nodes that are not input vertices (higher orders) are left out. Without effect for splines, discr_order >= 4 or different orders in one mesh, non-conforming meshes, and meshes with polygons or polyhedra"
     },
     {
         "pointer": "/output/reference",
@@ -3033,7 +3033,7 @@
         "pointer": "/output/advanced/vis_boundary_only",
         "default": false,
         "type": "bool",
-        "doc": "saves only elements touching the boundaries"
+        "doc": "in the volume output of 3D meshes, saves only the elements touching the boundary"
     },
     {
         "pointer": "/output/advanced/curved_mesh_size",
@@ -3063,7 +3063,7 @@
         "pointer": "/output/advanced/save_nl_solve_sequence",
         "default": false,
         "type": "bool",
-        "doc": "saves obj after every nonlinear iteration, for debugging"
+        "doc": "accepted for old files, but not implemented: no files are written for the nonlinear iterations"
     },
     {
         "pointer": "/output/advanced/spectrum",

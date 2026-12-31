@@ -4,6 +4,7 @@
 #include <polyfem/assembler/ElementAssemblyValues.hpp>
 
 #include <polyfem/autogen/auto_p_bases.hpp>
+#include <polyfem/autogen/auto_pyramid_bases.hpp>
 #include <polyfem/autogen/auto_q_bases.hpp>
 #include <polyfem/autogen/prism_bases.hpp>
 
@@ -536,17 +537,11 @@ namespace polyfem::varform
 			if (!has_obstacle_rows)
 				return sample.points.rows() == 0 || sample.points.rows() == sampled_values.rows();
 
+			// The obstacle vertices are the last nodes; the field can have more components than the displacement.
+			const int obstacle_rows = obstacle->n_vertices() * sampled_values.cols();
 			sampled_values.conservativeResize(sampled_values.rows() + obstacle->n_vertices(), sampled_values.cols());
-			if (dof_values.rows() >= obstacle->ndof())
-			{
-				const Eigen::MatrixXd obstacle_values =
-					utils::unflatten(dof_values.bottomRows(obstacle->ndof()), sampled_values.cols());
-				if (obstacle_values.rows() == obstacle->n_vertices()
-					&& obstacle_values.cols() == sampled_values.cols())
-					sampled_values.bottomRows(obstacle->n_vertices()) = obstacle_values;
-				else
-					sampled_values.bottomRows(obstacle->n_vertices()).setZero();
-			}
+			if (dof_values.rows() >= obstacle_rows)
+				sampled_values.bottomRows(obstacle->n_vertices()) = utils::unflatten(dof_values.bottomRows(obstacle_rows), sampled_values.cols());
 			else
 				sampled_values.bottomRows(obstacle->n_vertices()).setZero();
 			return true;
@@ -595,8 +590,8 @@ namespace polyfem::varform
 		const bool sample_scalar = scalar_values && !problem->is_scalar() && has_element_samples
 								   && (options.fields.empty() || options.export_field("von_mises"));
 		const bool sample_tensor = tensor_values && !problem->is_scalar() && has_element_samples
-								   && (options.fields.empty() || options.export_field("cauchy_stess") || options.export_field("pk1_stess")
-									   || options.export_field("pk2_stess") || options.export_field("F")
+								   && (options.fields.empty() || options.export_field("cauchy_stress") || options.export_field("pk1_stress")
+									   || options.export_field("pk2_stress") || options.export_field("F")
 									   || options.export_field("energy") || options.export_field("energy_avg"));
 		bool stress_sampled = false;
 		std::vector<assembler::Assembler::NamedMatrix> sampled_scalar, sampled_tensor;
@@ -666,9 +661,9 @@ namespace polyfem::varform
 				return;
 
 			const bool wants_tensor = options.fields.empty()
-									  || options.export_field("cauchy_stess")
-									  || options.export_field("pk1_stess")
-									  || options.export_field("pk2_stess")
+									  || options.export_field("cauchy_stress")
+									  || options.export_field("pk1_stress")
+									  || options.export_field("pk2_stress")
 									  || options.export_field("F")
 									  || options.export_field("energy")
 									  || options.export_field("energy_avg");
@@ -735,9 +730,9 @@ namespace polyfem::varform
 
 			const bool wants_avg = options.fields.empty()
 								   || options.export_field("von_mises_avg")
-								   || options.export_field("cauchy_stess_avg")
-								   || options.export_field("pk1_stess_avg")
-								   || options.export_field("pk2_stess_avg")
+								   || options.export_field("cauchy_stress_avg")
+								   || options.export_field("pk1_stress_avg")
+								   || options.export_field("pk2_stress_avg")
 								   || options.export_field("F_avg");
 			if (!wants_avg)
 				return;
@@ -783,6 +778,12 @@ namespace polyfem::varform
 				else if (mesh_->is_prism(e))
 				{
 					autogen::prism_nodes_3d(space_.disc_orders(e), space_.disc_ordersq(e), local_pts);
+				}
+				else if (mesh_->is_pyramid(e))
+				{
+					autogen::pyramid_nodes_3d(space_.disc_orders(e), local_pts);
+					// The rational bases are not defined at the apex and their gradients lose all digits close to it.
+					local_pts.col(2) = local_pts.col(2).cwiseMin(1 - 1e-2);
 				}
 				else
 				{
@@ -1003,7 +1004,7 @@ namespace polyfem::varform
 					const assembler::AssemblyValues &v = vals.basis_values[n];
 					for (int q = 0; q < points.rows(); ++q)
 					{
-						assert(tensor_flat[0].first == "cauchy_stess");
+						assert(tensor_flat[0].first == "cauchy_stress");
 						Eigen::MatrixXd stress_tensor = utils::unflatten(tensor_flat[0].second.row(q), actual_dim);
 						for (const auto &g : v.global)
 							traction_forces.block(g.index * actual_dim, 0, actual_dim, 1) += g.val * stress_tensor * normals.row(q).transpose() * v.val(q) * weights(q);
@@ -1033,25 +1034,16 @@ namespace polyfem::varform
 					const Eigen::MatrixXd local_point = sample.local_points.row(i);
 					primary_assembler_->compute_tensor_value(output_data(element_id, local_point), tensor_flat);
 
-					assert(tensor_flat[0].first == "cauchy_stess");
+					assert(tensor_flat[0].first == "cauchy_stress");
 					Eigen::Map<Eigen::MatrixXd> tensor(tensor_flat[0].second.data(), actual_dim, actual_dim);
 					values.row(i) = normals.row(i) * tensor;
 
-					double area = 0;
+					double area;
 					const int primitive_id = sample.primitive_ids(i);
 					if (mesh_->is_volume())
-					{
-						if (mesh_->is_simplex(element_id))
-							area = mesh_->tri_area(primitive_id);
-						else if (mesh_->is_cube(element_id))
-							area = mesh_->quad_area(primitive_id);
-						else if (mesh_->is_prism(element_id))
-							area = mesh_->n_face_vertices(primitive_id) == 4 ? mesh_->quad_area(primitive_id) : mesh_->tri_area(primitive_id);
-					}
+						area = mesh_->n_face_vertices(primitive_id) == 4 ? mesh_->quad_area(primitive_id) : mesh_->tri_area(primitive_id);
 					else
-					{
 						area = mesh_->edge_length(primitive_id);
-					}
 					values.row(i) *= area;
 				}
 				fields.push_back({"traction_force", values, io::OutputField::Association::Point});
@@ -1373,40 +1365,7 @@ namespace polyfem::varform
 			opts,
 			vis_mesh_path);
 
-		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
-		if (!solution_path.empty())
-		{
-			const int dim = mesh_->dimension();
-			const int primary_ndof = std::min<int>(solution.rows(), space_.n_bases * dim);
-			const Eigen::MatrixXd primary_solution = solution.topRows(primary_ndof);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, dim);
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
-
-		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
-		if (!nodes_path.empty())
-		{
-			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space_.n_bases, mesh_->dimension());
-			for (const basis::ElementBases &element_bases : space_.basis_list())
-				for (const basis::Basis &basis : element_bases.bases)
-					for (const auto &global : basis.global())
-						nodes.row(global.index) = global.node;
-			io::write_matrix(nodes_path, nodes);
-		}
+		export_nodal_data(space_, mesh_->dimension(), solution, opts.reorder_output);
 
 		const std::string stress_path = resolve_output_path(args["output"]["data"]["stress_mat"]);
 		const std::string mises_path = resolve_output_path(args["output"]["data"]["mises"]);

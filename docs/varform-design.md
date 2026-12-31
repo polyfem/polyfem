@@ -193,7 +193,8 @@ The VarForm owns:
 - interpolation using its FE spaces;
 - physics-specific derived quantities;
 - deciding whether an expensive field should be computed;
-- compatibility aliases such as `solution`.
+- compatibility aliases such as `solution` (fluid and growth problems write
+  this copy only if `output/paraview/fields` requests it).
 
 The geometry writer owns:
 

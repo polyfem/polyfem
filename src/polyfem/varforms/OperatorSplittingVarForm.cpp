@@ -282,39 +282,7 @@ namespace polyfem::varform
 		Eigen::MatrixXd velocity, pressure;
 		split_solution(solution, velocity, pressure);
 
-		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
-		if (!solution_path.empty())
-		{
-			const int primary_rows = std::min<int>(velocity.rows(), primary_ndof());
-			const Eigen::MatrixXd primary_solution = velocity.topRows(primary_rows);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, mesh_->dimension());
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
-
-		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
-		if (!nodes_path.empty())
-		{
-			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space_.n_bases, mesh_->dimension());
-			for (const basis::ElementBases &element_bases : space_.basis_list())
-				for (const basis::Basis &basis : element_bases.bases)
-					for (const auto &global : basis.global())
-						nodes.row(global.index) = global.node;
-			io::write_matrix(nodes_path, nodes);
-		}
+		export_nodal_data(space_, mesh_->dimension(), velocity, opts.reorder_output);
 
 		const std::string stress_path = resolve_output_path(args["output"]["data"]["stress_mat"]);
 		const std::string mises_path = resolve_output_path(args["output"]["data"]["mises"]);
@@ -768,6 +736,8 @@ namespace polyfem::varform
 			fields.push_back({"solution", velocity_values, io::OutputField::Association::Point});
 		if (sampled_velocity && export_solution_gradient)
 			fields.push_back({"solution_gradient", velocity_gradients, io::OutputField::Association::Point});
+		if (sampled_velocity && has_element_samples)
+			append_exact_solution(*problem, sample, options, velocity_values, fields);
 
 		if (mesh_ && (options.export_field("pressure") || export_pressure_gradient))
 		{
@@ -784,6 +754,16 @@ namespace polyfem::varform
 		}
 
 		const auto &paraview_options = args["output"]["paraview"]["options"];
+		if ((paraview_options["nodes"] || (!options.fields.empty() && options.export_field("nodes")))
+			&& has_element_samples
+			&& sample.primitive_ids.size() == 0)
+		{
+			const Eigen::MatrixXd node_ids = Eigen::VectorXd::LinSpaced(space_.n_bases, 0, space_.n_bases - 1);
+			Eigen::MatrixXd values;
+			if (sample_scalar_field(*mesh_, space_.basis_list(), space_.geometry_basis_list(), sample, node_ids, values))
+				fields.push_back({"nodes", values, io::OutputField::Association::Point});
+		}
+
 		if (paraview_options["material"] && has_element_samples)
 		{
 			const auto &params = primary_assembler_->parameters();

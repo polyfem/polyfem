@@ -213,6 +213,9 @@ namespace polyfem::mesh
 				logger().warn("Refinement drops the stored body ids; the elements that volume_selection does not select get the id 0.");
 			}
 
+			if (refinement_location != 0.5 && (mesh->is_volume() || !mesh->has_poly()))
+				logger().warn("refinement_location is only used for polygons with more than four sides, all other cells are split in the middle.");
+
 			logger().info("Performing global h-refinement with {} refinements", n_refs);
 			mesh->refine(n_refs, refinement_location);
 			if (is_uniform)
