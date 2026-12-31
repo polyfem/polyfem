@@ -40,7 +40,7 @@ namespace polyfem::solver
 				  const bool is_residual = false);
 		virtual ~NLProblem() = default;
 
-		// Structural equalities remain eliminated even in the AL phase.
+		/// @brief Identify the dofs of each pair (corner dof, collapsed dof): one independent displacement per group, in the reduced space and in the AL phase; empty pairs remove the identifications. Sets up the constraints again.
 		void set_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
 		void init(const TVector &x) override;
 		virtual double value(const TVector &x) override;
@@ -133,7 +133,6 @@ namespace polyfem::solver
 		int structural_size() const { return has_identifications() ? structural_map_.cols() : full_size_; }
 		bool al_phase() const { return current_size_ == CurrentSize::FULL_SIZE; }
 		bool can_project() const { return !has_identifications() && penalty_forms_.size() == 1 && penalty_forms_.front()->can_project(); }
-		void build_dof_identifications(const std::vector<std::pair<int, int>> &pairs);
 		void setup_constraints();
 		void update_constraint_values();
 	};

@@ -154,13 +154,16 @@ namespace polyfem::solver
 		}
 	}
 
-	void NLProblem::build_dof_identifications(const std::vector<std::pair<int, int>> &pairs)
+	void NLProblem::set_dof_identifications(const std::vector<std::pair<int, int>> &pairs)
 	{
 		representative_.clear();
 		structural_roots_.clear();
 		structural_map_.resize(0, 0);
 		if (pairs.empty())
+		{
+			setup_constraints();
 			return;
+		}
 		representative_.resize(full_size_);
 		std::iota(representative_.begin(), representative_.end(), 0);
 		auto root = [&](int i) {
@@ -188,11 +191,6 @@ namespace polyfem::solver
 			entries.emplace_back(i, column[representative_[i]], 1.);
 		structural_map_.resize(full_size_, structural_roots_.size());
 		structural_map_.setFromTriplets(entries.begin(), entries.end());
-	}
-
-	void NLProblem::set_dof_identifications(const std::vector<std::pair<int, int>> &pairs)
-	{
-		build_dof_identifications(pairs);
 		setup_constraints();
 	}
 
