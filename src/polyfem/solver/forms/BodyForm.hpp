@@ -8,6 +8,7 @@
 
 #include <polyfem/utils/Types.hpp>
 
+#include <optional>
 #include <vector>
 
 namespace polyfem::solver
@@ -57,6 +58,11 @@ namespace polyfem::solver
 		/// @param x Solution at time t
 		void update_quantities(const double t, const Eigen::VectorXd &x) override;
 
+		/// @brief Set the displacement of the domain used for the normals of the Neumann boundary
+		/// @note Without this call, the solution passed to update_quantities is used, which is only right if it is a displacement.
+		/// @param displacement Displacement for the next calls of update_quantities, empty if the domain does not move
+		void set_boundary_displacement(const Eigen::VectorXd &displacement) { boundary_displacement_ = displacement; }
+
 		void hessian_wrt_u_prev(
 			const Eigen::VectorXd &u_prev,
 			const double t,
@@ -68,6 +74,8 @@ namespace polyfem::solver
 		const int n_pressure_bases_;
 
 		Eigen::MatrixXd x_prev_; ///< Cached previous solution
+
+		std::optional<Eigen::VectorXd> boundary_displacement_; ///< Displacement of the domain, if it is not the solution
 
 		const std::vector<int> &boundary_nodes_;
 		const std::vector<mesh::LocalBoundary> &local_boundary_;

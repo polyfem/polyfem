@@ -16,7 +16,8 @@ namespace polyfem
 		class ThermodynamicProcess
 		{
 		public:
-			ThermodynamicProcess() {}
+			/// @param atmospheric Atmospheric pressure in the units of the simulation, input pressures are relative to it
+			ThermodynamicProcess(const double atmospheric) : atmospheric(atmospheric) {}
 			virtual ~ThermodynamicProcess() {};
 			virtual double pressure(const double start_pressure, const double v0, const double v1) const { return 0; }
 			virtual double first_derivative(const double start_pressure, const double v0, const double v1) const { return 0; }
@@ -24,12 +25,14 @@ namespace polyfem
 			virtual double energy(const double start_pressure, const double v0, const double v1) const { return 0; }
 
 		protected:
-			const double atmospheric = 101.3e3;
+			const double atmospheric;
 		};
 
 		class IsothermalProcess : public ThermodynamicProcess
 		{
 		public:
+			using ThermodynamicProcess::ThermodynamicProcess;
+
 			virtual double pressure(const double start_pressure, const double v0, const double v1) const override
 			{
 				return ((start_pressure + atmospheric) * v0) / v1 - atmospheric;
@@ -51,6 +54,8 @@ namespace polyfem
 		class AdiabaticProcess : public ThermodynamicProcess
 		{
 		public:
+			using ThermodynamicProcess::ThermodynamicProcess;
+
 			virtual double pressure(const double start_pressure, const double v0, const double v1) const override
 			{
 				return ((start_pressure + atmospheric) * std::pow(v0 / v1, gamma_)) - atmospheric;
@@ -85,7 +90,8 @@ namespace polyfem
 							  const std::vector<int> &dirichlet_nodes,
 							  const std::vector<int> &primitive_to_nodes, const std::vector<int> &node_to_primitives,
 							  const int n_basis, const int size,
-							  const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Problem &problem);
+							  const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Problem &problem,
+							  const double atmospheric_pressure);
 
 			double compute_energy(
 				const Eigen::MatrixXd &displacement,

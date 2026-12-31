@@ -422,7 +422,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (!args["time"].is_null())
 			tend = args["time"]["tend"];
 
@@ -863,14 +864,16 @@ namespace polyfem::varform
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples,
-			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs_);
+			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs);
 
 		StiffnessMatrix A;
 		build_stiffness_mat(A);
 
-		Eigen::VectorXd b = rhs_;
+		Eigen::VectorXd b = rhs;
 		solve_linear_system_with_constraints(
 			solver, A, b, args["output"]["advanced"]["spectrum"],
 			boundary_samples, /*time=*/1, sol);
@@ -888,7 +891,7 @@ namespace polyfem::varform
 			space_.ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, boundary_samples, rhs_, *rhs_assembler_,
 			mass_assembler_->density(), false, false);
-		solve_data_.body_form->update_quantities(0, sol);
+		solve_data_.body_form->update_quantities(0, Eigen::VectorXd());
 		if (post_step)
 			post_step(0, sol);
 	}
@@ -929,7 +932,7 @@ namespace polyfem::varform
 				boundary_.local_neumann_boundary, rhs_, time, current_rhs);
 
 			rhs_assembler_->set_bc(
-				boundary_.local_boundary, boundary_.boundary_nodes, n_b_samples, boundary_.local_neumann_boundary, current_rhs, sol, time);
+				boundary_.local_boundary, boundary_.boundary_nodes, n_b_samples, boundary_.local_neumann_boundary, current_rhs, Eigen::MatrixXd(), time);
 
 			StiffnessMatrix A = mass_ / bdf->beta_dt() + stiffness;
 			Eigen::VectorXd b = (mass_ * bdf->weighted_sum_x_prevs()) / bdf->beta_dt();

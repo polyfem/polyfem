@@ -211,7 +211,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (!args["time"].is_null())
 			tend = args["time"]["tend"];
 
@@ -661,12 +662,14 @@ namespace polyfem::varform
 		logger().info("{}...", solver->name());
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples,
-			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs_);
+			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs);
 		StiffnessMatrix A;
 		build_stiffness_mat(A);
-		Eigen::VectorXd b = rhs_;
+		Eigen::VectorXd b = rhs;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
 	}
 

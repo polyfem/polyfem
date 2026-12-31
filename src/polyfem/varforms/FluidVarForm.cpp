@@ -237,7 +237,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (!args["time"].is_null())
 			tend = args["time"]["tend"];
 
@@ -888,13 +889,15 @@ namespace polyfem::varform
 
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples,
-			boundary_.local_neumann_boundary, rhs_);
+			boundary_.local_neumann_boundary, rhs);
 
 		StiffnessMatrix A;
 		build_stiffness_mat(A);
-		Eigen::VectorXd b = rhs_;
+		Eigen::VectorXd b = rhs;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
 	}
 
@@ -934,7 +937,7 @@ namespace polyfem::varform
 				boundary_.local_boundary, boundary_.boundary_nodes, mass_assembler_->density(), boundary_samples, boundary_.local_neumann_boundary, rhs_, time,
 				current_rhs);
 			rhs_assembler_->set_bc(
-				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, current_rhs, velocity, time);
+				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, current_rhs, Eigen::MatrixXd(), time);
 
 			if (current_rhs.rows() != stacked_ndof())
 			{
@@ -1052,6 +1055,8 @@ namespace polyfem::varform
 			boundary_.local_neumann_boundary, boundary_samples,
 			velocity_rhs_, *rhs_assembler_, mass_assembler_->density(),
 			/*is_formulation_mixed=*/false, problem->is_time_dependent());
+		// The domain does not move with the velocity.
+		body_form_->set_boundary_displacement(Eigen::VectorXd());
 		body_form_->update_quantities(t, sol.topRows(primary_ndof()));
 		stacked_form_->add(velocity_block, body_form_);
 

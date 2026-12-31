@@ -1072,11 +1072,31 @@
         "doc": "The time parameters: start time `t0`, end time `tend`, number of time steps."
     },
     {
+        "pointer": "/time",
+        "type": "object",
+        "required": [
+            "time_steps",
+            "tend",
+            "dt"
+        ],
+        "optional": [
+            "t0",
+            "integrator",
+            "quasistatic"
+        ],
+        "doc": "The time parameters: start time `t0`, end time `tend`, time step `dt`, number of time steps. The values must be consistent."
+    },
+    {
         "pointer": "/time/t0",
         "type": "float",
         "min": 0,
         "default": 0,
         "doc": "Startning time"
+    },
+    {
+        "pointer": "/time/t0",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
     },
     {
         "pointer": "/time/tend",
@@ -1085,10 +1105,20 @@
         "doc": "Ending time"
     },
     {
+        "pointer": "/time/tend",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
+    },
+    {
         "pointer": "/time/dt",
         "type": "float",
         "min": 0,
         "doc": "Time step size $\\Delta t$"
+    },
+    {
+        "pointer": "/time/dt",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
     },
     {
         "pointer": "/time/time_steps",
@@ -1255,6 +1285,11 @@
         "doc": "Contact barrier activation distance."
     },
     {
+        "pointer": "/contact/dhat",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
+    },
+    {
         "pointer": "/contact/dhat_percentage",
         "default": 0.8,
         "type": "float",
@@ -1266,6 +1301,11 @@
         "min": 0,
         "type": "float",
         "doc": "Friction smoothing parameter."
+    },
+    {
+        "pointer": "/contact/epsv",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
     },
     {
         "pointer": "/contact/friction_coefficient",
@@ -2060,7 +2100,7 @@
         "pointer": "/boundary_conditions/rhs/*/id",
         "type": "int",
         "default": -1,
-        "doc": "Body ID for the right-hand side."
+        "doc": "Body ID for the right-hand side; -1 applies to all bodies without their own entry."
     },
     {
         "pointer": "/boundary_conditions/rhs/*/fe_space",
@@ -2252,12 +2292,12 @@
         "pointer": "/boundary_conditions/pressure_boundary/*/time_reference",
         "default": [],
         "type": "list",
-        "doc": "List of times when the pressure boundary condition is specified"
+        "doc": "List of times when the pressure boundary condition is specified, one for each value. Every time step must be in the list; after the last time the last value is used."
     },
     {
         "pointer": "/boundary_conditions/pressure_boundary/*/time_reference/*",
         "type": "float",
-        "doc": "Values of pressure boundary condition for timestep"
+        "doc": "Time of the value at the same position."
     },
     {
         "pointer": "/boundary_conditions/pressure_cavity",
@@ -2286,7 +2326,7 @@
         "pointer": "/boundary_conditions/pressure_cavity/*/value",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Values of pressure boundary condition as a function of $x,y,z,t$"
+        "doc": "Traction along the outward normal of the solid for the undeformed volume, as a function of $t$. A gas with a pressure p above the atmospheric pressure has the value -p."
     },
     {
         "pointer": "/boundary_conditions/obstacle_displacements",
@@ -2673,6 +2713,7 @@
         "pointer": "/output/paraview/skip_frame",
         "default": 1,
         "type": "int",
+        "min": 1,
         "doc": "export every skip_frame-th frames for time dependent simulations"
     },
     {
@@ -3291,7 +3332,33 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add displacement, E, nu, formulation, mesh_size"
+        "optional": [
+            "displacement",
+            "E",
+            "nu",
+            "mesh_size"
+        ],
+        "doc": "Cantilever beam with an analytic solution, fixed on the boundary 1 and loaded on 2, 3, 4."
+    },
+    {
+        "pointer": "/preset_problem/displacement",
+        "type": "float",
+        "default": 0,
+        "doc": "Distance of the two singular points of the solution from the corners of the fixed end; 0 puts them on the corners."
+    },
+    {
+        "pointer": "/preset_problem/mesh_size",
+        "type": "list",
+        "default": [
+            1,
+            0.3333333333333333
+        ],
+        "doc": "Length and width of the beam."
+    },
+    {
+        "pointer": "/preset_problem/mesh_size/*",
+        "type": "float",
+        "doc": "Length or width of the beam."
     },
     {
         "pointer": "/preset_problem",
@@ -3327,7 +3394,235 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add optionals"
+        "optional": [
+            "scaling",
+            "rhs",
+            "translation",
+            "boundary_ids",
+            "neumann_boundary_ids"
+        ],
+        "doc": "Vector problem with boundary values that are constant or interpolated from points."
+    },
+    {
+        "pointer": "/preset_problem/scaling",
+        "type": "float",
+        "default": 1,
+        "doc": "The values are evaluated at (x + translation) / scaling and multiplied by the scaling."
+    },
+    {
+        "pointer": "/preset_problem/rhs",
+        "type": "float",
+        "default": 0,
+        "doc": "Constant right-hand side for all components."
+    },
+    {
+        "pointer": "/preset_problem/translation",
+        "type": "list",
+        "default": [
+            0,
+            0,
+            0
+        ],
+        "doc": "Translation of the points, see `scaling`."
+    },
+    {
+        "pointer": "/preset_problem/translation/*",
+        "type": "float",
+        "doc": "Component of the translation."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids",
+        "type": "list",
+        "default": [],
+        "doc": "Dirichlet conditions."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*",
+        "type": "object",
+        "required": [
+            "id",
+            "value"
+        ],
+        "doc": "Dirichlet condition on a boundary."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value",
+        "type": "list",
+        "min": 3,
+        "max": 3,
+        "doc": "Constant value, always with 3 components."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/*",
+        "type": "float",
+        "doc": "Component of the constant value."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value",
+        "type": "object",
+        "required": [
+            "function",
+            "points"
+        ],
+        "optional": [
+            "triangles",
+            "rbf",
+            "epsilon",
+            "coordinate",
+            "dimension"
+        ],
+        "doc": "Values interpolated from points, with the triangles or with radial basis functions."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/function",
+        "type": "string",
+        "doc": "File with the values at the points."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/points",
+        "type": "string",
+        "doc": "File with the points."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/triangles",
+        "type": "string",
+        "default": "skip",
+        "doc": "File with triangles between the points for a piecewise linear interpolation."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/rbf",
+        "type": "string",
+        "default": "multiquadric",
+        "doc": "Radial basis function, used without triangles."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/epsilon",
+        "type": "float",
+        "default": 0.1,
+        "doc": "Parameter of the radial basis function."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/coordinate",
+        "type": "int",
+        "default": -1,
+        "doc": "Coordinate that is ignored to interpolate in a plane, -1 for none."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/dimension",
+        "type": "list",
+        "default": [
+            true,
+            true,
+            true
+        ],
+        "doc": "Components that are fixed by a Dirichlet condition."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/dimension/*",
+        "type": "bool",
+        "doc": "Whether the component is fixed."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids",
+        "type": "list",
+        "default": [],
+        "doc": "Neumann conditions."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*",
+        "type": "object",
+        "required": [
+            "id",
+            "value"
+        ],
+        "doc": "Neumann condition on a boundary."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value",
+        "type": "list",
+        "min": 3,
+        "max": 3,
+        "doc": "Constant value, always with 3 components."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/*",
+        "type": "float",
+        "doc": "Component of the constant value."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value",
+        "type": "object",
+        "required": [
+            "function",
+            "points"
+        ],
+        "optional": [
+            "triangles",
+            "rbf",
+            "epsilon",
+            "coordinate",
+            "dimension"
+        ],
+        "doc": "Values interpolated from points, with the triangles or with radial basis functions."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/function",
+        "type": "string",
+        "doc": "File with the values at the points."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/points",
+        "type": "string",
+        "doc": "File with the points."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/triangles",
+        "type": "string",
+        "default": "skip",
+        "doc": "File with triangles between the points for a piecewise linear interpolation."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/rbf",
+        "type": "string",
+        "default": "multiquadric",
+        "doc": "Radial basis function, used without triangles."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/epsilon",
+        "type": "float",
+        "default": 0.1,
+        "doc": "Parameter of the radial basis function."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/coordinate",
+        "type": "int",
+        "default": -1,
+        "doc": "Coordinate that is ignored to interpolate in a plane, -1 for none."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/dimension",
+        "type": "list",
+        "default": [
+            true,
+            true,
+            true
+        ],
+        "doc": "Components that are fixed by a Dirichlet condition."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/dimension/*",
+        "type": "bool",
+        "doc": "Whether the component is fixed."
     },
     {
         "pointer": "/preset_problem",
@@ -3375,7 +3670,79 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add optionals"
+        "optional": [
+            "rhs",
+            "values",
+            "dirichlet_boundary",
+            "neumann_boundary"
+        ],
+        "doc": "Scalar problem with boundary values given at the nodes of every side."
+    },
+    {
+        "pointer": "/preset_problem/values",
+        "type": "string",
+        "default": "skip",
+        "doc": "File with one line for every side: its id, 1 for a Dirichlet or 0 for a Neumann value, and the values at its nodes."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary",
+        "type": "list",
+        "default": "skip",
+        "doc": "Sides with Dirichlet values."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*",
+        "type": "object",
+        "required": [
+            "id"
+        ],
+        "optional": [
+            "dimension"
+        ],
+        "doc": "Side with Dirichlet values."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/id",
+        "type": "string",
+        "options": [
+            "all"
+        ],
+        "doc": "Select all sides."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/dimension",
+        "type": "list",
+        "default": "skip",
+        "doc": "Components that are fixed."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/dimension/*",
+        "type": "bool",
+        "doc": "Whether the component is fixed."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary",
+        "type": "list",
+        "default": "skip",
+        "doc": "Sides with Neumann values."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary/*",
+        "type": "object",
+        "required": [
+            "id"
+        ],
+        "doc": "Side with Neumann values."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
     },
     {
         "pointer": "/preset_problem",
@@ -3405,19 +3772,13 @@
         "optional": [
             "force"
         ],
-        "doc": "TODO"
+        "doc": "Elastic body under a constant right-hand side in y, fixed on the boundary 4."
     },
     {
-        "pointer": "/preset_problem/n_kernels/force",
-        "type": "list",
-        "default": [],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/preset_problem/n_kernels/force/*",
+        "pointer": "/preset_problem/force",
         "type": "float",
-        "default": 0,
-        "doc": "TODO"
+        "default": 0.1,
+        "doc": "Second component of the right-hand side, the first ones are 0; as for `/boundary_conditions/rhs`, a positive value acts in the direction of -y."
     },
     {
         "pointer": "/preset_problem",
@@ -3426,7 +3787,10 @@
         "required": [
             "type"
         ],
-        "doc": "TODO"
+        "optional": [
+            "time_dependent"
+        ],
+        "doc": "Flow with the velocity 1 in y on all boundaries except 7, which is an obstacle."
     },
     {
         "pointer": "/preset_problem",
@@ -3434,6 +3798,9 @@
         "type": "object",
         "required": [
             "type"
+        ],
+        "optional": [
+            "time_dependent"
         ],
         "doc": "TODO"
     },
@@ -3444,6 +3811,9 @@
         "required": [
             "type"
         ],
+        "optional": [
+            "time_dependent"
+        ],
         "doc": "TODO"
     },
     {
@@ -3452,6 +3822,9 @@
         "type": "object",
         "required": [
             "type"
+        ],
+        "optional": [
+            "time_dependent"
         ],
         "doc": "TODO"
     },
@@ -3462,6 +3835,9 @@
         "required": [
             "type"
         ],
+        "optional": [
+            "time_dependent"
+        ],
         "doc": "TODO"
     },
     {
@@ -3471,7 +3847,64 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add inflow, outflow, inflow_amout, outflow_amout, direction, obstacle"
+        "optional": [
+            "inflow",
+            "outflow",
+            "inflow_amout",
+            "outflow_amout",
+            "direction",
+            "obstacle",
+            "time_dependent"
+        ],
+        "doc": "Flow with a constant velocity at the inflow and at the outflow and no slip on the obstacles."
+    },
+    {
+        "pointer": "/preset_problem/inflow",
+        "type": "int",
+        "default": 1,
+        "doc": "ID of the inflow boundary."
+    },
+    {
+        "pointer": "/preset_problem/outflow",
+        "type": "int",
+        "default": 3,
+        "doc": "ID of the outflow boundary."
+    },
+    {
+        "pointer": "/preset_problem/inflow_amout",
+        "type": "float",
+        "default": 0.25,
+        "doc": "Velocity at the inflow."
+    },
+    {
+        "pointer": "/preset_problem/outflow_amout",
+        "type": "float",
+        "default": 0.25,
+        "doc": "Velocity at the outflow."
+    },
+    {
+        "pointer": "/preset_problem/direction",
+        "type": "int",
+        "default": 0,
+        "doc": "Coordinate of the direction of the flow."
+    },
+    {
+        "pointer": "/preset_problem/obstacle",
+        "type": "list",
+        "default": [
+            7
+        ],
+        "doc": "Boundaries with no slip."
+    },
+    {
+        "pointer": "/preset_problem/obstacle/*",
+        "type": "int",
+        "doc": "ID of the boundary."
+    },
+    {
+        "pointer": "/preset_problem/obstacle/*",
+        "type": "string",
+        "doc": "Range of IDs, for example `4:6`."
     },
     {
         "pointer": "/preset_problem",
@@ -3481,21 +3914,22 @@
             "type"
         ],
         "optional": [
-            "U"
+            "U",
+            "time_dependent"
         ],
         "doc": "TODO"
     },
     {
-        "pointer": "/preset_problem/n_kernels/U",
+        "pointer": "/preset_problem/U",
         "type": "float",
-        "default": 0,
-        "doc": "TODO"
+        "default": "skip",
+        "doc": "Magnitude of the inflow velocity; the default is 1 for Lshape and 1.5 for the other flows."
     },
     {
-        "pointer": "/preset_problem/n_kernels/time_dependent",
+        "pointer": "/preset_problem/time_dependent",
         "type": "bool",
         "default": false,
-        "doc": "TODO"
+        "doc": "Whether the problem depends on time; the velocity on the boundary then grows from 0 with the factor 1 - exp(-5 t), except for ConstantVelocity."
     },
     {
         "pointer": "/preset_problem",
@@ -3518,9 +3952,35 @@
             "type"
         ],
         "optional": [
-            "U"
+            "U",
+            "inflow_id",
+            "direction",
+            "no_slip",
+            "time_dependent"
         ],
-        "doc": "TODO, add inflow_id, direction, no_slip"
+        "doc": "Flow with a constant velocity at the inflow and no slip on the obstacles."
+    },
+    {
+        "pointer": "/preset_problem/inflow_id",
+        "type": "int",
+        "default": 1,
+        "doc": "ID of the inflow boundary."
+    },
+    {
+        "pointer": "/preset_problem/no_slip",
+        "type": "list",
+        "default": "skip",
+        "doc": "Boundaries with no slip; the default is 1, 2, 4, 7."
+    },
+    {
+        "pointer": "/preset_problem/no_slip/*",
+        "type": "int",
+        "doc": "ID of the boundary."
+    },
+    {
+        "pointer": "/preset_problem/no_slip/*",
+        "type": "string",
+        "doc": "Range of IDs, for example `4:6`."
     },
     {
         "pointer": "/preset_problem",
@@ -3531,15 +3991,16 @@
         ],
         "optional": [
             "time_dependent",
-            "viscosity"
+            "viscosity",
+            "radius"
         ],
-        "doc": "TODO, add radius"
+        "doc": "Flow around a sphere with the analytic solution of Stokes."
     },
     {
-        "pointer": "/preset_problem/n_kernels/viscosity",
+        "pointer": "/preset_problem/radius",
         "type": "float",
-        "default": 0,
-        "doc": "TODO"
+        "default": 0.5,
+        "doc": "Radius of the sphere."
     },
     {
         "pointer": "/preset_problem",
@@ -3601,7 +4062,8 @@
             "type"
         ],
         "optional": [
-            "viscosity"
+            "viscosity",
+            "time_dependent"
         ],
         "doc": "TODO"
     },
@@ -3637,7 +4099,152 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, type, omega, is_scalar"
+        "optional": [
+            "function",
+            "omega",
+            "is_scalar",
+            "nu",
+            "E",
+            "lambda",
+            "Q",
+            "x_c",
+            "y_c",
+            "r_0",
+            "alpha",
+            "beta",
+            "x_w",
+            "y_w",
+            "alpha_w",
+            "x_p",
+            "y_p",
+            "alpha_p",
+            "eps"
+        ],
+        "doc": "Dirichlet problem with one of the solutions with singularities or sharp features that are used to test adaptive refinement in 2D."
+    },
+    {
+        "pointer": "/preset_problem/function",
+        "type": "string",
+        "default": "reentrant_corner",
+        "doc": "Solution of the problem. Every function needs its own parameters: `reentrant_corner` omega; `linear_elasticity_mode_1` and `linear_elasticity_mode_2` nu, E, lambda, Q (with is_scalar false); `peak` x_c, y_c, alpha; `boundary_line_singularity` alpha; `wave_front` x_c, y_c, r_0, alpha; `interior_line_singularity` alpha, beta; `multiple_difficulties` omega, x_w, y_w, r_0, alpha_w, x_p, y_p, alpha_p, eps.",
+        "options": [
+            "reentrant_corner",
+            "linear_elasticity_mode_1",
+            "linear_elasticity_mode_2",
+            "peak",
+            "boundary_line_singularity",
+            "wave_front",
+            "interior_line_singularity",
+            "multiple_difficulties"
+        ]
+    },
+    {
+        "pointer": "/preset_problem/omega",
+        "type": "float",
+        "default": 5.497787143782138,
+        "doc": "Angle of the reentrant corner."
+    },
+    {
+        "pointer": "/preset_problem/is_scalar",
+        "type": "bool",
+        "default": true,
+        "doc": "Whether the solution is a scalar (all functions except the elasticity modes)."
+    },
+    {
+        "pointer": "/preset_problem/nu",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/E",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/lambda",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/Q",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/x_c",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/y_c",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/r_0",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/alpha",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/beta",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/x_w",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/y_w",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/alpha_w",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/x_p",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/y_p",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/alpha_p",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/eps",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
     },
     {
         "pointer": "/preset_problem",
@@ -3646,7 +4253,7 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, type, omega, is_scalar"
+        "doc": "Biharmonic problem on the unit square with the solution x^2 (1 - x)^2 y^2 (1 - y)^2."
     },
     {
         "pointer": "/preset_problem/type",

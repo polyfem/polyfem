@@ -1,4 +1,5 @@
 ////////////////////////////////////////////////////////////////////////////////
+#include <polyfem/Units.hpp>
 #include <polyfem/utils/InterpolatedFunction.hpp>
 #include <polyfem/utils/RBFInterpolation.hpp>
 #include <polyfem/utils/Bessel.hpp>
@@ -266,6 +267,108 @@ TEST_CASE("expression constant classification", "[utils][constant_inputs]")
 	CHECK(value.is_time_dependent());
 	CHECK(value(0, 0, 0, 0) == 3);
 	CHECK(value(0, 0, 0, 1) == 3);
+}
+
+TEST_CASE("pressures have the unit of a stress", "[utils]")
+{
+	Units units;
+	CHECK(Units::convert(1, "Pa", units.pressure()) == Catch::Approx(1));
+	CHECK_THROWS(Units::convert(1, "N/m", units.pressure()));
+
+	// 1 Pa = 1 kg/(m s^2) = 1e-3 kg/(mm s^2)
+	units.init({{"length", "mm"}, {"mass", "kg"}, {"time", "s"}, {"temperature", ""}, {"characteristic_length", 1}});
+	CHECK(Units::convert(1, "Pa", units.pressure()) == Catch::Approx(1e-3));
+}
+
+TEST_CASE("lists of values need an index or a time table", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	utils::ExpressionValue value;
+	value.init(json::array({5, 6}), resources);
+	CHECK(value(0, 0, 0, 0, 1) == 6);
+	CHECK_THROWS(value(0, 0, 0, 0));
+	CHECK_THROWS(value(0, 0, 0, 0, 2));
+	value.set_index(0);
+	CHECK(value(0, 0, 0, 0) == 5);
+
+	value.init(json::array({"x", "2*x"}), resources);
+	CHECK_THROWS(value(3, 0, 0, 0));
+}
+
+TEST_CASE("time tables", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	utils::ExpressionValue value;
+
+	SECTION("steps below a millisecond")
+	{
+		const double dt = 1e-4;
+		value.init(json::array({0, 1, 2}), resources);
+		value.set_t(json::array({0, 1e-4, 2e-4}));
+		for (int i = 0; i < 3; ++i)
+			CHECK(value(0, 0, 0, i * dt) == i);
+	}
+
+	SECTION("times rounded to three digits")
+	{
+		value.init(json::array({"0", "1+x", "2+x", "3+x"}), resources);
+		value.set_t(json::array({0, 0.033, 0.067, 0.1}));
+		for (int i = 1; i <= 3; ++i)
+			CHECK(value(0.5, 0, 0, i / 30.) == i + 0.5);
+
+		// The distances of the rounded times are 1 and 2 ms.
+		json values = json::array(), times = json::array();
+		for (int i = 0; i <= 12; ++i)
+		{
+			values.push_back(i);
+			times.push_back(std::round(1000 * i / 600.) / 1000);
+		}
+		utils::ExpressionValue milliseconds;
+		milliseconds.init(values, resources);
+		milliseconds.set_t(times);
+		for (int i = 0; i <= 12; ++i)
+			CHECK(milliseconds(0, 0, 0, i / 600.) == i);
+	}
+
+	SECTION("a time that is not in the table")
+	{
+		value.init(json::array({3, 1, 2}), resources);
+		value.set_t(json::array({0.1, 0.2, 0.3}));
+		CHECK_THROWS(value(0, 0, 0, 0));
+		CHECK_THROWS(value(0, 0, 0, 0.15));
+		// The solvers also evaluate the step after the last one.
+		CHECK(value(0, 0, 0, 0.4) == 2);
+	}
+
+	SECTION("wrong number of times")
+	{
+		value.init(json::array({0, 1, 2}), resources);
+		CHECK_THROWS(value.set_t(json::array({0, 0.1})));
+		// A time that appears twice has no unique value.
+		CHECK_THROWS(value.set_t(json::array({0, 0.1, 0.1})));
+	}
+
+	SECTION("constants and formulas do not need a table")
+	{
+		value.init(json(7), resources);
+		value.set_t(json::array({0, 0.1}));
+		CHECK(value(0, 0, 0, 0.05) == 7);
+		value.init(std::string("x+t"), resources);
+		value.set_t(json::array({0, 0.1}));
+		CHECK(value(1, 0, 0, 0.05) == Catch::Approx(1.05));
+	}
+
+	SECTION("units")
+	{
+		value.init({{"value", json::array({1, 2})}, {"unit", "kPa"}}, resources);
+		value.set_unit_type("Pa");
+		value.set_t(json::array({0, 0.1}));
+		CHECK(value(0, 0, 0, 0) == Catch::Approx(1000));
+		CHECK(value(0, 0, 0, 0.1) == Catch::Approx(2000));
+		// The unit does not stay for the next input.
+		value.init(json::array({1, 2}), resources);
+		CHECK(value(0, 0, 0, 0.1) == 2);
+	}
 }
 
 TEST_CASE("mshreader", "[utils]")

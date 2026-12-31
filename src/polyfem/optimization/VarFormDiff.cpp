@@ -214,14 +214,17 @@ namespace polyfem
 
 						hessian_prev += damping_hessian_prev;
 					}
-
-					if (sol_step == force_step - 1)
-					{
-						StiffnessMatrix body_force_hessian(u.size(), u.size());
-						varform.solve_data()->body_form->hessian_wrt_u_prev(u_prev, force_step * dt, body_force_hessian);
-						hessian_prev += body_force_hessian;
-					}
 				}
+			}
+
+			// Normal-aligned loads use the normals of the previous step, also in linear problems.
+			if (varform.solve_data()->body_form && varform.get_problem().is_time_dependent() && sol_step == force_step - 1)
+			{
+				const json &time = varform.get_args()["time"];
+				StiffnessMatrix body_force_hessian;
+				varform.solve_data()->body_form->hessian_wrt_u_prev(
+					diff_cache.u(sol_step), time["t0"].get<double>() + force_step * time["dt"].get<double>(), body_force_hessian);
+				hessian_prev += body_force_hessian;
 			}
 		}
 

@@ -2,7 +2,7 @@
     {
         "pointer": "/",
         "type": "string",
-        "doc": "Value as an expression of $x,y,z,t$ or a file"
+        "doc": "Value as an expression of $x,y,z,t$, or a file with one value per element (for materials) or per time (with `time_reference`)"
     },
     {
         "pointer": "/",
@@ -35,7 +35,7 @@
     {
         "pointer": "/value",
         "type": "string",
-        "doc": "The value as an expression or a file"
+        "doc": "The value as an expression, or a file with one value per element (for materials) or per time (with `time_reference`)"
     },
     {
         "pointer": "/file_name",

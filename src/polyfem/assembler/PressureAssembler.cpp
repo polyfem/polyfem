@@ -147,7 +147,7 @@ namespace polyfem
 									{
 										for (int d = 0; d < size_; ++d)
 										{
-											deform_mat.row(d) += displacement(g.index * size_ + d) * b.grad.row(n);
+											deform_mat.row(d) += g.val * displacement(g.index * size_ + d) * b.grad.row(n);
 										}
 									}
 								}
@@ -268,7 +268,7 @@ namespace polyfem
 									{
 										for (int d = 0; d < size_; ++d)
 										{
-											deform_mat.row(d) += displacement(g.index * size_ + d) * b.grad.row(n);
+											deform_mat.row(d) += g.val * displacement(g.index * size_ + d) * b.grad.row(n);
 										}
 									}
 								}
@@ -320,7 +320,7 @@ namespace polyfem
 
 									for (long p = 0; p < weights.size(); ++p)
 									{
-										local_storage.vec(g_index) += pressure_vals(p) * g_3(p, d) * v.val(p) * weights(p);
+										local_storage.vec(g_index) += v.global[g].val * pressure_vals(p) * g_3(p, d) * v.val(p) * weights(p);
 									}
 								}
 							}
@@ -398,7 +398,7 @@ namespace polyfem
 									{
 										for (int d = 0; d < size_; ++d)
 										{
-											deform_mat.row(d) += displacement(g.index * size_ + d) * b.grad.row(n);
+											deform_mat.row(d) += g.val * displacement(g.index * size_ + d) * b.grad.row(n);
 										}
 									}
 								}
@@ -450,7 +450,7 @@ namespace polyfem
 
 									for (long p = 0; p < weights.size(); ++p)
 									{
-										local_storage.vec(g_index) += pressure_vals(p) * g_3(p, d) * v.val(p) * weights(p);
+										local_storage.vec(g_index) += v.global[g].val * pressure_vals(p) * g_3(p, d) * v.val(p) * weights(p);
 									}
 								}
 							}
@@ -533,7 +533,7 @@ namespace polyfem
 									{
 										for (int d = 0; d < size_; ++d)
 										{
-											deform_mat.row(d) += displacement(g.index * size_ + d) * b.grad.row(n);
+											deform_mat.row(d) += g.val * displacement(g.index * size_ + d) * b.grad.row(n);
 										}
 									}
 								}
@@ -580,11 +580,6 @@ namespace polyfem
 								const AssemblyValues &vi = vals.basis_values[nodes(ni)];
 								for (int di = 0; di < size_; ++di)
 								{
-									const int gi_index = vi.global[0].index * size_ + di;
-									const bool is_dof_i_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gi_index) != dirichlet_nodes.end();
-									if (is_dof_i_dirichlet)
-										continue;
-
 									Eigen::MatrixXd grad_phi_i;
 									grad_phi_i.setZero(3, 3);
 									grad_phi_i.row(di) = vi.grad.row(p);
@@ -594,11 +589,6 @@ namespace polyfem
 										const AssemblyValues &vj = vals.basis_values[nodes(nj)];
 										for (int dj = 0; dj < size_; ++dj)
 										{
-											const int gj_index = vj.global[0].index * size_ + dj;
-											const bool is_dof_j_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gj_index) != dirichlet_nodes.end();
-											if (is_dof_j_dirichlet)
-												continue;
-
 											Eigen::MatrixXd grad_phi_j;
 											grad_phi_j.setZero(3, 3);
 											grad_phi_j.row(dj) = vj.grad.row(p);
@@ -620,17 +610,30 @@ namespace polyfem
 						for (long ni = 0; ni < nodes.size(); ++ni)
 						{
 							const AssemblyValues &vi = vals.basis_values[nodes(ni)];
-							for (int di = 0; di < size_; ++di)
+							for (const auto &gi : vi.global)
 							{
-								const int gi_index = vi.global[0].index * size_ + di;
-								for (long nj = 0; nj < nodes.size(); ++nj)
+								for (int di = 0; di < size_; ++di)
 								{
-									const AssemblyValues &vj = vals.basis_values[nodes(nj)];
-									for (int dj = 0; dj < size_; ++dj)
-									{
-										const int gj_index = vj.global[0].index * size_ + dj;
+									const int gi_index = gi.index * size_ + di;
+									const bool is_dof_i_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gi_index) != dirichlet_nodes.end();
+									if (is_dof_i_dirichlet)
+										continue;
 
-										local_storage.entries.push_back(Eigen::Triplet<double>(gi_index, gj_index, local_hessian(nodes(ni) * size_ + di, nodes(nj) * size_ + dj)));
+									for (long nj = 0; nj < nodes.size(); ++nj)
+									{
+										const AssemblyValues &vj = vals.basis_values[nodes(nj)];
+										for (const auto &gj : vj.global)
+										{
+											for (int dj = 0; dj < size_; ++dj)
+											{
+												const int gj_index = gj.index * size_ + dj;
+												const bool is_dof_j_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gj_index) != dirichlet_nodes.end();
+												if (is_dof_j_dirichlet)
+													continue;
+
+												local_storage.entries.emplace_back(gi_index, gj_index, gi.val * gj.val * local_hessian(nodes(ni) * size_ + di, nodes(nj) * size_ + dj));
+											}
+										}
 									}
 								}
 							}
@@ -713,7 +716,7 @@ namespace polyfem
 									{
 										for (int d = 0; d < size_; ++d)
 										{
-											deform_mat.row(d) += displacement(g.index * size_ + d) * b.grad.row(n);
+											deform_mat.row(d) += g.val * displacement(g.index * size_ + d) * b.grad.row(n);
 										}
 									}
 								}
@@ -735,10 +738,9 @@ namespace polyfem
 								int b_count = 0;
 								for (const auto &b : vals.basis_values)
 								{
-									for (const auto &g : b.global)
-										for (int d = 0; d < size_; ++d)
-											for (int k = 0; k < size_; ++k)
-												g_3_grad_local(1 - d, b_count * size_ + d) += b.grad(n, k) * reference_normal(k);
+									for (int d = 0; d < size_; ++d)
+										for (int k = 0; k < size_; ++k)
+											g_3_grad_local(1 - d, b_count * size_ + d) += b.grad(n, k) * reference_normal(k);
 									++b_count;
 								}
 								g_3_grad_local.row(0) *= -1;
@@ -763,21 +765,11 @@ namespace polyfem
 								const AssemblyValues &vi = vals.basis_values[nodes(ni)];
 								for (int di = 0; di < size_; ++di)
 								{
-									const int gi_index = vi.global[0].index * size_ + di;
-									const bool is_dof_i_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gi_index) != dirichlet_nodes.end();
-									if (is_dof_i_dirichlet)
-										continue;
-
 									for (long nj = 0; nj < nodes.size(); ++nj)
 									{
 										const AssemblyValues &vj = vals.basis_values[nodes(nj)];
 										for (int dj = 0; dj < size_; ++dj)
 										{
-											const int gj_index = vj.global[0].index * size_ + dj;
-											const bool is_dof_j_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gj_index) != dirichlet_nodes.end();
-											if (is_dof_j_dirichlet)
-												continue;
-
 											double value = pressure_vals(p) * g_3_grad(p, (di * vals.basis_values.size() * size_) + nodes(nj) * size_ + dj) * vi.val(p) * weights(p);
 											local_hessian(nodes(ni) * size_ + di, nodes(nj) * size_ + dj) += value;
 										}
@@ -789,17 +781,30 @@ namespace polyfem
 						for (long ni = 0; ni < nodes.size(); ++ni)
 						{
 							const AssemblyValues &vi = vals.basis_values[nodes(ni)];
-							for (int di = 0; di < size_; ++di)
+							for (const auto &gi : vi.global)
 							{
-								const int gi_index = vi.global[0].index * size_ + di;
-								for (long nj = 0; nj < nodes.size(); ++nj)
+								for (int di = 0; di < size_; ++di)
 								{
-									const AssemblyValues &vj = vals.basis_values[nodes(nj)];
-									for (int dj = 0; dj < size_; ++dj)
-									{
-										const int gj_index = vj.global[0].index * size_ + dj;
+									const int gi_index = gi.index * size_ + di;
+									const bool is_dof_i_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gi_index) != dirichlet_nodes.end();
+									if (is_dof_i_dirichlet)
+										continue;
 
-										local_storage.entries.push_back(Eigen::Triplet<double>(gi_index, gj_index, local_hessian(nodes(ni) * size_ + di, nodes(nj) * size_ + dj)));
+									for (long nj = 0; nj < nodes.size(); ++nj)
+									{
+										const AssemblyValues &vj = vals.basis_values[nodes(nj)];
+										for (const auto &gj : vj.global)
+										{
+											for (int dj = 0; dj < size_; ++dj)
+											{
+												const int gj_index = gj.index * size_ + dj;
+												const bool is_dof_j_dirichlet = std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), gj_index) != dirichlet_nodes.end();
+												if (is_dof_j_dirichlet)
+													continue;
+
+												local_storage.entries.emplace_back(gi_index, gj_index, gi.val * gj.val * local_hessian(nodes(ni) * size_ + di, nodes(nj) * size_ + dj));
+											}
+										}
 									}
 								}
 							}
@@ -901,7 +906,8 @@ namespace polyfem
 											 const std::vector<int> &node_to_primitives,
 											 const int n_basis, const int size,
 											 const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases,
-											 const Problem &problem)
+											 const Problem &problem,
+											 const double atmospheric_pressure)
 			: assembler_(assembler),
 			  mesh_(mesh),
 			  obstacle_(obstacle),
@@ -925,8 +931,8 @@ namespace polyfem
 				if (!is_closed_or_boundary_fixed(b.second, dirichlet_nodes))
 					logger().error("Pressure cavity boundary condition must be applied to a closed volume or have dirichlet fixed boundary.");
 
-			cavity_thermodynamics_ = std::make_unique<AdiabaticProcess>();
-			// cavity_thermodynamics_ = std::make_unique<IsothermalProcess>();
+			cavity_thermodynamics_ = std::make_unique<AdiabaticProcess>(atmospheric_pressure);
+			// cavity_thermodynamics_ = std::make_unique<IsothermalProcess>(atmospheric_pressure);
 		}
 
 		double PressureAssembler::compute_cavity_energy(

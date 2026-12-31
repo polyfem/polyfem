@@ -8,6 +8,7 @@
 #include <polyfem/varforms/NavierStokesFSIVarForm.hpp>
 #include <polyfem/varforms/NonlinearElasticVarForm.hpp>
 #include <polyfem/varforms/ScalarVarForm.hpp>
+#include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/FSIInterfaceForm.hpp>
 
 #include <stdexcept>
@@ -161,7 +162,7 @@ namespace polyfem::test
 				form.boundary_.local_pressure_boundary, form.boundary_.local_pressure_cavity,
 				form.boundary_.boundary_nodes, form.elastic_primitive_to_node(), form.elastic_node_to_primitive(),
 				form.space_.n_bases, form.mesh_->dimension(), form.space_.basis_list(),
-				form.space_.geometry_basis_list(), *form.problem);
+				form.space_.geometry_basis_list(), *form.problem, /*atmospheric_pressure=*/101.3e3);
 		}
 
 		static void set_materials(varform::ElasticVarForm &form, assembler::Assembler &assembler)
@@ -294,6 +295,19 @@ namespace polyfem::test
 				fsi->average_pressure_offset(),
 				int(fsi->interface_2d_.size() + fsi->interface_3d_.size()),
 				fsi->mesh_ != nullptr && fsi->mesh_->is_volume()};
+		}
+
+		/// The body form that a static scalar solve exposes for derivatives.
+		static const solver::Form &body_form(const varform::VarForm &form)
+		{
+			return *dynamic_cast<const varform::ScalarVarForm &>(form).solve_data_.body_form;
+		}
+
+		static const json &args(const varform::VarForm &form) { return form.args; }
+
+		static const std::vector<int> &constrained_dofs(const varform::VarForm &form)
+		{
+			return dynamic_cast<const varform::ScalarVarForm &>(form).boundary_.boundary_nodes;
 		}
 	};
 } // namespace polyfem::test

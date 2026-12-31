@@ -1,5 +1,7 @@
 #include "Problem.hpp"
 
+#include <limits>
+
 namespace polyfem
 {
 	using namespace basis;
@@ -16,7 +18,7 @@ namespace polyfem
 		bool Problem::has_boundary(const BoundaryKind kind, const int tag, const int fe_space_id)
 		{
 			(void)fe_space_id;
-			if (tag <= 0)
+			if (tag < 0) // interior
 				return false;
 
 			switch (kind)
@@ -150,6 +152,8 @@ namespace polyfem
 				return;
 			if (kind == BoundaryKind::Neumann && !(has_tags || has_nodal_neumann(fe_space_id)))
 				return;
+			// The sides with the id "all" also fix the points on them.
+			const bool is_boundary_dirichlet = mesh_nodes && has_boundary(BoundaryKind::Dirichlet, std::numeric_limits<int>::max(), fe_space_id);
 			for (int n_id = 0; n_id < n_bases; ++n_id)
 			{
 				const int tag = mesh_nodes ? mesh_nodes->node_tag(n_id) : -1;
@@ -158,7 +162,8 @@ namespace polyfem
 					nodes.push_back(n_id);
 				else if (kind == BoundaryKind::Neumann
 						 && !is_nodal_dirichlet_boundary(n_id, tag, fe_space_id)
-						 && is_nodal_neumann_boundary(n_id, tag, fe_space_id))
+						 && is_nodal_neumann_boundary(n_id, tag, fe_space_id)
+						 && !(is_boundary_dirichlet && mesh_nodes->is_boundary(n_id)))
 					nodes.push_back(n_id);
 			}
 		}

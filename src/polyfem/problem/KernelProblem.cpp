@@ -209,13 +209,13 @@ namespace polyfem
 
 		void KernelProblem::set_parameters(const json &params, const io::ResourceIO &resources)
 		{
-			if (params.count("n_kernels") && !params["n_kernels"] > 0)
+			if (params.count("n_kernels") && params["n_kernels"].get<int>() > 0)
 				n_kernels_ = params["n_kernels"];
 
-			if (params.count("kernel_distance") && !params["kernel_distance"] > 0)
+			if (params.count("kernel_distance") && params["kernel_distance"].get<double>() > 0)
 				kernel_distance_ = params["kernel_distance"];
 
-			if (params.count("kernel_weights") && !params["kernel_weights"].empty())
+			if (params.count("kernel_weights") && !params["kernel_weights"].get<std::string>().empty())
 			{
 				auto in = resources.open(params["kernel_weights"].get<std::string>(), false);
 				std::string token;

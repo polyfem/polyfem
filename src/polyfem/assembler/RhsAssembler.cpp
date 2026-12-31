@@ -61,6 +61,7 @@ namespace polyfem
 			  neumann_nodes_position_(neumann_nodes_position)
 		{
 			assert(!ass_vals_cache_.is_initialized() || ass_vals_cache_.is_mass());
+			problem_.check_components(size_, fe_space_id_);
 		}
 
 		void RhsAssembler::assemble(const Density &density, Eigen::MatrixXd &rhs, const double t) const
@@ -162,9 +163,10 @@ namespace polyfem
 						{
 							fun(mesh_, ids, glob[ii].node, loc_sol);
 
+							// The value at a node does not depend on its weight in this basis.
 							for (int d = 0; d < size_; ++d)
 							{
-								sol(glob[ii].index * size_ + d) = loc_sol(d) * glob[ii].val;
+								sol(glob[ii].index * size_ + d) = loc_sol(d);
 							}
 						}
 					}
@@ -203,17 +205,15 @@ namespace polyfem
 				Eigen::MatrixXd b = sol;
 				sol.setZero();
 
-				const double mmin = b.minCoeff();
-				const double mmax = b.maxCoeff();
-
-				if (fabs(mmin) > 1e-8 || fabs(mmax) > 1e-8)
+				// b are integrals, their size depends on the size of the elements.
+				if (!b.isZero(0))
 				{
 					assembler::Mass mass_mat_assembler;
 					mass_mat_assembler.set_size(assembler_.size());
 					mass_mat_assembler.add_multimaterial(0, json({}), Units(), resources_);
 					StiffnessMatrix mass;
 					const int n_fe_basis = n_basis_ - (obstacle_ ? obstacle_->n_vertices() : 0);
-					mass_mat_assembler.assemble(size_ == 3, n_fe_basis, bases_, gbases_, ass_vals_cache_, 0, mass, true);
+					mass_mat_assembler.assemble(mesh_.is_volume(), n_fe_basis, bases_, gbases_, ass_vals_cache_, 0, mass, true);
 					assert(mass.rows() == n_basis_ * size_ - (obstacle_ ? obstacle_->ndof() : 0) && mass.cols() == n_basis_ * size_ - (obstacle_ ? obstacle_->ndof() : 0));
 
 					auto solver = linear::Solver::create(solver_params_, logger());
@@ -377,10 +377,7 @@ namespace polyfem
 
 				if (total_size > 0)
 				{
-					const double mmin = global_rhs.minCoeff();
-					const double mmax = global_rhs.maxCoeff();
-
-					if (fabs(mmin) < 1e-8 && fabs(mmax) < 1e-8)
+					if (global_rhs.isZero(0))
 					{
 						for (size_t i = 0; i < indices.size(); ++i)
 						{
@@ -514,7 +511,7 @@ namespace polyfem
 
 					const int tag = mesh_nodes_ ? mesh_nodes_->node_tag(n_id) : -1;
 					problem_.dirichlet_nodal_value(mesh_, n_id, tag, pt, t, tmp_val, fe_space_id_);
-					assert(tmp_val.size() == size_);
+					assert(tmp_val.size() >= size_);
 
 					for (int d = 0; d < size_; ++d)
 					{
@@ -532,7 +529,7 @@ namespace polyfem
 			Eigen::MatrixXd points, normals;
 			Eigen::VectorXd weights;
 
-			ElementAssemblyValues vals;
+			ElementAssemblyValues vals, displacement_vals;
 
 			for (const auto &lb : local_neumann_boundary)
 			{
@@ -547,23 +544,25 @@ namespace polyfem
 					global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
 					vals.compute(e, mesh_.is_volume(), points, bs, gbs);
+					if (displacement_bases_ && displacement.size() > 0)
+						displacement_vals.compute(e, mesh_.is_volume(), points, (*displacement_bases_)[e], gbs);
 
 					for (int n = 0; n < vals.jac_it.size(); ++n)
 					{
 						trafo = vals.jac_it[n].inverse();
 
-						if (displacement.size() > 0)
+						// Only a displacement moves the normals, not a scalar solution.
+						if (displacement.size() > 0 && size_ == mesh_.dimension())
 						{
-							assert(size_ == 2 || size_ == 3);
 							deform_mat.resize(size_, size_);
 							deform_mat.setZero();
-							for (const auto &b : vals.basis_values)
+							for (const auto &b : (displacement_bases_ ? displacement_vals : vals).basis_values)
 							{
 								for (const auto &g : b.global)
 								{
 									for (int d = 0; d < size_; ++d)
 									{
-										deform_mat.row(d) += displacement(g.index * size_ + d) * b.grad.row(n);
+										deform_mat.row(d) += g.val * displacement(g.index * size_ + d) * b.grad.row(n);
 									}
 								}
 							}
@@ -620,7 +619,7 @@ namespace polyfem
 					const RowVectorNd &pt = neumann_nodes_position_[n];
 
 					problem_.neumann_nodal_value(mesh_, n_id, mesh_nodes_ ? mesh_nodes_->node_tag(n_id) : -1, pt, empty_normal, t, tmp_val, fe_space_id_);
-					assert(tmp_val.size() == size_);
+					assert(tmp_val.size() >= size_);
 
 					for (int d = 0; d < size_; ++d)
 					{
@@ -726,7 +725,7 @@ namespace polyfem
 
 						problem_.rhs(assembler_, mesh_, vals.element_id, vals.val, t, forces, fe_space_id_);
 						assert(forces.rows() == da.size());
-						assert(forces.cols() == size_);
+						assert(forces.cols() >= size_);
 
 						for (long p = 0; p < da.size(); ++p)
 						{
@@ -796,9 +795,8 @@ namespace polyfem
 					{
 						trafo = vals.jac_it[n].inverse();
 
-						if (displacement_prev.size() > 0)
+						if (displacement_prev.size() > 0 && size_ == mesh_.dimension())
 						{
-							assert(size_ == 2 || size_ == 3);
 							deform_mat.resize(size_, size_);
 							deform_mat.setZero();
 							for (const auto &b : vals.basis_values)
@@ -807,7 +805,7 @@ namespace polyfem
 								{
 									for (int d = 0; d < size_; ++d)
 									{
-										deform_mat.row(d) += displacement_prev(g.index * size_ + d) * b.grad.row(n);
+										deform_mat.row(d) += g.val * displacement_prev(g.index * size_ + d) * b.grad.row(n);
 									}
 								}
 							}
@@ -859,7 +857,7 @@ namespace polyfem
 					const RowVectorNd &pt = neumann_nodes_position_[n];
 
 					problem_.neumann_nodal_value(mesh_, n_id, mesh_nodes_ ? mesh_nodes_->node_tag(n_id) : -1, pt, empty_normal, t, nodal_force, fe_space_id_);
-					assert(nodal_force.size() == size_);
+					assert(nodal_force.size() >= size_);
 
 					for (int d = 0; d < size_; ++d)
 						res -= nodal_force(d) * displacement(n_id * size_ + d);
@@ -891,6 +889,12 @@ namespace polyfem
 			Eigen::VectorXd weights;
 			Eigen::MatrixXd local_hessian;
 
+			// There are no loads at the dofs with Dirichlet conditions.
+			std::vector<bool> is_dirichlet(hess.rows(), false);
+			for (const int dof : bounday_nodes)
+				if (dof < is_dirichlet.size())
+					is_dirichlet[dof] = true;
+
 			for (const auto &lb : local_neumann_boundary)
 			{
 				const int e = lb.element_id();
@@ -900,6 +904,9 @@ namespace polyfem
 				for (int i = 0; i < lb.size(); ++i)
 				{
 					const int primitive_global_id = lb.global_primitive_id(i);
+					if (!problem_.is_boundary_normal_aligned(mesh_.get_boundary_id(primitive_global_id), fe_space_id_))
+						continue;
+
 					bool has_samples = utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights);
 					global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
@@ -926,7 +933,7 @@ namespace polyfem
 
 							for (const auto &g : b.global)
 								for (int d = 0; d < size_; ++d)
-									deform_mat.row(d) += displacement(g.index * size_ + d) * b.grad.row(n);
+									deform_mat.row(d) += g.val * displacement(g.index * size_ + d) * b.grad.row(n);
 						}
 
 						trafo += deform_mat;
@@ -978,54 +985,25 @@ namespace polyfem
 
 					const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
 
-					const bool is_pressure = problem_.is_boundary_pressure(mesh_.get_boundary_id(primitive_global_id));
-					if (!is_pressure)
-						continue;
-
 					local_hessian.setZero(vals.basis_values.size() * size_, vals.basis_values.size() * size_);
 
+					// Derivative of the load on the basis n with respect to the coefficient of the basis ni.
 					for (long n = 0; n < nodes.size(); ++n)
 					{
-						// const auto &b = bs.bases[nodes(n)];
 						const AssemblyValues &v = vals.basis_values[nodes(n)];
 						for (int d = 0; d < size_; ++d)
 						{
-							for (size_t g = 0; g < v.global.size(); ++g)
+							for (long ni = 0; ni < nodes.size(); ++ni)
 							{
-								const int g_index = v.global[g].index * size_ + d;
-								const bool is_neumann = std::find(bounday_nodes.begin(), bounday_nodes.end(), g_index) == bounday_nodes.end();
-
-								if (is_neumann)
+								for (int di = 0; di < size_; ++di)
 								{
-									for (long ni = 0; ni < nodes.size(); ++ni)
+									double value = 0;
+									for (int q = 0; q < vals.jac_it.size(); ++q)
 									{
-										const AssemblyValues &vi = vals.basis_values[nodes(ni)];
-										for (int di = 0; di < size_; ++di)
-										{
-											for (size_t gi = 0; gi < vi.global.size(); ++gi)
-											{
-												const int gi_index = vi.global[gi].index * size_ + di;
-												double value = 0;
-
-												for (int q = 0; q < vals.jac_it.size(); ++q)
-												{
-													double pressure_val = rhs_fun.row(q).dot(normals.row(q));
-
-													// value += grad_normal[ni](d, nodes(ni) * size_ + di) * pressure_val * weights(q) * vi.val(q);
-													value += grad_normal[q][d](di, nodes(ni)) * pressure_val * weights(q) * vi.val(q);
-												}
-
-												value *= v.global[g].val;
-
-												const bool is_neumann_i = std::find(bounday_nodes.begin(), bounday_nodes.end(), gi_index) == bounday_nodes.end();
-
-												if (is_neumann_i)
-												{
-													local_hessian(nodes(n) * size_ + d, nodes(ni) * size_ + di) = value;
-												}
-											}
-										}
+										const double traction = rhs_fun.row(q).dot(normals.row(q));
+										value += grad_normal[q][d](di, nodes(ni)) * traction * weights(q) * v.val(q);
 									}
+									local_hessian(nodes(n) * size_ + d, nodes(ni) * size_ + di) = value;
 								}
 							}
 						}
@@ -1042,6 +1020,8 @@ namespace polyfem
 							for (size_t g = 0; g < v.global.size(); ++g)
 							{
 								const int g_index = v.global[g].index * size_ + d;
+								if (is_dirichlet[g_index])
+									continue;
 
 								for (long ni = 0; ni < nodes.size(); ++ni)
 								{
@@ -1051,7 +1031,7 @@ namespace polyfem
 										for (size_t gi = 0; gi < vi.global.size(); ++gi)
 										{
 											const int gi_index = vi.global[gi].index * size_ + di;
-											entries.push_back(Eigen::Triplet<double>(g_index, gi_index, local_hessian(nodes(n) * size_ + d, nodes(ni) * size_ + di)));
+											entries.emplace_back(g_index, gi_index, v.global[g].val * vi.global[gi].val * local_hessian(nodes(n) * size_ + d, nodes(ni) * size_ + di));
 										}
 									}
 								}

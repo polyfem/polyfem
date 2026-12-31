@@ -55,7 +55,7 @@ namespace polyfem::solver
 	{
 		this->t_ = t;
 		this->x_prev_ = x;
-		update_current_rhs(x);
+		update_current_rhs(boundary_displacement_ ? *boundary_displacement_ : x);
 	}
 
 	void BodyForm::update_current_rhs(const Eigen::VectorXd &x)

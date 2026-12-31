@@ -8,6 +8,7 @@
 #include <igl/PI.h>
 
 #include <tinyexpr.h>
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #ifdef POLYFEM_WITH_PYTHON
@@ -327,6 +328,7 @@ namespace polyfem
 		void ExpressionValue::init(const json &vals, const io::ResourceIO &resources)
 		{
 			clear();
+			unit_ = units::precise_unit();
 
 			if (vals.is_number())
 			{
@@ -364,9 +366,7 @@ namespace polyfem
 					}
 				}
 
-				if (t_index_.size() > 0)
-					if (mat_.size() != t_index_.size() && mat_expr_.size() != t_index_.size())
-						logger().error("Specifying varying dirichlet over time, however 'time_reference' does not match dirichlet boundary conditions.");
+				check_time_table();
 			}
 			else if (vals.is_object())
 			{
@@ -454,14 +454,49 @@ namespace polyfem
 		{
 			if (t.is_array())
 			{
+				t_index_.clear();
 				for (int i = 0; i < t.size(); ++i)
-				{
-					t_index_[std::round(t[i].get<double>() * 1000.) / 1000.] = i;
-				}
+					t_index_[t[i].get<double>()] = i;
 
-				if (mat_.size() != t_index_.size() && mat_expr_.size() != t_index_.size())
-					logger().error("Specifying varying dirichlet over time, however 'time_reference' does not match dirichlet boundary conditions.");
+				double distance = 1; // smallest distance between two times
+				for (auto it = t_index_.begin(); it != t_index_.end() && std::next(it) != t_index_.end(); ++it)
+					distance = std::min(distance, std::next(it)->first - it->first);
+				// The tables may be rounded to three digits, closer times need more digits.
+				constexpr double ROUNDING = 1e-3;
+				constexpr double EPS = 1e-9;
+				t_tolerance_ = distance > (1 - EPS) * ROUNDING ? (1 + EPS) * 0.5 * ROUNDING : 0.25 * distance;
+
+				check_time_table();
 			}
+		}
+
+		void ExpressionValue::check_time_table() const
+		{
+			const size_t n_values = mat_.size() + mat_expr_.size();
+			if (n_values > 0 && !t_index_.empty() && t_index_.size() != n_values)
+				log_and_throw_error("'time_reference' has {} different times for {} values.", t_index_.size(), n_values);
+		}
+
+		int ExpressionValue::list_index(const double t, const int index) const
+		{
+			const int n_values = mat_.size() + mat_expr_.size();
+			int i = index_ >= 0 ? index_ : index;
+			if (!t_index_.empty())
+			{
+				auto nearest = t_index_.lower_bound(t);
+				if (nearest == t_index_.end() || (nearest != t_index_.begin() && t - std::prev(nearest)->first < nearest->first - t))
+					--nearest;
+				// After the last time the last value stays, the solvers also prepare the step after the end.
+				if (std::abs(nearest->first - t) > t_tolerance_ && t < t_index_.rbegin()->first)
+					log_and_throw_error("The time {} is not in 'time_reference'.", t);
+				i = nearest->second;
+			}
+			else if (i < 0)
+				log_and_throw_error("A list or a file with {} values cannot be used here without 'time_reference', use a single value or an expression.", n_values);
+
+			if (i >= n_values)
+				log_and_throw_error("The value {} is requested from a list or a file with {} values.", i, n_values);
+			return i;
 		}
 
 		double ExpressionValue::operator()(double x, double y, double z, double t, int index) const
@@ -469,25 +504,10 @@ namespace polyfem
 			double result;
 			if (expr_.empty())
 			{
-				if (t_index_.size() > 0)
-				{
-					t = std::round(t * 1000.) / 1000.;
-					if (t_index_.count(t) != 0)
-					{
-						if (mat_.size() > 0)
-							return mat_(t_index_.at(t));
-						else if (mat_expr_.size() > 0)
-							return mat_expr_[t_index_.at(t)](x, y, z, t, index);
-					}
-					else
-					{
-						logger().error("Cannot find dirichlet condition for time step {}.", t);
-						return 0;
-					}
-				}
-
 				if (mat_.size() > 0)
-					result = mat_(index_ >= 0 ? index_ : index);
+					result = mat_(list_index(t, index));
+				else if (!mat_expr_.empty())
+					result = mat_expr_[list_index(t, index)](x, y, z, t, index);
 				else if (sfunc_)
 					result = sfunc_(x, y, z, t, index);
 				else if (tfunc_)

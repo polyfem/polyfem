@@ -1017,7 +1017,7 @@ namespace polyfem::varform
 						for (const auto &g : b.global)
 						{
 							for (int d = 0; d < actual_dim; ++d)
-								deform_mat.row(d) += solution(g.index * actual_dim + d) * b.grad.row(n);
+								deform_mat.row(d) += g.val * solution(g.index * actual_dim + d) * b.grad.row(n);
 						}
 					}
 
@@ -1032,12 +1032,12 @@ namespace polyfem::varform
 				for (long n = 0; n < vals.basis_values.size(); ++n)
 				{
 					const assembler::AssemblyValues &v = vals.basis_values[n];
-					const int g_index = v.global[0].index * actual_dim;
 					for (int q = 0; q < points.rows(); ++q)
 					{
 						assert(tensor_flat[0].first == "cauchy_stess");
 						Eigen::MatrixXd stress_tensor = utils::unflatten(tensor_flat[0].second.row(q), actual_dim);
-						traction_forces.block(g_index, 0, actual_dim, 1) += stress_tensor * normals.row(q).transpose() * v.val(q) * weights(q);
+						for (const auto &g : v.global)
+							traction_forces.block(g.index * actual_dim, 0, actual_dim, 1) += g.val * stress_tensor * normals.row(q).transpose() * v.val(q) * weights(q);
 					}
 				}
 			}
@@ -1364,7 +1364,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (!args["time"].is_null())
 			tend = args["time"]["tend"];
 

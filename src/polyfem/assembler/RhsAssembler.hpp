@@ -61,6 +61,9 @@ namespace polyfem
 				const Eigen::MatrixXd &displacement = Eigen::MatrixXd(),
 				const double t = 1) const;
 
+			// sets the bases of the displacement passed to set_bc, if they are not the bases of the solution
+			void set_displacement_bases(const std::vector<basis::ElementBases> &bases) { displacement_bases_ = &bases; }
+
 			// compute body energy
 			bool is_rhs_time_dependent(const Density &density) const
 			{
@@ -148,6 +151,7 @@ namespace polyfem
 			const int size_;                                 ///< dimension of problem
 			const std::vector<basis::ElementBases> &bases_;  ///< basis functions associated with solution
 			const std::vector<basis::ElementBases> &gbases_; ///< basis functions associated with geometric mapping
+			const std::vector<basis::ElementBases> *displacement_bases_ = nullptr; ///< basis functions of the displacement in set_bc, bases_ if null
 			const AssemblyValsCache &ass_vals_cache_;
 			const Problem &problem_;
 			const io::ResourceIO &resources_;

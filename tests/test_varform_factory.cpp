@@ -12,6 +12,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cmath>
 #include <fstream>
@@ -115,6 +116,14 @@ TEST_CASE("varform factory supports migrated formulations", "[varform]")
 	contact_fsi_args["materials"].erase("solid_material");
 	CHECK_FALSE(varform::VarFormFactory::supports("NavierStokesFSI", contact_fsi_args));
 	CHECK(varform::VarFormFactory::create("NavierStokesFSI", contact_fsi_args, resources) == nullptr);
+
+	// The message names the option that is not supported.
+	json contact_args = args;
+	contact_args["contact"]["enabled"] = true;
+	CHECK_THAT(varform::VarFormFactory::unsupported_reason("Stokes", contact_args), Catch::Matchers::ContainsSubstring("contact"));
+	json constraint_args = args;
+	constraint_args["constraints"]["zero_mean"] = true;
+	CHECK_THAT(varform::VarFormFactory::unsupported_reason("Bilaplacian", constraint_args), Catch::Matchers::ContainsSubstring("constraints.zero_mean"));
 
 	json static_args = args;
 	static_args["time"] = nullptr;

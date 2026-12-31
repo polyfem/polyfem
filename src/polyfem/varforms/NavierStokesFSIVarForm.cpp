@@ -735,6 +735,8 @@ namespace polyfem::varform
 		FluidVarForm::build_rhs_assembler();
 		if (mesh_displacement_space_.n_bases <= 0 || !mesh_)
 			return;
+		// The displacement in the Neumann conditions of the fluid is the one of the mesh.
+		rhs_assembler_->set_displacement_bases(mesh_displacement_space_.basis_list());
 		json solver_params = args["solver"]["linear"];
 		if (!solver_params.contains("Pardiso"))
 			solver_params["Pardiso"] = {};
@@ -916,6 +918,8 @@ namespace polyfem::varform
 			primary_ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, velocity_samples, fluid_zero_rhs_, *rhs_assembler_,
 			mass_assembler_->density(), false, true);
+		// The normals follow the displacement of the mesh, not the velocity.
+		fluid_neumann_form_->set_boundary_displacement(mesh_displacement);
 		fluid_neumann_form_->update_quantities(t, velocity);
 		auxiliary_form_->add(velocity_block, fluid_neumann_form_);
 
@@ -1072,6 +1076,7 @@ namespace polyfem::varform
 				solid_varform_->advance_for_embedding(
 					sol.middleRows(solid_displacement_offset(), solid_displacement_ndof()));
 			update_transient_form_weights();
+			fluid_neumann_form_->set_boundary_displacement(sol.middleRows(mesh_displacement_offset(), mesh_displacement_ndof()));
 			if (step < time_steps) // prepare the next step
 				fsi_problem_->update_quantities(t0 + (step + 1) * dt, sol);
 			save_fsi_timestep(time, step, sol);

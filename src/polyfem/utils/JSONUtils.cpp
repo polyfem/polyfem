@@ -102,7 +102,23 @@ namespace polyfem
 			args.erase("common"); // Remove common params from the final json
 		}
 
-		void expand_bc_sidecars(json &args, const json &rules)
+		namespace
+		{
+			/// Checks the entries of a separate boundary condition file and adds them with their defaults.
+			void append_sidecar_entries(const json &sidecar, const json &rules, const bool strict, const std::string &path, json &expanded)
+			{
+				jse::JSE jse;
+				jse.strict = strict;
+				for (json entry : sidecar)
+				{
+					if (!jse.verify_json(entry, rules))
+						log_and_throw_error("Invalid entry in dirichlet_boundary file {}:\n{}", path, jse.log2str());
+					expanded.push_back(jse.inject_defaults(entry, rules));
+				}
+			}
+		} // namespace
+
+		void expand_bc_sidecars(json &args, const json &rules, const bool strict)
 		{
 			if (!args.contains("boundary_conditions"))
 				return;
@@ -139,12 +155,7 @@ namespace polyfem
 						if (!sidecar.is_array())
 							log_and_throw_error("dirichlet_boundary file {} must contain an array", path);
 
-						jse::JSE jse;
-						for (const auto &e : sidecar)
-						{
-							json filled = e;
-							expanded.push_back(jse.inject_defaults(filled, rules));
-						}
+						append_sidecar_entries(sidecar, rules, strict, path, expanded);
 						continue;
 					}
 				}
@@ -156,7 +167,8 @@ namespace polyfem
 		void expand_bc_sidecars(
 			json &args,
 			const json &rules,
-			const io::ResourceIO &resources)
+			const io::ResourceIO &resources,
+			const bool strict)
 		{
 			if (!args.contains("boundary_conditions"))
 				return;
@@ -187,12 +199,7 @@ namespace polyfem
 						if (!sidecar.is_array())
 							log_and_throw_error("dirichlet_boundary resource {} must contain an array", path);
 
-						jse::JSE jse;
-						for (const auto &e : sidecar)
-						{
-							json filled = e;
-							expanded.push_back(jse.inject_defaults(filled, rules));
-						}
+						append_sidecar_entries(sidecar, rules, strict, path, expanded);
 						continue;
 					}
 				}

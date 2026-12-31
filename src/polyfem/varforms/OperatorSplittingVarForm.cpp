@@ -202,7 +202,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (args.contains("time") && !args["time"].is_null())
 		{
 			if (args["time"].contains("tend"))

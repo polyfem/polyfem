@@ -102,7 +102,7 @@ namespace polyfem
 
 		////////////////////////////////////////////////////////////////////////////////
 
-#define PARAM(x) (params_[#x].get<double>())
+#define PARAM(x) (params_.at(#x).get<double>())
 
 		////////////////////////////////////////////////////////////////////////////////
 
@@ -110,7 +110,7 @@ namespace polyfem
 			: ProblemWithSolution(name)
 		{
 			params_ = {
-				{"type", "reentrant_corner"},
+				{"function", "reentrant_corner"},
 				{"omega", 7.0 * M_PI / 4.0},
 				{"is_scalar", true}};
 		}
@@ -119,44 +119,48 @@ namespace polyfem
 		T TestProblem::eval_impl(const T &pt) const
 		{
 			T res(is_scalar() ? 1 : 2);
-			if (params_["type"] == "reentrant_corner")
+			// "type" is the name of the preset problem.
+			const std::string function = params_["function"];
+			if (function == "reentrant_corner")
 			{
 				res(0) = reentrant_corner(pt(0), pt(1), PARAM(omega));
 			}
-			else if (params_["type"] == "linear_elasticity_mode_1")
+			else if (function == "linear_elasticity_mode_1")
 			{
 				auto uv = linear_elasticity_mode_1(pt(0), pt(1), PARAM(nu), PARAM(E), PARAM(lambda), PARAM(Q));
 				res(0) = uv[0];
 				res(1) = uv[1];
 			}
-			else if (params_["type"] == "linear_elasticity_mode_2")
+			else if (function == "linear_elasticity_mode_2")
 			{
 				auto uv = linear_elasticity_mode_2(pt(0), pt(1), PARAM(nu), PARAM(E), PARAM(lambda), PARAM(Q));
 				res(0) = uv[0];
 				res(1) = uv[1];
 			}
-			else if (params_["type"] == "peak")
+			else if (function == "peak")
 			{
 				res(0) = peak(pt(0), pt(1), PARAM(x_c), PARAM(y_c), PARAM(alpha));
 			}
-			else if (params_["type"] == "boundary_line_singularity")
+			else if (function == "boundary_line_singularity")
 			{
 				res(0) = boundary_line_singularity(pt(0), pt(1), PARAM(alpha));
 			}
-			else if (params_["type"] == "wave_front")
+			else if (function == "wave_front")
 			{
 				res(0) = wave_front(pt(0), pt(1), PARAM(x_c), PARAM(y_c), PARAM(r_0), PARAM(alpha));
 			}
-			else if (params_["type"] == "interior_line_singularity")
+			else if (function == "interior_line_singularity")
 			{
 				res(0) = interior_line_singularity(pt(0), pt(1), PARAM(alpha), PARAM(beta));
 			}
-			else if (params_["type"] == "multiple_difficulties")
+			else if (function == "multiple_difficulties")
 			{
 				res(0) = multiple_difficulties(pt(0), pt(1),
 											   PARAM(omega), PARAM(x_w), PARAM(y_w), PARAM(r_0), PARAM(alpha_w),
 											   PARAM(x_p), PARAM(y_p), PARAM(alpha_p), PARAM(eps));
 			}
+			else
+				log_and_throw_error("Unknown function {} for the preset problem TestProblem.", function);
 			return res;
 		}
 

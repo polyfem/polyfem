@@ -86,10 +86,7 @@ namespace polyfem
 			auto it = problems_.find(problem);
 
 			if (it == problems_.end())
-			{
-				logger().error("Problem {} does not exist", problem);
-				return problems_.at("Linear")();
-			}
+				log_and_throw_error("The preset problem {} does not exist or is not available for this formulation.", problem);
 
 			return it->second();
 		}

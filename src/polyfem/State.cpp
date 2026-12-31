@@ -199,6 +199,7 @@ namespace polyfem
 					log_and_throw_error("Exactly two of (tend, dt, time_steps) must be specified");
 			}
 
+			args["time"]["t0"] = t0;
 			args["time"]["tend"] = tend;
 			args["time"]["dt"] = dt;
 			args["time"]["time_steps"] = time_steps;
@@ -206,6 +207,24 @@ namespace polyfem
 			units.characteristic_length() *= dt;
 
 			logger().info("t0={}, dt={}, tend={}", t0, dt, tend);
+		}
+
+		void warn_conditions_ignored_by_preset(const json &args_in)
+		{
+			if (!is_param_valid(args_in, "preset_problem"))
+				return;
+			for (const std::string section : {"boundary_conditions", "initial_conditions"})
+			{
+				if (!is_param_valid(args_in, section))
+					continue;
+				for (const auto &[key, value] : args_in[section].items())
+				{
+					// These two are not part of the problem.
+					if (key == "obstacle_displacements" || key == "periodic" || (value.is_array() && value.empty()))
+						continue;
+					logger().warn("{}.{} is not used by the problem, its values come from preset_problem.", section, key);
+				}
+			}
 		}
 	} // namespace
 
@@ -341,17 +360,23 @@ namespace polyfem
 			}
 		}
 
-		const bool valid_input = jse.verify_json(args_in, rules);
-		if (!valid_input)
+		if (!jse.verify_json(args_in, rules))
 		{
-			logger().error("invalid input json:\n{}", jse.log2str());
-			throw std::runtime_error("Invalid input json file");
+			// Without the strict validation, an input can match several variants of an object that
+			// only differ by their keys.
+			const std::string log = jse.log2str();
+			jse.strict = true;
+			if (!jse.verify_json(args_in, rules))
+			{
+				logger().error("invalid input json:\n{}", log);
+				throw std::runtime_error("Invalid input json file");
+			}
 		}
 
 		args = jse.inject_defaults(args_in, rules);
 
 		expand_bc_sidecars(
-			args, jse::embed::polyfem_dirichlet_spec::polyfem_dirichlet::spec(), *resources_);
+			args, jse::embed::polyfem_dirichlet_spec::polyfem_dirichlet::spec(), *resources_, strict_validation);
 
 		Units units;
 		units.init(args["units"]);
@@ -388,6 +413,7 @@ namespace polyfem
 		set_max_threads(args["solver"]["max_threads"]);
 
 		init_time(args, units);
+		warn_conditions_ignored_by_preset(args_in);
 
 		if (contact_enabled(args))
 		{
@@ -419,9 +445,12 @@ namespace polyfem
 			throw std::runtime_error("invalid input");
 		}
 
+		varform::VarFormFactory::check_options(formulation, args);
 		variational_formulation = varform::VarFormFactory::create(formulation, args, *resources_, is_adjoint_optimization);
 		if (!variational_formulation)
-			throw std::runtime_error("Unsupported configuration for formulation " + formulation + ".");
+			throw std::runtime_error(
+				"Unsupported configuration for formulation " + formulation + ": "
+				+ varform::VarFormFactory::unsupported_reason(formulation, args, is_adjoint_optimization) + ".");
 
 		logger().info("Using variational formulation: {}", variational_formulation->name());
 		args["contact"]["_dhat_was_explicit"] = contact_dhat_was_explicit;

@@ -80,6 +80,12 @@ namespace polyfem
 				return false;
 			}
 
+			/// A list of values without times, which needs the index of an element.
+			bool needs_index() const
+			{
+				return (is_mat() || !mat_expr_.empty()) && t_index_.empty();
+			}
+
 			const Eigen::MatrixXd &get_mat() const
 			{
 				assert(is_mat());
@@ -100,6 +106,10 @@ namespace polyfem
 			}
 
 		private:
+			/// Position in the list of values, from the time table or the element index.
+			int list_index(const double t, const int index) const;
+			void check_time_table() const;
+
 			std::function<double(double x, double y, double z, double t, int index)> sfunc_;
 			std::function<Eigen::MatrixXd(double x, double y, double z, double t)> tfunc_;
 			int tfunc_coo_;
@@ -108,7 +118,8 @@ namespace polyfem
 			double value_;
 			Eigen::MatrixXd mat_;
 			std::vector<ExpressionValue> mat_expr_;
-			std::map<double, int> t_index_;
+			std::map<double, int> t_index_; ///< position in the list of values for every time
+			double t_tolerance_ = 0;
 			int index_ = -1;
 
 			units::precise_unit unit_type_;
