@@ -37,10 +37,6 @@ namespace polyfem::mesh
 		bool nomove = false;
 		bool nosurf = false;
 		std::string metric_attribute = "no_metric";
-		/* Level set extraction */
-		bool level_set = false;
-		std::string ls_attribute = "no_ls";
-		double ls_value = 0.;
 	};
 
 	/// @brief MMG remesh a 2D triangular mesh.

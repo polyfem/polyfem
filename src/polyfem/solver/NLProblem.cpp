@@ -63,22 +63,6 @@ namespace polyfem::solver
 	} // namespace
 	NLProblem::NLProblem(
 		const int full_size,
-		const std::vector<std::shared_ptr<Form>> &forms,
-		const std::vector<std::shared_ptr<AugmentedLagrangianForm>> &penalty_forms,
-		const std::shared_ptr<polysolve::linear::Solver> &solver,
-		const bool is_residual)
-		: FullNLProblem(forms, is_residual),
-		  full_size_(full_size),
-		  t_(0),
-		  penalty_forms_(penalty_forms),
-		  solver_(solver)
-	{
-		setup_constraints();
-		use_reduced_size();
-	}
-
-	NLProblem::NLProblem(
-		const int full_size,
 		const double t,
 		const std::vector<std::shared_ptr<Form>> &forms,
 		const std::vector<std::shared_ptr<AugmentedLagrangianForm>> &penalty_forms,
@@ -652,19 +636,6 @@ namespace polyfem::solver
 
 		if (penalty_problem_ && full_size() == current_size())
 			penalty_problem_->post_step(data);
-
-		// TODO: add me back
-		static int nsolves = 0;
-		if (data.iter_num == 0)
-			nsolves++;
-		// if (state && state->args["output"]["advanced"]["save_nl_solve_sequence"])
-		// {
-		// 	const Eigen::MatrixXd displacements = utils::unflatten(reduced_to_full(data.x), state->mesh->dimension());
-		// 	io::OBJWriter::write(
-		// 		state->resolve_output_path(fmt::format("nonlinear_solve{:04d}_iter{:04d}.obj", nsolves, data.iter_num)),
-		// 		state->collision_mesh.displace_vertices(displacements),
-		// 		state->collision_mesh.edges(), state->collision_mesh.faces());
-		// }
 	}
 
 	NLProblem::TVector NLProblem::full_to_reduced(const TVector &full) const

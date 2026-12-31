@@ -33,12 +33,6 @@ namespace polyfem
 												  Eigen::MatrixXd &stress,
 												  Eigen::MatrixXd &result) const override;
 
-			void compute_stiffness_value(const double t,
-										 const assembler::ElementAssemblyValues &vals,
-										 const Eigen::MatrixXd &local_pts,
-										 const Eigen::MatrixXd &displacement,
-										 Eigen::MatrixXd &tensor) const override;
-
 			double compute_stored_energy(
 				const bool is_volume,
 				const int n_basis,

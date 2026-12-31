@@ -148,9 +148,9 @@ namespace polyfem
 			const mesh::MeshNodes *mesh_nodes_;
 			const mesh::Obstacle *obstacle_;
 			const int n_basis_;
-			const int size_;                                 ///< dimension of problem
-			const std::vector<basis::ElementBases> &bases_;  ///< basis functions associated with solution
-			const std::vector<basis::ElementBases> &gbases_; ///< basis functions associated with geometric mapping
+			const int size_;                                                       ///< dimension of problem
+			const std::vector<basis::ElementBases> &bases_;                        ///< basis functions associated with solution
+			const std::vector<basis::ElementBases> &gbases_;                       ///< basis functions associated with geometric mapping
 			const std::vector<basis::ElementBases> *displacement_bases_ = nullptr; ///< basis functions of the displacement in set_bc, bases_ if null
 			const AssemblyValsCache &ass_vals_cache_;
 			const Problem &problem_;

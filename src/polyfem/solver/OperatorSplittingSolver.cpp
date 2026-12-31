@@ -3,31 +3,9 @@
 
 #include <polysolve/linear/FEMSolver.hpp>
 
-#ifdef POLYFEM_WITH_OPENVDB
-#include <openvdb/openvdb.h>
-#endif
-
 namespace polyfem::solver
 {
 	using namespace assembler;
-
-	void OperatorSplittingSolver::initialize_grid(const mesh::Mesh &mesh,
-												  const std::vector<basis::ElementBases> &gbases,
-												  const std::vector<basis::ElementBases> &bases,
-												  const double &density_dx)
-	{
-		resolution = density_dx;
-
-		grid_cell_num = RowVectorNd::Zero(dim);
-		for (int d = 0; d < dim; d++)
-		{
-			grid_cell_num(d) = ceil((max_domain(d) - min_domain(d)) / resolution);
-		}
-		if (dim == 2)
-			density = Eigen::VectorXd::Zero((grid_cell_num(0) + 1) * (grid_cell_num(1) + 1));
-		else
-			density = Eigen::VectorXd::Zero((grid_cell_num(0) + 1) * (grid_cell_num(1) + 1) * (grid_cell_num(2) + 1));
-	}
 
 	void OperatorSplittingSolver::initialize_mesh(const mesh::Mesh &mesh,
 												  const int shape, const int n_el,
@@ -161,26 +139,17 @@ namespace polyfem::solver
 	OperatorSplittingSolver::OperatorSplittingSolver(const mesh::Mesh &mesh,
 													 const int shape, const int n_el,
 													 const std::vector<mesh::LocalBoundary> &local_boundary,
-													 const std::vector<int> &boundary_nodes_,
 													 const std::vector<int> &pressure_boundary_nodes,
 													 const std::vector<int> &bnd_nodes,
 													 const StiffnessMatrix &mass,
 													 const StiffnessMatrix &stiffness_viscosity,
 													 const StiffnessMatrix &stiffness_velocity,
-													 const StiffnessMatrix &mass_velocity,
 													 const double &dt,
 													 const json &params)
 	{
 		initialize_solver(mesh, shape, n_el, local_boundary, bnd_nodes);
 
 		logger().info("Prefactorization begins...");
-
-		solver_mass = polysolve::linear::Solver::create(params, logger());
-		// if (solver_type == "Pardiso" || solver_type == "Eigen::SimplicialLDLT" || solver_type == "Eigen::SparseLU")
-		{
-			StiffnessMatrix mat1 = mass_velocity;
-			prefactorize(*solver_mass, mat1, boundary_nodes_, mat1.rows(), "");
-		}
 
 		mat_diffusion = mass + dt * stiffness_viscosity;
 
@@ -306,48 +275,12 @@ namespace polyfem::solver
 			return -1;
 	}
 
-	void OperatorSplittingSolver::interpolator(const RowVectorNd &pos, double &val)
-	{
-		val = 0;
-
-		Eigen::Matrix<long, Eigen::Dynamic, 1> int_pos(dim);
-		Eigen::MatrixXd weights(2, dim);
-		for (int d = 0; d < dim; d++)
-		{
-			int_pos(d) = floor((pos(d) - min_domain(d)) / resolution);
-			if (int_pos(d) < 0 || int_pos(d) >= grid_cell_num(d))
-				return;
-			weights(1, d) = (pos(d) - min_domain(d)) / resolution - int_pos(d);
-			weights(0, d) = 1 - weights(1, d);
-		}
-
-		for (int d1 = 0; d1 < 2; d1++)
-			for (int d2 = 0; d2 < 2; d2++)
-			{
-				if (dim == 2)
-				{
-					const long idx = (int_pos(0) + d1) + (int_pos(1) + d2) * (grid_cell_num(0) + 1);
-					val += density(idx) * weights(d1, 0) * weights(d2, 1);
-				}
-				else
-				{
-					for (int d3 = 0; d3 < 2; d3++)
-					{
-						const long idx = (int_pos(0) + d1) + (int_pos(1) + d2 + (int_pos(2) + d3) * (grid_cell_num(1) + 1)) * (grid_cell_num(0) + 1);
-						val += density(idx) * weights(d1, 0) * weights(d2, 1) * weights(d3, 2);
-					}
-				}
-			}
-	}
-
 	void OperatorSplittingSolver::advection(const mesh::Mesh &mesh,
 											const std::vector<basis::ElementBases> &gbases,
 											const std::vector<basis::ElementBases> &bases,
 											Eigen::MatrixXd &sol,
 											const double dt,
-											const Eigen::MatrixXd &local_pts,
-											const int order,
-											const int RK)
+											const Eigen::MatrixXd &local_pts)
 	{
 		// to store new velocity
 		Eigen::MatrixXd new_sol = Eigen::MatrixXd::Zero(sol.size(), 1);
@@ -398,152 +331,6 @@ namespace polyfem::solver
 		sol.swap(new_sol);
 	}
 
-	void OperatorSplittingSolver::advect_density_exact(const std::vector<basis::ElementBases> &gbases,
-													   const std::vector<basis::ElementBases> &bases,
-													   const std::shared_ptr<assembler::Problem> problem,
-													   const double t,
-													   const double dt,
-													   const int RK)
-	{
-		Eigen::VectorXd new_density = Eigen::VectorXd::Zero(density.size());
-		const int Nx = grid_cell_num(0);
-#ifdef POLYFEM_WITH_TBB
-		tbb::parallel_for(0, Nx + 1, 1, [&](int i)
-#else
-		for (int i = 0; i <= Nx; i++)
-#endif
-						  {
-							  for (int j = 0; j <= grid_cell_num(1); j++)
-							  {
-								  if (dim == 2)
-								  {
-									  Eigen::MatrixXd pos(1, dim);
-									  pos(0) = i * resolution + min_domain(0);
-									  pos(1) = j * resolution + min_domain(1);
-									  const long idx = i + (long)j * (grid_cell_num(0) + 1);
-
-									  Eigen::MatrixXd vel1, pos_;
-									  problem->exact(pos, t, vel1);
-									  if (RK > 1)
-									  {
-										  Eigen::MatrixXd vel2, vel3;
-										  problem->exact(pos - 0.5 * dt * vel1, t, vel2);
-										  problem->exact(pos - 0.75 * dt * vel2, t, vel3);
-										  pos_ = pos - (2 * vel1 + 3 * vel2 + 4 * vel3) * dt / 9;
-									  }
-									  else
-									  {
-										  pos_ = pos - vel1 * dt;
-									  }
-									  interpolator(pos_, new_density[idx]);
-								  }
-								  else
-								  {
-									  for (int k = 0; k <= grid_cell_num(2); k++)
-									  {
-										  RowVectorNd pos(1, dim);
-										  pos(0) = i * resolution + min_domain(0);
-										  pos(1) = j * resolution + min_domain(1);
-										  pos(2) = k * resolution + min_domain(2);
-										  const long idx = i + (j + (long)k * (grid_cell_num(1) + 1)) * (grid_cell_num(0) + 1);
-
-										  Eigen::MatrixXd vel1, pos_;
-										  problem->exact(pos, t, vel1);
-										  if (RK > 1)
-										  {
-											  Eigen::MatrixXd vel2, vel3;
-											  problem->exact(pos - 0.5 * dt * vel1, t, vel2);
-											  problem->exact(pos - 0.75 * dt * vel2, t, vel3);
-											  pos_ = pos - (2 * vel1 + 3 * vel2 + 4 * vel3) * dt / 9;
-										  }
-										  else
-										  {
-											  pos_ = pos - vel1 * dt;
-										  }
-										  interpolator(pos_, new_density[idx]);
-									  }
-								  }
-							  }
-						  }
-#ifdef POLYFEM_WITH_TBB
-		);
-#endif
-		density.swap(new_density);
-	}
-
-	void OperatorSplittingSolver::advect_density(const std::vector<basis::ElementBases> &gbases,
-												 const std::vector<basis::ElementBases> &bases,
-												 const Eigen::MatrixXd &sol,
-												 const double dt,
-												 const int RK)
-	{
-		Eigen::VectorXd new_density = Eigen::VectorXd::Zero(density.size());
-		const int Nx = grid_cell_num(0);
-#ifdef POLYFEM_WITH_TBB
-		tbb::parallel_for(0, Nx + 1, 1, [&](int i)
-#else
-		for (int i = 0; i <= Nx; i++)
-#endif
-						  {
-							  for (int j = 0; j <= grid_cell_num(1); j++)
-							  {
-								  Eigen::MatrixXd local_pos;
-								  if (dim == 2)
-								  {
-									  RowVectorNd pos(1, dim);
-									  pos(0) = i * resolution + min_domain(0);
-									  pos(1) = j * resolution + min_domain(1);
-									  const long idx = i + (long)j * (grid_cell_num(0) + 1);
-
-									  RowVectorNd vel1, pos_;
-									  interpolator(gbases, bases, pos, vel1, local_pos, sol);
-									  if (RK > 1)
-									  {
-										  RowVectorNd vel2, vel3;
-										  interpolator(gbases, bases, pos - 0.5 * dt * vel1, vel2, local_pos, sol);
-										  interpolator(gbases, bases, pos - 0.75 * dt * vel2, vel3, local_pos, sol);
-										  pos_ = pos - (2 * vel1 + 3 * vel2 + 4 * vel3) * dt / 9;
-									  }
-									  else
-									  {
-										  pos_ = pos - vel1 * dt;
-									  }
-									  interpolator(pos_, new_density[idx]);
-								  }
-								  else
-								  {
-									  for (int k = 0; k <= grid_cell_num(2); k++)
-									  {
-										  RowVectorNd pos(1, dim);
-										  pos(0) = i * resolution + min_domain(0);
-										  pos(1) = j * resolution + min_domain(1);
-										  pos(2) = k * resolution + min_domain(2);
-										  const long idx = i + (j + (long)k * (grid_cell_num(1) + 1)) * (grid_cell_num(0) + 1);
-
-										  RowVectorNd vel1, pos_;
-										  interpolator(gbases, bases, pos, vel1, local_pos, sol);
-										  if (RK > 1)
-										  {
-											  RowVectorNd vel2, vel3;
-											  interpolator(gbases, bases, pos - 0.5 * dt * vel1, vel2, local_pos, sol);
-											  interpolator(gbases, bases, pos - 0.75 * dt * vel2, vel3, local_pos, sol);
-											  pos_ = pos - (2 * vel1 + 3 * vel2 + 4 * vel3) * dt / 9;
-										  }
-										  else
-										  {
-											  pos_ = pos - vel1 * dt;
-										  }
-										  interpolator(pos_, new_density[idx]);
-									  }
-								  }
-							  }
-						  }
-#ifdef POLYFEM_WITH_TBB
-		);
-#endif
-		density.swap(new_density);
-	}
-
 	Eigen::MatrixXd OperatorSplittingSolver::sample_reference_points(const int n)
 	{
 		std::uniform_real_distribution<double> uniform(0, 1);
@@ -566,7 +353,7 @@ namespace polyfem::solver
 		return points;
 	}
 
-	void OperatorSplittingSolver::advection_FLIP(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &gbases, const std::vector<basis::ElementBases> &bases, Eigen::MatrixXd &sol, const double dt, const Eigen::MatrixXd &local_pts, const int order)
+	void OperatorSplittingSolver::advection_FLIP(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &gbases, const std::vector<basis::ElementBases> &bases, Eigen::MatrixXd &sol, const double dt, const Eigen::MatrixXd &local_pts)
 	{
 		const int ppe = shape; // particle per element
 		const double FLIPRatio = 1;
@@ -783,129 +570,6 @@ namespace polyfem::solver
 #endif
 	}
 
-	void OperatorSplittingSolver::advection_PIC(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &gbases, const std::vector<basis::ElementBases> &bases, Eigen::MatrixXd &sol, const double dt, const Eigen::MatrixXd &local_pts, const int order)
-	{
-		// to store new velocity and weights for particle grid transfer
-		Eigen::MatrixXd new_sol = Eigen::MatrixXd::Zero(sol.size(), 1);
-		Eigen::MatrixXd new_sol_w = Eigen::MatrixXd::Zero(sol.size() / dim, 1);
-		new_sol_w.array() += 1e-13;
-
-		const int ppe = shape; // particle per element
-		std::vector<assembler::ElementAssemblyValues> velocity_interpolator(ppe * n_el);
-		position_particle.resize(ppe * n_el);
-		velocity_particle.resize(ppe * n_el);
-		cellI_particle.resize(ppe * n_el);
-#ifdef POLYFEM_WITH_TBB
-		tbb::parallel_for(0, n_el, 1, [&](int e)
-#else
-		for (int e = 0; e < n_el; ++e)
-#endif
-						  {
-							  // resample particle in element e
-							  Eigen::MatrixXd local_pts_particle;
-							  local_pts_particle.setRandom(ppe, dim);
-							  local_pts_particle.array() += 1;
-							  local_pts_particle.array() /= 2;
-
-							  // geometry vertices of element e
-							  std::vector<RowVectorNd> vert(shape);
-							  for (int i = 0; i < shape; ++i)
-							  {
-								  vert[i] = mesh.point(mesh.cell_vertex(e, i));
-							  }
-
-							  // construct interpolant (linear for position)
-							  assembler::ElementAssemblyValues gvals;
-							  gvals.compute(e, dim == 3, local_pts_particle, gbases[e], gbases[e]);
-
-							  // compute global position of particles
-							  for (int i = 0; i < ppe; ++i)
-							  {
-								  position_particle[ppe * e + i].setZero(1, dim);
-								  for (int j = 0; j < shape; ++j)
-								  {
-									  position_particle[ppe * e + i] += gvals.basis_values[j].val(i) * vert[j];
-								  }
-							  }
-
-							  // compute velocity
-							  assembler::ElementAssemblyValues vals;
-							  vals.compute(e, dim == 3, local_pts_particle, bases[e], gbases[e]); // possibly higher-order
-							  for (int j = 0; j < ppe; ++j)
-							  {
-								  velocity_particle[e * ppe + j].setZero(1, dim);
-								  for (int i = 0; i < vals.basis_values.size(); ++i)
-								  {
-									  velocity_particle[e * ppe + j] += vals.basis_values[i].val(j) * sol.block(bases[e].bases[i].global()[0].index * dim, 0, dim, 1).transpose();
-								  }
-							  }
-
-							  // update particle position via advection
-							  for (int j = 0; j < ppe; ++j)
-							  {
-								  RowVectorNd newvel;
-								  Eigen::MatrixXd local_pos;
-								  cellI_particle[ppe * e + j] = trace_back(gbases, bases, position_particle[ppe * e + j], velocity_particle[e * ppe + j],
-																		   position_particle[ppe * e + j], newvel, local_pos, sol, -dt);
-
-								  // RK3:
-								  // RowVectorNd bypass, vel2, vel3;
-								  // trace_back( gbases, bases, position_particle[ppe * e + i], velocity_particle[e * ppe + i],
-								  //     bypass, vel2, sol, -0.5 * dt);
-								  // trace_back( gbases, bases, position_particle[ppe * e + i], vel2,
-								  //     bypass, vel3, sol, -0.75 * dt);
-								  // trace_back( gbases, bases, position_particle[ppe * e + i],
-								  //     2 * velocity_particle[e * ppe + i] + 3 * vel2 + 4 * vel3,
-								  //     position_particle[ppe * e + i], bypass, sol, -dt / 9);
-
-								  // prepare P2G
-								  if (cellI_particle[ppe * e + j] >= 0)
-								  {
-									  // construct interpolator (always linear for P2G, can use gaussian or bspline later)
-									  velocity_interpolator[ppe * e + j].compute(cellI_particle[ppe * e + j], dim == 3, local_pos,
-																				 gbases[cellI_particle[ppe * e + j]], gbases[cellI_particle[ppe * e + j]]);
-								  }
-							  }
-						  }
-#ifdef POLYFEM_WITH_TBB
-		);
-#endif
-
-		// P2G
-		for (int e = 0; e < n_el; ++e)
-		{
-			for (int j = 0; j < ppe; ++j)
-			{
-				int cellI = cellI_particle[ppe * e + j];
-				if (cellI == -1)
-				{
-					continue;
-				}
-				assembler::ElementAssemblyValues &vals = velocity_interpolator[ppe * e + j];
-				for (int i = 0; i < vals.basis_values.size(); ++i)
-				{
-					new_sol.block(bases[cellI].bases[i].global()[0].index * dim, 0, dim, 1) +=
-						vals.basis_values[i].val(0) * velocity_particle[ppe * e + j].transpose();
-					new_sol_w(bases[cellI].bases[i].global()[0].index) += vals.basis_values[i].val(0);
-				}
-			}
-		}
-		// TODO: need to add up boundary velocities and weights because of perodic BC
-
-#ifdef POLYFEM_WITH_TBB
-		tbb::parallel_for(0, (int)new_sol.rows() / dim, 1, [&](int i)
-#else
-		for (int i = 0; i < new_sol.rows() / dim; ++i)
-#endif
-						  {
-							  sol.block(i * dim, 0, dim, 1) = new_sol.block(i * dim, 0, dim, 1) / new_sol_w(i, 0);
-						  }
-#ifdef POLYFEM_WITH_TBB
-		);
-#endif
-		// TODO: need to think about what to do with negative quadratic weight
-	}
-
 	void OperatorSplittingSolver::solve_diffusion_1st(const StiffnessMatrix &mass, const std::vector<int> &bnd_nodes, Eigen::MatrixXd &sol)
 	{
 		Eigen::VectorXd rhs;
@@ -1015,29 +679,6 @@ namespace polyfem::solver
 			pressure = x;
 	}
 
-	void OperatorSplittingSolver::projection(const StiffnessMatrix &velocity_mass, const StiffnessMatrix &mixed_stiffness, const std::vector<int> &boundary_nodes_, Eigen::MatrixXd &sol, const Eigen::MatrixXd &pressure)
-	{
-		Eigen::VectorXd rhs = mixed_stiffness.transpose() * pressure;
-		Eigen::VectorXd dx = Eigen::VectorXd::Zero(sol.size());
-
-		for (int i = 0; i < boundary_nodes_.size(); i++)
-		{
-			rhs(boundary_nodes_[i]) = 0;
-		}
-
-		if (solver_diffusion->name() == "Pardiso" || solver_diffusion->name() == "Eigen::SimplicialLDLT" || solver_diffusion->name() == "Eigen::SparseLU")
-		{
-			dirichlet_solve_prefactorized(*solver_mass, velocity_mass, rhs, boundary_nodes_, dx);
-		}
-		else
-		{
-			auto mat = velocity_mass;
-			dirichlet_solve(*solver_mass, mat, rhs, boundary_nodes_, dx, velocity_mass.rows(), "", false, false, false);
-		}
-
-		sol -= dx;
-	}
-
 	void OperatorSplittingSolver::projection(int n_bases,
 											 const std::vector<basis::ElementBases> &gbases,
 											 const std::vector<basis::ElementBases> &bases,
@@ -1072,36 +713,6 @@ namespace polyfem::solver
 			for (int d = 0; d < dim; d++)
 			{
 				sol(i * dim + d) -= grad_pressure(i * dim + d) / traversed(i);
-			}
-		}
-	}
-
-	void OperatorSplittingSolver::initialize_density(const std::shared_ptr<assembler::Problem> &problem)
-	{
-		Eigen::MatrixXd pts(1, dim);
-		Eigen::MatrixXd tmp;
-		for (long i = 0; i <= grid_cell_num(0); i++)
-		{
-			pts(0, 0) = i * resolution + min_domain(0);
-			for (long j = 0; j <= grid_cell_num(1); j++)
-			{
-				pts(0, 1) = j * resolution + min_domain(1);
-				if (dim == 2)
-				{
-					const long idx = i + j * (grid_cell_num(0) + 1);
-					problem->initial_density(pts, tmp);
-					density(idx) = tmp(0);
-				}
-				else
-				{
-					for (long k = 0; k <= grid_cell_num(2); k++)
-					{
-						pts(0, 2) = k * resolution + min_domain(2);
-						const long idx = i + (j + k * (grid_cell_num(1) + 1)) * (grid_cell_num(0) + 1);
-						problem->initial_density(pts, tmp);
-						density(idx) = tmp(0);
-					}
-				}
 			}
 		}
 	}
@@ -1144,122 +755,6 @@ namespace polyfem::solver
 		return -1; // not inside any elem
 	}
 
-	bool OperatorSplittingSolver::outside_quad(const std::vector<RowVectorNd> &vert, const RowVectorNd &pos)
-	{
-		double a = (vert[1](0) - vert[0](0)) * (pos(1) - vert[0](1)) - (vert[1](1) - vert[0](1)) * (pos(0) - vert[0](0));
-		double b = (vert[2](0) - vert[1](0)) * (pos(1) - vert[1](1)) - (vert[2](1) - vert[1](1)) * (pos(0) - vert[1](0));
-		double c = (vert[3](0) - vert[2](0)) * (pos(1) - vert[2](1)) - (vert[3](1) - vert[2](1)) * (pos(0) - vert[2](0));
-		double d = (vert[0](0) - vert[3](0)) * (pos(1) - vert[3](1)) - (vert[0](1) - vert[3](1)) * (pos(0) - vert[3](0));
-
-		if ((a > 0 && b > 0 && c > 0 && d > 0) || (a < 0 && b < 0 && c < 0 && d < 0))
-			return false;
-		return true;
-	}
-
-	void OperatorSplittingSolver::compute_gbase_val(const int elem_idx, const Eigen::MatrixXd &local_pos, Eigen::MatrixXd &pos)
-	{
-		pos = Eigen::MatrixXd::Zero(1, dim);
-		Eigen::VectorXd weights(shape);
-		const double x = local_pos(0);
-		const double y = local_pos(1);
-		if (dim == 2)
-		{
-			if (shape == 3)
-			{
-				weights << 1 - x - y, x, y;
-			}
-			else
-			{
-				weights << (1 - x) * (1 - y), x * (1 - y),
-					x * y, y * (1 - x);
-			}
-		}
-		else
-		{
-			const double z = local_pos(2);
-			if (shape == 4)
-			{
-				weights << 1 - x - y - z, x, y, z;
-			}
-			else
-			{
-				weights << (1 - x) * (1 - y) * (1 - z),
-					x * (1 - y) * (1 - z),
-					x * y * (1 - z),
-					(1 - x) * y * (1 - z),
-					(1 - x) * (1 - y) * z,
-					x * (1 - y) * z,
-					x * y * z,
-					(1 - x) * y * z;
-			}
-		}
-
-		for (int d = 0; d < dim; d++)
-		{
-			for (int j = 0; j < shape; j++)
-			{
-				pos(d) += V(T(elem_idx, j), d) * weights(j);
-			}
-		}
-	}
-
-	void OperatorSplittingSolver::compute_gbase_jacobi(const int elem_idx, const Eigen::MatrixXd &local_pos, Eigen::MatrixXd &jacobi)
-	{
-		jacobi = Eigen::MatrixXd::Zero(dim, dim);
-		Eigen::MatrixXd weights(shape, dim);
-		const double x = local_pos(0);
-		const double y = local_pos(1);
-		if (dim == 2)
-		{
-			if (shape == 3)
-			{
-				weights << -1, -1,
-					1, 0,
-					0, 1;
-			}
-			else
-			{
-				weights << y - 1, x - 1,
-					1 - y, -x,
-					y, x,
-					-y, 1 - x;
-			}
-		}
-		else
-		{
-			const double z = local_pos(2);
-			if (shape == 4)
-			{
-				weights << -1, -1, -1,
-					1, 0, 0,
-					0, 1, 0,
-					0, 0, 1;
-			}
-			else
-			{
-				weights << -(1 - y) * (1 - z), -(1 - x) * (1 - z), -(1 - x) * (1 - y),
-					(1 - y) * (1 - z), -x * (1 - z), -x * (1 - y),
-					y * (1 - z), x * (1 - z), -x * y,
-					-y * (1 - z), (1 - x) * (1 - z), -(1 - x) * y,
-					-(1 - y) * z, -(1 - x) * z, (1 - x) * (1 - y),
-					(1 - y) * z, -x * z, x * (1 - y),
-					y * z, x * z, x * y,
-					-y * z, (1 - x) * z, (1 - x) * y;
-			}
-		}
-
-		for (int d1 = 0; d1 < dim; d1++)
-		{
-			for (int d2 = 0; d2 < dim; d2++)
-			{
-				for (int i = 0; i < shape; i++)
-				{
-					jacobi(d1, d2) += weights(i, d2) * V(T(elem_idx, i), d1);
-				}
-			}
-		}
-	}
-
 	void OperatorSplittingSolver::calculate_local_pts(const basis::ElementBases &gbase,
 													  const int elem_idx,
 													  const RowVectorNd &pos,
@@ -1267,11 +762,6 @@ namespace polyfem::solver
 	{
 		local_pos = Eigen::MatrixXd::Zero(1, dim);
 
-		// if(shape == 4 && dim == 2 && outside_quad(vert, pos))
-		// {
-		//     local_pos(0) = local_pos(1) = -1;
-		//     return;
-		// }
 		Eigen::MatrixXd res;
 		int iter_times = 0;
 		int max_iter = 20;
@@ -1304,78 +794,4 @@ namespace polyfem::solver
 				local_pos(d) = -1;
 		}
 	}
-
-	void OperatorSplittingSolver::save_density()
-	{
-#ifdef POLYFEM_WITH_OPENVDB
-		openvdb::initialize();
-		openvdb::FloatGrid::Ptr grid = openvdb::FloatGrid::create();
-		openvdb::FloatGrid::Accessor accessor = grid->getAccessor();
-
-		for (int i = 0; i <= grid_cell_num(0); i++)
-		{
-			for (int j = 0; j <= grid_cell_num(1); j++)
-			{
-				if (dim == 2)
-				{
-					const int idx = i + j * (grid_cell_num(0) + 1);
-					openvdb::Coord xyz(i, j, 0);
-					if (density(idx) > 1e-8)
-						accessor.setValue(xyz, density(idx));
-				}
-				else
-				{
-					for (int k = 0; k <= grid_cell_num(2); k++)
-					{
-						const int idx = i + (j + k * (grid_cell_num(1) + 1)) * (grid_cell_num(0) + 1);
-						openvdb::Coord xyz(i, j, k);
-						if (density(idx) > 1e-8)
-							accessor.setValue(xyz, density(idx));
-					}
-				}
-			}
-		}
-		grid->setName("density_smoke");
-		grid->setGridClass(openvdb::GRID_FOG_VOLUME);
-
-		static int num_frame = 0;
-		const std::string filename = "density" + std::to_string(num_frame) + ".vdb";
-		openvdb::io::File file(filename.c_str());
-		num_frame++;
-
-		openvdb::GridPtrVec(grids);
-		grids.push_back(grid);
-		file.write(grids);
-		file.close();
-#else
-		static int num_frame = 0;
-		std::string name = "density" + std::to_string(num_frame) + ".txt";
-		std::ofstream file(name.c_str());
-		num_frame++;
-		for (int i = 0; i <= grid_cell_num(0); i++)
-		{
-			for (int j = 0; j <= grid_cell_num(1); j++)
-			{
-				if (dim == 2)
-				{
-					const int idx = i + j * (grid_cell_num(0) + 1);
-					if (density(idx) < 1e-10)
-						continue;
-					file << i << " " << j << " " << density(idx) << std::endl;
-				}
-				else
-				{
-					for (int k = 0; k <= grid_cell_num(2); k++)
-					{
-						const int idx = i + (j + k * (grid_cell_num(1) + 1)) * (grid_cell_num(0) + 1);
-						if (density(idx) < 1e-10)
-							continue;
-						file << i << " " << j << " " << k << " " << density(idx) << std::endl;
-					}
-				}
-			}
-		}
-		file.close();
-#endif
-	};
 } // namespace polyfem::solver

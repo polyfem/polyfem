@@ -46,11 +46,6 @@ namespace polyfem::assembler
 												 Eigen::MatrixXd &stress,
 												 Eigen::MatrixXd &result) const override;
 
-		void compute_stress_grad_multiply_vect(const OptAssemblerData &data,
-											   const Eigen::MatrixXd &vect,
-											   Eigen::MatrixXd &stress,
-											   Eigen::MatrixXd &result) const override;
-
 		/// @brief Returns this as a reference to derived class
 		Derived &derived() { return static_cast<Derived &>(*this); }
 		/// @brief Returns this as a const reference to derived class
@@ -58,8 +53,6 @@ namespace polyfem::assembler
 
 		// sets material params
 		virtual void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override = 0;
-
-		bool allow_inversion() const override { return true; }
 
 		virtual bool real_def_grad(const RowVectorNd &p, const double t, const int el_id) const { return true; }
 

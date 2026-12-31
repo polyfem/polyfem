@@ -10,6 +10,7 @@
 #include <polyfem/mesh/LocalBoundary.hpp>
 #include <polyfem/utils/BoundarySampler.hpp>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/varforms/FESpace.hpp>
 
 #include <unsupported/Eigen/SparseExtra>
@@ -23,6 +24,75 @@
 
 namespace polyfem::varform::internal
 {
+	/// The first material if the input has a list of them.
+	inline json first_material(const json &materials)
+	{
+		return materials.is_array() ? materials.front() : materials;
+	}
+
+	/// Turns the projection of the Hessian off in the parameters of every Newton solver.
+	inline void disable_newton_psd_projection(json &solver_params)
+	{
+		const auto disable_for_newton = [](json &params) {
+			if (!params.contains("Newton") || params["Newton"].is_null())
+				params["Newton"] = json::object();
+			params["Newton"]["use_psd_projection"] = false;
+		};
+
+		if (solver_params.contains("solver") && solver_params["solver"].is_array())
+		{
+			for (json &strategy : solver_params["solver"])
+			{
+				const std::string type = strategy.value("type", "");
+				if (type == "Newton" || type == "SparseNewton" || type == "sparse_newton"
+					|| type == "DenseNewton" || type == "dense_newton")
+					disable_for_newton(strategy);
+			}
+		}
+		else
+		{
+			disable_for_newton(solver_params);
+		}
+	}
+
+	/// The parameters of the nonlinear solver. The matrix of a residual is not a Hessian, so it is not projected,
+	/// and the residual is not the gradient of the value of the problem, so the line search only compares its norms.
+	inline json solver_params_for_residual_mode(const json &solver_params, const bool is_residual)
+	{
+		json params = solver_params;
+		if (is_residual)
+		{
+			disable_newton_psd_projection(params);
+			params["line_search"]["method"] = "ResidualBacktracking";
+		}
+		return params;
+	}
+
+	/// Block-diagonal matrix with the blocks a and b.
+	inline StiffnessMatrix block_diag(const StiffnessMatrix &a, const StiffnessMatrix &b)
+	{
+		std::vector<Eigen::Triplet<double>> entries;
+		entries.reserve(a.nonZeros() + b.nonZeros());
+
+		for (int k = 0; k < a.outerSize(); ++k)
+			for (StiffnessMatrix::InnerIterator it(a, k); it; ++it)
+				entries.emplace_back(it.row(), it.col(), it.value());
+
+		for (int k = 0; k < b.outerSize(); ++k)
+			for (StiffnessMatrix::InnerIterator it(b, k); it; ++it)
+				entries.emplace_back(a.rows() + it.row(), a.cols() + it.col(), it.value());
+
+		StiffnessMatrix out(a.rows() + b.rows(), a.cols() + b.cols());
+		out.setFromTriplets(entries.begin(), entries.end());
+		out.makeCompressed();
+		return out;
+	}
+
+	/// Identity of the given size in place of a mass matrix that is not assembled.
+	inline StiffnessMatrix identity_mass(const int size)
+	{
+		return utils::sparse_identity(size, size);
+	}
 
 	inline bool sample_scalar_field(
 		const mesh::Mesh &mesh,

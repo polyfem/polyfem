@@ -152,14 +152,6 @@ namespace polyfem::assembler
 				compute_tensor_value(data, *tensor);
 		}
 
-		// computes tensor, assembler is the name of the formulation
-		virtual void compute_stiffness_value(
-			const double t,
-			const assembler::ElementAssemblyValues &vals,
-			const Eigen::MatrixXd &local_pts,
-			const Eigen::MatrixXd &displacement,
-			Eigen::MatrixXd &tensor) const { log_and_throw_error("Not implemented!"); }
-
 		virtual void compute_dstress_dmu_dlambda(
 			const OptAssemblerData &data,
 			Eigen::MatrixXd &dstress_dmu,
@@ -180,12 +172,6 @@ namespace polyfem::assembler
 			compute_stress_grad_multiply_mat(data, Eigen::MatrixXd::Zero(data.grad_u_i.rows(), data.grad_u_i.cols()), stress, unused);
 			compute_stress_grad_multiply_mat(data, stress, unused, result);
 		}
-
-		virtual void compute_stress_grad_multiply_vect(
-			const OptAssemblerData &data,
-			const Eigen::MatrixXd &vect,
-			Eigen::MatrixXd &stress,
-			Eigen::MatrixXd &result) const { log_and_throw_error("Not implemented!"); }
 
 		virtual void compute_stress_grad(
 			const OptAssemblerData &data,
@@ -475,7 +461,6 @@ namespace polyfem::assembler
 
 		bool is_solution_displacement() const override { return true; }
 		bool is_tensor() const override { return true; }
-		virtual bool allow_inversion() const = 0;
 
 		virtual void assign_stress_tensor(const OutputData &data,
 										  const int all_size,

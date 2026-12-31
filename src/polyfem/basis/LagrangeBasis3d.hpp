@@ -103,11 +103,6 @@ namespace polyfem
 			static Eigen::VectorXi hex_face_local_nodes(const bool serendipity, const int q, const mesh::Mesh3D &mesh, mesh::Navigation3D::Index index);
 			static Eigen::VectorXi prism_face_local_nodes(const int p, const int q, const mesh::Mesh3D &mesh, mesh::Navigation3D::Index index);
 			static Eigen::VectorXi pyramid_face_local_nodes(const int p, const mesh::Mesh3D &mesh, mesh::Navigation3D::Index index);
-
-		private:
-			static Eigen::MatrixXd linear_hex_face_local_nodes_coordinates(const mesh::Mesh3D &mesh, mesh::Navigation3D::Index index);
-
-			static Eigen::RowVector3d quadr_hex_local_node_coordinates(int local_index);
 		};
 	} // namespace basis
 } // namespace polyfem

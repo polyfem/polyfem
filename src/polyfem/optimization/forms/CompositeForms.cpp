@@ -13,13 +13,6 @@ namespace polyfem::solver
 {
 	namespace
 	{
-		bool delta(int i, int j)
-		{
-			return (i == j) ? true : false;
-		}
-
-		double dot(const Eigen::MatrixXd &A, const Eigen::MatrixXd &B) { return (A.array() * B.array()).sum(); }
-
 		typedef DScalar1<double, Eigen::Matrix<double, Eigen::Dynamic, 1>> Diff;
 
 		template <typename T>

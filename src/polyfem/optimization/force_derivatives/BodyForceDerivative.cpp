@@ -113,23 +113,15 @@ namespace polyfem::solver
 					utils::BoundarySampler::boundary_quadrature(lb, form.n_boundary_samples_, form.rhs_assembler_.mesh(), i, false, uv, points, normals, weights);
 					global_ids.setConstant(points.rows(), global_primitive_id);
 
-					Eigen::MatrixXd reference_normals = normals;
-
 					vals.compute(e, form.rhs_assembler_.mesh().is_volume(), points, bases[e], gbases[e]);
 					gvals.compute(e, form.rhs_assembler_.mesh().is_volume(), points, gbases[e], gbases[e]);
 
-					std::vector<std::vector<Eigen::MatrixXd>> grad_normal;
 					for (int n = 0; n < gvals.jac_it.size(); ++n)
 					{
 						Eigen::MatrixXd trafo = gvals.jac_it[n].inverse();
 
 						Eigen::MatrixXd deform_mat(dim, dim);
 						deform_mat.setZero();
-						Eigen::MatrixXd jac_mat(dim, gvals.basis_values.size());
-						int b_idx = 0;
-						for (const auto &b : gvals.basis_values)
-							jac_mat.col(b_idx++) = b.grad.row(n);
-
 						if (actual_dim == dim && x.size() > 0)
 						{
 							for (const auto &b : vals.basis_values)
@@ -143,44 +135,6 @@ namespace polyfem::solver
 
 						Eigen::VectorXd displaced_normal = normals.row(n) * trafo;
 						normals.row(n) = displaced_normal / displaced_normal.norm();
-
-						std::vector<Eigen::MatrixXd> grad;
-						{
-							Eigen::MatrixXd vec = -(jac_mat.transpose() * trafo * reference_normals.row(n).transpose());
-							// Gradient of the displaced normal computation
-							for (int k = 0; k < dim; ++k)
-							{
-								Eigen::MatrixXd grad_i(jac_mat.rows(), jac_mat.cols());
-								grad_i.setZero();
-								for (int m = 0; m < jac_mat.rows(); ++m)
-									for (int l = 0; l < jac_mat.cols(); ++l)
-										grad_i(m, l) = -(reference_normals.row(n) * trafo)(m) * (jac_mat.transpose() * trafo)(l, k);
-								grad.push_back(grad_i);
-							}
-						}
-
-						{
-							Eigen::MatrixXd normalization_chain_rule = (normals.row(n).transpose() * normals.row(n));
-							normalization_chain_rule = Eigen::MatrixXd::Identity(dim, dim) - normalization_chain_rule;
-							normalization_chain_rule /= displaced_normal.norm();
-
-							Eigen::VectorXd vec(dim);
-							b_idx = 0;
-							for (const auto &b : gvals.basis_values)
-							{
-								for (int d = 0; d < dim; ++d)
-								{
-									for (int k = 0; k < dim; ++k)
-										vec(k) = grad[k](d, b_idx);
-									vec = normalization_chain_rule * vec;
-									for (int k = 0; k < dim; ++k)
-										grad[k](d, b_idx) = vec(k);
-								}
-								b_idx++;
-							}
-						}
-
-						grad_normal.push_back(grad);
 					}
 
 					Eigen::MatrixXd neumann_val;
@@ -195,9 +149,6 @@ namespace polyfem::solver
 						log_and_throw_error("Only linear geometry is supported in shape derivative!");
 
 					Eigen::VectorXd value = (p.array() * neumann_val.array()).rowwise().sum() * weights.array();
-
-					Eigen::VectorXd pressure_bc;
-					pressure_bc = (neumann_val.array() * normals.array()).rowwise().sum();
 
 					for (long n = 0; n < geom_nodes.size(); ++n)
 					{
@@ -230,23 +181,7 @@ namespace polyfem::solver
 							assert(v.global.size() == 1);
 							const int g_index = v.global[0].index * dim + d;
 
-							Eigen::MatrixXd gvals(v.val.size(), dim);
-							gvals.setZero();
-							gvals.col(d) = v.val;
-
 							local_storage.vec(g_index) += value.sum() * velocity_div_mat(n, d);
-							const bool is_pressure = form.rhs_assembler_.problem().is_boundary_pressure(form.rhs_assembler_.mesh().get_boundary_id(global_primitive_id));
-							// if (is_pressure)
-							// {
-							// 	for (int q = 0; q < vals.jac_it.size(); ++q)
-							// 	{
-							// 		Eigen::MatrixXd grad_x_f(dim, dim);
-							// 		for (int ki = 0; ki < dim; ++ki)
-							// 			for (int kj = 0; kj < dim; ++kj)
-							// 				grad_x_f(ki, kj) = grad_normal[q][ki](kj, geom_nodes(n));
-							// 		local_storage.vec(g_index) += pressure_bc(q) * (grad_x_f * gvals.row(q).transpose()).dot(p.row(q)) * weights(q);
-							// 	}
-							// }
 						}
 					}
 				}

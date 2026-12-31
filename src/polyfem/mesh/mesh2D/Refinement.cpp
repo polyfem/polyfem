@@ -13,100 +13,6 @@
 
 using namespace polyfem;
 
-void polyfem::mesh::edge_adjacency_graph(
-	const Eigen::MatrixXi &Q, Eigen::MatrixXi &edge_index,
-	std::vector<std::vector<int>> &adj,
-	std::vector<std::pair<int, int>> *pairs_of_edges,
-	std::vector<std::pair<int, int>> *pairs_of_quads,
-	Eigen::MatrixXi *quad_index)
-{
-	assert(Q.cols() == 4); // Assumes quad mesh
-	typedef std::pair<int, int> Edge;
-
-	std::vector<std::pair<int, int>> edges;
-
-	edge_index.resizeLike(Q); // (f, lv) -> edge id
-	adj.clear();
-	edges.clear();
-	if (pairs_of_quads)
-	{
-		pairs_of_quads->clear();
-	}
-	if (quad_index)
-	{
-		quad_index->setConstant(Q.rows(), Q.cols(), -1);
-	}
-
-	// Number mesh edges & build dual edge-graph
-	std::vector<std::pair<Edge, std::pair<int, int>>> accu;
-	accu.reserve((size_t)Q.size());
-	for (int f = 0; f < Q.rows(); ++f)
-	{
-		for (int lv = 0; lv < 4; ++lv)
-		{
-			int x = Q(f, lv);
-			int y = Q(f, (lv + 1) % 4);
-			accu.emplace_back(Edge(std::min(x, y), std::max(x, y)), std::make_pair(f, lv));
-		}
-	}
-	std::sort(accu.begin(), accu.end());
-	edges.reserve(accu.size() / 2);
-	edge_index.setConstant(-1);
-	int id = -1;
-	int prev_quad = -1;
-	int prev_lv = -1;
-	Edge prev_side(-1, -1);
-	for (const auto &kv : accu)
-	{
-		// kv = (v1, v2), (f, lv)
-		Edge e = kv.first;
-		int f = kv.second.first;
-		int lv = kv.second.second;
-		// printf("(%d,%d) -> %d, %d\n", e.first, e.second, f, lv);
-		if (e != prev_side)
-		{
-			++id;
-			edges.emplace_back(e);
-		}
-		else
-		{
-			if (pairs_of_quads)
-			{
-				if (quad_index)
-				{
-					(*quad_index)(f, lv) = prev_quad;
-					(*quad_index)(prev_quad, prev_lv) = f;
-				}
-				pairs_of_quads->emplace_back(prev_quad, f);
-			}
-		}
-		edge_index(f, lv) = id;
-		prev_side = e;
-		prev_quad = f;
-		prev_lv = lv;
-	}
-	adj.resize(edges.size());
-	for (int f = 0; f < Q.rows(); ++f)
-	{
-		for (int lv = 0; lv < 4; ++lv)
-		{
-			int e1 = edge_index(f, lv);
-			int e2 = edge_index(f, (lv + 2) % 4);
-			assert(e1 != -1);
-			if (e1 < e2)
-			{
-				adj[e1].push_back(e2);
-				adj[e2].push_back(e1);
-			}
-		}
-	}
-
-	if (pairs_of_edges)
-	{
-		std::swap(*pairs_of_edges, edges);
-	}
-}
-
 ////////////////////////////////////////////////////////////////////////////////
 
 namespace
@@ -249,26 +155,6 @@ namespace
 
 	// -----------------------------------------------------------------------------
 
-	Eigen::VectorXi vertex_degree(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F)
-	{
-		Eigen::VectorXi count = Eigen::VectorXi::Zero(V.rows());
-
-		for (unsigned i = 0; i < F.rows(); ++i)
-		{
-			for (unsigned j = 0; j < F.cols(); ++j)
-			{
-				// Avoid duplicate edges
-				if (F(i, j) < F(i, (j + 1) % F.cols()))
-				{
-					count(F(i, j)) += 1;
-					count(F(i, (j + 1) % F.cols())) += 1;
-				}
-			}
-		}
-
-		return count;
-	}
-
 } // anonymous namespace
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -283,7 +169,6 @@ bool polyfem::mesh::instantiate_pattern(
 	std::array<Eigen::VectorXi, 4> border_vertices;
 
 	auto pattern = compute_pattern_type(PV, PF, border_vertices);
-	auto valence = vertex_degree(IV, IQ);
 	// auto border = igl::is_border_vertex(IV, IQ);
 
 	// Check input validity
@@ -355,106 +240,44 @@ bool polyfem::mesh::instantiate_pattern(
 		}
 	}
 
-	auto min_max = [](int x, int y) {
-		return std::make_pair(std::min(x, y), std::max(x, y));
-	};
-
-	if (getAdjLocalEdge)
+	// Stitch the vertices of adjacent quads
+	int cnt = 0;
+	for (int q1 = 0; q1 < IQ.rows(); ++q1)
 	{
-		// Adjacency function has already been provided
-		int cnt = 0;
-		for (int q1 = 0; q1 < IQ.rows(); ++q1)
+		const int v1 = (int)PVN.rows() * q1;
+		for (int lv1 = 0; lv1 < 4; ++lv1)
 		{
-			const int v1 = (int)PVN.rows() * q1;
-			for (int lv1 = 0; lv1 < 4; ++lv1)
+			const auto res = getAdjLocalEdge(q1, lv1);
+			const int q2 = std::get<0>(res);
+			const int v2 = (int)PVN.rows() * q2;
+			const int lv2 = std::get<1>(res);
+			const bool rev = std::get<2>(res);
+			if (q2 > q1)
 			{
-				const auto res = getAdjLocalEdge(q1, lv1);
-				const int q2 = std::get<0>(res);
-				const int v2 = (int)PVN.rows() * q2;
-				const int lv2 = std::get<1>(res);
-				const bool rev = std::get<2>(res);
-				if (q2 > q1)
+				Eigen::VectorXi side1 = border_vertices[lv1].array() + v1;
+				Eigen::VectorXi side2 = border_vertices[lv2].array() + v2;
+				if (rev)
 				{
-					Eigen::VectorXi side1 = border_vertices[lv1].array() + v1;
-					Eigen::VectorXi side2 = border_vertices[lv2].array() + v2;
-					if (rev)
-					{
-						side2.reverseInPlace();
-					}
-					for (int ii = 0; ii < (int)side1.size(); ++ii)
-					{
-						const int x1 = side1[ii];
-						const int x2 = side2[ii];
-						if (remap(x1) < 0)
-						{
-							remap(x1) = cnt++;
-						}
-						remap(x2) = remap(x1);
-					}
+					side2.reverseInPlace();
 				}
-			}
-		}
-		for (int v = 0; v < V.rows(); ++v)
-		{
-			if (remap(v) < 0)
-			{
-				remap(v) = cnt++;
+				for (int ii = 0; ii < (int)side1.size(); ++ii)
+				{
+					const int x1 = side1[ii];
+					const int x2 = side2[ii];
+					if (remap(x1) < 0)
+					{
+						remap(x1) = cnt++;
+					}
+					remap(x2) = remap(x1);
+				}
 			}
 		}
 	}
-	else
+	for (int v = 0; v < V.rows(); ++v)
 	{
-		// Compute adjacency info on the quad mesh
-		Eigen::MatrixXi edge_index;
-		std::vector<std::vector<int>> adj;
-		std::vector<std::pair<int, int>> pairs_of_quads;
-		edge_adjacency_graph(IQ, edge_index, adj, nullptr, &pairs_of_quads);
-		// Stitch vertices from adjacent quads
-		for (const auto &qq : pairs_of_quads)
+		if (remap(v) < 0)
 		{
-			int q1 = qq.first;
-			int q2 = qq.second;
-			if (q2 > q1)
-			{
-				std::swap(q1, q2);
-			}
-			const int v1 = (int)PVN.rows() * q1;
-			const int v2 = (int)PVN.rows() * q2;
-			int lv1 = 0;
-			int lv2 = 0;
-			for (; lv1 < 4; ++lv1)
-			{
-				int x1 = IQ(q1, lv1);
-				int y1 = IQ(q1, (lv1 + 1) % 4);
-				for (lv2 = 0; lv2 < 4; ++lv2)
-				{
-					int x2 = IQ(q2, lv2);
-					int y2 = IQ(q2, (lv2 + 1) % 4);
-					if (min_max(x1, y1) == min_max(x2, y2))
-					{
-						int e = edge_index(q1, lv1);
-						// tfm::printf("quads: (%s, %s) and (%s, %s)\n", q1, lv1, q2, lv2);
-						// tfm::printf("└ edge: %s-%s (id: %e)\n", x1, y1, e);
-						assert(edge_index(q2, lv2) == e);
-						Eigen::VectorXi side1 = border_vertices[lv1].array() + v1;
-						Eigen::VectorXi side2 = border_vertices[lv2].array() + v2;
-						if (x1 > y1)
-						{
-							side1.reverseInPlace();
-						}
-						if (x2 > y2)
-						{
-							side2.reverseInPlace();
-						}
-						for (int ii = 0; ii < (int)side1.size(); ++ii)
-						{
-							remap(side2[ii]) = side1[ii];
-						}
-						lv1 = 4;
-						lv2 = 4;
-					}
-				}
-			}
+			remap(v) = cnt++;
 		}
 	}
 
@@ -495,32 +318,6 @@ bool polyfem::mesh::instantiate_pattern(
 	}
 
 	return true;
-}
-
-////////////////////////////////////////////////////////////////////////////////
-
-void polyfem::mesh::refine_quad_mesh(
-	const Eigen::MatrixXd &IV, const Eigen::MatrixXi &IF,
-	Eigen::MatrixXd &OV, Eigen::MatrixXi &OF)
-{
-	Eigen::MatrixXd PV(9, 3);
-	Eigen::MatrixXi PF(4, 4);
-	PV << -1, 0, 0,
-		0, 0, 0,
-		0, 1, 0,
-		-1, 1, 0,
-		1, 1, 0,
-		1, 0, 0,
-		1, -1, 0,
-		0, -1, 0,
-		-1, -1, 0;
-	PF << 1, 2, 3, 4,
-		3, 2, 6, 5,
-		6, 2, 8, 7,
-		2, 1, 9, 8;
-	PF = PF.array() - 1;
-	bool res = instantiate_pattern(IV, IF, PV, PF, OV, OF);
-	assert(res);
 }
 
 ////////////////////////////////////////////////////////////////////////////////

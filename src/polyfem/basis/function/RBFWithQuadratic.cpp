@@ -409,92 +409,6 @@ void RBFWithQuadratic::compute_kernels_matrix(const Eigen::MatrixXd &samples, Ei
 
 // -----------------------------------------------------------------------------
 
-void RBFWithQuadratic::compute_constraints_matrix_2d_old(
-	const int num_bases,
-	const Quadrature &quadr,
-	const Eigen::MatrixXd &local_basis_integral,
-	Eigen::MatrixXd &L,
-	Eigen::MatrixXd &t) const
-{
-	const int num_kernels = centers_.rows();
-	const int dim = centers_.cols();
-	assert(dim == 2);
-
-	// K_cst = ∫ψ_k
-	// K_lin = ∫∇x(ψ_k), ∫∇y(ψ_k)
-	// K_mix = ∫y·∇x(ψ_k), ∫x·∇y(ψ_k)
-	// K_sqr = ∫x·∇x(ψ_k), ∫y·∇y(ψ_k)
-	Eigen::VectorXd K_cst = Eigen::VectorXd::Zero(num_kernels);
-	Eigen::MatrixXd K_lin = Eigen::MatrixXd::Zero(num_kernels, dim);
-	Eigen::MatrixXd K_mix = Eigen::MatrixXd::Zero(num_kernels, dim);
-	Eigen::MatrixXd K_sqr = Eigen::MatrixXd::Zero(num_kernels, dim);
-	for (int j = 0; j < num_kernels; ++j)
-	{
-		// ∫∇x(ψ_k)(p) = Σ_q (xq - xk) * 1/r * h'(r) * wq
-		// - xq is the x coordinate of the q-th quadrature point
-		// - wq is the q-th quadrature weight
-		// - r is the distance from pq to the kernel center
-		// - h is the RBF kernel (scalar function)
-		for (int q = 0; q < quadr.points.rows(); ++q)
-		{
-			const RowVectorNd p = quadr.points.row(q) - centers_.row(j);
-			const double r = p.norm();
-			const RowVectorNd gradPhi = p * kernel_prime(is_volume(), r) / r * quadr.weights(q);
-			K_cst(j) += kernel(is_volume(), r) * quadr.weights(q);
-			K_lin.row(j) += gradPhi;
-			K_mix(j, 0) += quadr.points(q, 1) * gradPhi(0);
-			K_mix(j, 1) += quadr.points(q, 0) * gradPhi(1);
-			K_sqr.row(j) += (quadr.points.row(q).array() * gradPhi.array()).matrix();
-		}
-	}
-
-	// I_lin = ∫x, ∫y
-	// I_mix = ∫xy
-	// I_sqr = ∫x², ∫y²
-	Eigen::RowVectorXd I_lin = (quadr.points.array().colwise() * quadr.weights.array()).colwise().sum();
-	Eigen::RowVectorXd I_mix = (quadr.points.rowwise().prod().array() * quadr.weights.array()).colwise().sum();
-	Eigen::RowVectorXd I_sqr = (quadr.points.array().square().colwise() * quadr.weights.array()).colwise().sum();
-	double volume = quadr.weights.sum();
-
-	// Compute M
-	Eigen::Matrix<double, 5, 5> M;
-	M << volume, 0, I_lin(1), 2 * I_lin(0), 0,
-		0, volume, I_lin(0), 0, 2 * I_lin(1),
-		I_lin(1), I_lin(0), I_sqr(0) + I_sqr(1), 2 * I_mix(0), 2 * I_mix(0),
-		4 * I_lin(0), 2 * I_lin(1), 4 * I_mix(0), 6 * I_sqr(0), 2 * I_sqr(1),
-		2 * I_lin(0), 4 * I_lin(1), 4 * I_mix(0), 2 * I_sqr(0), 6 * I_sqr(1);
-	Eigen::FullPivLU<Eigen::Matrix<double, 5, 5>> lu(M);
-	assert(lu.isInvertible());
-
-	// show_matrix_stats(M);
-
-	// Compute L
-	L.resize(num_kernels + 1 + dim + dim * (dim + 1) / 2, num_kernels + 1);
-	L.setZero();
-	L.diagonal().setOnes();
-
-	L.block(num_kernels + 1, 0, dim, num_kernels) = -K_lin.transpose();
-	L.block(num_kernels + 1 + dim, 0, 1, num_kernels) = -K_mix.transpose().colwise().sum();
-	L.block(num_kernels + 1 + dim + 1, 0, dim, num_kernels) = -2.0 * (K_sqr.colwise() + K_cst).transpose();
-	L.bottomRightCorner(dim, 1).setConstant(-2.0 * volume);
-	// j \in [0, 4]
-	// i \in [0, num_kernels]
-	// ass_val = [q_10, q_01, q_11, q_20, q_02, psi_0, ..., psi_k]
-
-	// strong rows is the evaluation at quadrature points
-	// strong.col(0) = pde(q_10) (probably 0)
-	// strong.col(4) = pde(q_02) (it is 2 for laplacian)
-	// L.block(num_kernels + 1 + i, j) =  +/- assembler.assemble(ass_val, j, 5 + i) +/- (strong.col(j).array() * ass_val.basis_values[5+i].val.array() * quadr.weights.array()).sum();
-
-	L.block(num_kernels + 1, 0, 5, num_kernels + 1) = lu.solve(L.block(num_kernels + 1, 0, 5, num_kernels + 1));
-
-	// Compute t
-	t.resize(L.rows(), num_bases);
-	t.setZero();
-	t.bottomRows(5) = local_basis_integral.transpose();
-	t.bottomRows(5) = lu.solve(weights_.bottomRows(5));
-}
-
 void RBFWithQuadratic::compute_constraints_matrix_2d(
 	const LinearAssembler &assembler,
 	const int num_bases,
@@ -507,8 +421,9 @@ void RBFWithQuadratic::compute_constraints_matrix_2d(
 	const double time = 0;
 	const int num_kernels = centers_.rows();
 	const int space_dim = centers_.cols();
-	const int assembler_dim = assembler.is_tensor() ? 2 : 1;
 	assert(space_dim == 2);
+	if (assembler.is_tensor())
+		log_and_throw_error("RBFWithQuadratic supports only scalar problems in 2D, use RBFWithQuadraticLagrange.");
 
 	std::array<Eigen::MatrixXd, 5> strong;
 
@@ -522,7 +437,7 @@ void RBFWithQuadratic::compute_constraints_matrix_2d(
 
 	// evaluating monomial and grad of monomials at quad points
 	setup_monomials_vals_2d(0, quadr.points, ass_val);
-	setup_monomials_strong_2d(assembler_dim, assembler, quadr.points, quadr.weights.array(), strong);
+	setup_monomials_strong_2d(1, assembler, quadr.points, quadr.weights.array(), strong);
 
 	// evaluating psi and grad psi at quadr points
 	for (int j = 0; j < num_kernels; ++j)
@@ -545,29 +460,21 @@ void RBFWithQuadratic::compute_constraints_matrix_2d(
 		ass_val.basis_values[i].grad_t_m = ass_val.basis_values[i].grad;
 	}
 
-	Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 10, 10> M(5 * assembler_dim, 5 * assembler_dim);
+	Eigen::Matrix<double, 5, 5> M;
 	for (int i = 0; i < 5; ++i)
 	{
 		for (int j = 0; j < 5; ++j)
 		{
 			const auto tmp = assembler.assemble(LinearAssemblerData(ass_val, time, i, j, quadr.weights));
-
-			for (int d1 = 0; d1 < assembler_dim; ++d1)
-			{
-				for (int d2 = 0; d2 < assembler_dim; ++d2)
-				{
-					const int loc_index = d1 * assembler_dim + d2;
-					M(i * assembler_dim + d1, j * assembler_dim + d2) = tmp(loc_index) + (strong[i].row(loc_index).transpose().array() * ass_val.basis_values[j].val.array()).sum();
-				}
-			}
+			M(i, j) = tmp(0) + (strong[i].row(0).transpose().array() * ass_val.basis_values[j].val.array()).sum();
 		}
 	}
 
-	Eigen::FullPivLU<Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 10, 10>> lu(M);
+	Eigen::FullPivLU<Eigen::Matrix<double, 5, 5>> lu(M);
 	assert(lu.isInvertible());
 
 	// Compute L
-	L.resize((num_kernels + 1 + space_dim + space_dim * (space_dim + 1) / 2) * assembler_dim, (num_kernels + 1) * assembler_dim);
+	L.resize(num_kernels + 1 + space_dim + space_dim * (space_dim + 1) / 2, num_kernels + 1);
 	L.setZero();
 	L.diagonal().setOnes();
 
@@ -576,35 +483,18 @@ void RBFWithQuadratic::compute_constraints_matrix_2d(
 		for (int j = 0; j < num_kernels; ++j)
 		{
 			const auto tmp = assembler.assemble(LinearAssemblerData(ass_val, time, i, 5 + j, quadr.weights));
-			for (int d1 = 0; d1 < assembler_dim; ++d1)
-			{
-				for (int d2 = 0; d2 < assembler_dim; ++d2)
-				{
-					const int loc_index = d1 * assembler_dim + d2;
-					L((num_kernels + 1 + i) * assembler_dim + d1, j * assembler_dim + d2) = -tmp(loc_index) - (strong[i].row(loc_index).transpose().array() * ass_val.basis_values[5 + j].val.array()).sum();
-					// L(num_kernels + 1 + i*assembler_dim + d1, j*assembler_dim + d2) =  -assembler.local_assemble(ass_val, i, 5 + j, quadr.weights)(0) - (strong[i].transpose().array() * ass_val.basis_values[5+j].val.array()).sum();
-				}
-			}
+			L(num_kernels + 1 + i, j) = -tmp(0) - (strong[i].row(0).transpose().array() * ass_val.basis_values[5 + j].val.array()).sum();
 		}
-		for (int d1 = 0; d1 < assembler_dim; ++d1)
-		{
-			for (int d2 = 0; d2 < assembler_dim; ++d2)
-			{
-				const int loc_index = d1 * assembler_dim + d2;
-				L(num_kernels + 1 + i * assembler_dim + d1, assembler_dim * num_kernels + d2) = -strong[i].row(loc_index).sum();
-			}
-		}
-
-		// L(num_kernels + 1 + i*assembler_dim + d1, assembler_dim*num_kernels) =  - strong[i].sum();
+		L(num_kernels + 1 + i, num_kernels) = -strong[i].row(0).sum();
 	}
 
-	L.block((num_kernels + 1) * assembler_dim, 0, 5 * assembler_dim, (num_kernels + 1) * assembler_dim) = lu.solve(L.block((num_kernels + 1) * assembler_dim, 0, 5 * assembler_dim, (num_kernels + 1) * assembler_dim));
+	L.block(num_kernels + 1, 0, 5, num_kernels + 1) = lu.solve(L.block(num_kernels + 1, 0, 5, num_kernels + 1));
 
 	// Compute t
 	// t == weights_
-	t.resize(L.rows(), num_bases * assembler_dim);
+	t.resize(L.rows(), num_bases);
 	t.setZero();
-	t.bottomRows(5 * assembler_dim) = lu.solve(local_basis_integral.transpose());
+	t.bottomRows(5) = lu.solve(local_basis_integral.transpose());
 }
 
 // -----------------------------------------------------------------------------

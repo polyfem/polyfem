@@ -222,45 +222,6 @@ namespace polyfem::assembler
 		result = (hess * stress.reshaped(size() * size(), 1)).reshaped(size(), size());
 	}
 
-	void MooneyRivlin3ParamSymbolic::compute_stress_grad_multiply_vect(
-		const OptAssemblerData &data,
-		const Eigen::MatrixXd &vect,
-		Eigen::MatrixXd &stress,
-		Eigen::MatrixXd &result) const
-	{
-
-		const double t = data.t;
-		const int el_id = data.el_id;
-		const Eigen::MatrixXd &local_pts = data.local_pts;
-		const Eigen::MatrixXd &global_pts = data.global_pts;
-		const Eigen::MatrixXd &grad_u_i = data.grad_u_i;
-
-		Eigen::MatrixXd F = grad_u_i;
-		for (int d = 0; d < size(); ++d)
-			F(d, d) += 1.;
-		Eigen::MatrixXd F_T = F.transpose();
-
-		const double c1 = c1_(global_pts, t, el_id);
-		const double c2 = c2_(global_pts, t, el_id);
-		const double c3 = c3_(global_pts, t, el_id);
-		const double d1 = d1_(global_pts, t, el_id);
-
-		Eigen::MatrixXd grad, hess;
-		get_grad_hess_symbolic(c1, c2, c3, d1, F, grad, hess);
-		// get_grad_hess_autodiff(c1, c2, c3, d1, global_pts, t, el_id, F, grad, hess);
-
-		// Stress is S_ij = ∂W(F)/∂F_ij
-		stress = grad;
-		result.resize(hess.rows(), vect.size());
-		for (int i = 0; i < hess.rows(); ++i)
-			if (vect.rows() == 1)
-				// Compute ∂S_ij/∂F_kl * v_k, same as ∂S_ij/∂F_kl * v_i since the hessian is symmetric
-				result.row(i) = vect * hess.row(i).reshaped(size(), size());
-			else
-				// Compute ∂S_ij/∂F_kl * v_l, same as ∂S_ij/∂F_kl * v_j since the hessian is symmetric
-				result.row(i) = hess.row(i).reshaped(size(), size()) * vect;
-	}
-
 	template <typename T>
 	T MooneyRivlin3ParamSymbolic::elastic_energy(
 		const RowVectorNd &p,

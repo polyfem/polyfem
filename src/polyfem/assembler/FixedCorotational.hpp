@@ -48,7 +48,6 @@ namespace polyfem::assembler
 		}
 
 		std::string name() const override { return "FixedCorotational"; }
-		bool allow_inversion() const override { return true; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 		bool compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,

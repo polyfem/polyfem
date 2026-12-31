@@ -231,9 +231,6 @@ namespace polyfem
 
 		void PointBasedTensorProblem::set_parameters(const json &params, const io::ResourceIO &resources)
 		{
-			if (initialized_)
-				return;
-
 			if (params.contains("scaling"))
 			{
 				scaling_ = params["scaling"];

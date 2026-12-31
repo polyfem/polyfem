@@ -317,9 +317,6 @@ namespace polyfem
 					for (int i = 0; i < 3; ++i)
 						v.value[i].set_unit_type(units.acceleration());
 
-				for (auto &v : nodal_dirichlet_)
-					v.second.set_unit_type(units.velocity());
-
 				for (auto &[id, values] : nodal_neumann_)
 					for (auto &v : values)
 						v.second.set_unit_type(units.force());
@@ -361,9 +358,6 @@ namespace polyfem
 				for (auto &v : initial_acceleration_)
 					for (int i = 0; i < 3; ++i)
 						v.value[i].set_unit_type(units.acceleration());
-
-				for (auto &v : nodal_dirichlet_)
-					v.second.set_unit_type(units.length());
 
 				for (auto &[id, values] : nodal_neumann_)
 					for (auto &v : values)
@@ -897,22 +891,17 @@ namespace polyfem
 
 				for (size_t i = offset; i < boundary_ids_.size(); ++i)
 				{
-					int current_id = -1;
 					displacements_[i].fe_space_id = fe_space_id(j_boundary[i - offset]);
 
 					if (j_boundary[i - offset]["id"] == "all")
 					{
 						boundary_ids_[i] = -1;
 						is_all_ = true;
-						nodal_dirichlet_[current_id] = TensorBCValue();
 					}
 					else
 					{
 						boundary_ids_[i] = j_boundary[i - offset]["id"];
-						current_id = boundary_ids_[i];
-						nodal_dirichlet_[current_id] = TensorBCValue();
 					}
-					nodal_dirichlet_[current_id].fe_space_id = displacements_[i].fe_space_id;
 
 					auto ff = j_boundary[i - offset]["value"];
 					if (ff.is_array())
@@ -925,19 +914,15 @@ namespace polyfem
 							displacements_[i].value[k].init(ff[k], resources);
 							if (j_boundary[i - offset].contains("time_reference") && j_boundary[i - offset]["time_reference"].size() > 0)
 								displacements_[i].value[k].set_t(j_boundary[i - offset]["time_reference"]);
-							nodal_dirichlet_[current_id].value[k].init(ff[k], resources);
 						}
 					}
 					else
 					{
 						displacements_[i].size = 1;
 						displacements_[i].value[0].init(ff, resources);
-						nodal_dirichlet_[current_id].value[0].init(ff, resources);
 					}
-					nodal_dirichlet_[current_id].size = displacements_[i].size;
 
 					displacements_[i].dirichlet_dimension.setConstant(true);
-					nodal_dirichlet_[current_id].dirichlet_dimension.setConstant(true);
 					if (j_boundary[i - offset].contains("dimension"))
 					{
 						auto &tmp = j_boundary[i - offset]["dimension"];
@@ -947,13 +932,10 @@ namespace polyfem
 						for (size_t k = 0; k < tmp.size(); ++k)
 						{
 							displacements_[i].dirichlet_dimension[k] = tmp[k];
-							nodal_dirichlet_[current_id].dirichlet_dimension[k] = tmp[k];
 						}
 					}
 
 					read_interpolations(j_boundary[i - offset]["interpolation"], displacements_[i]);
-
-					nodal_dirichlet_[current_id].interpolation = displacements_[i].interpolation;
 				}
 				check_repeated_dirichlet(boundary_ids_, displacements_);
 			}
@@ -1314,7 +1296,6 @@ namespace polyfem
 			pressures_.clear();
 			cavity_pressures_.clear();
 
-			nodal_dirichlet_.clear();
 			nodal_neumann_.clear();
 			nodal_dirichlet_mat_.clear();
 			nodal_neumann_mat_.clear();
@@ -1351,9 +1332,6 @@ namespace polyfem
 
 			for (auto &v : dirichlet_)
 				v.set_unit_type(solution_unit);
-
-			for (auto &v : nodal_dirichlet_)
-				v.second.set_unit_type(solution_unit);
 
 			for (auto &[id, values] : nodal_neumann_)
 				for (auto &v : values)
@@ -1827,22 +1805,17 @@ namespace polyfem
 
 				for (size_t i = offset; i < boundary_ids_.size(); ++i)
 				{
-					int current_id = -1;
 					dirichlet_[i].fe_space_id = fe_space_id(j_boundary[i - offset]);
 
 					if (j_boundary[i - offset]["id"] == "all")
 					{
 						boundary_ids_[i] = -1;
 						is_all_ = true;
-						nodal_dirichlet_[current_id] = ScalarBCValue();
 					}
 					else
 					{
 						boundary_ids_[i] = j_boundary[i - offset]["id"];
-						current_id = boundary_ids_[i];
-						nodal_dirichlet_[current_id] = ScalarBCValue();
 					}
-					nodal_dirichlet_[current_id].fe_space_id = dirichlet_[i].fe_space_id;
 
 					const json &entry = j_boundary[i - offset];
 					if (entry.contains("time_reference") && !entry["time_reference"].empty())
@@ -1854,7 +1827,6 @@ namespace polyfem
 					}
 					else
 						dirichlet_[i].value.init(scalar_value(entry["value"]), resources);
-					nodal_dirichlet_[current_id].value = dirichlet_[i].value;
 
 					if (j_boundary[i - offset]["interpolation"].is_array())
 					{
@@ -1867,8 +1839,6 @@ namespace polyfem
 					}
 					else
 						dirichlet_[i].interpolation = Interpolation::build(j_boundary[i - offset]["interpolation"]);
-
-					nodal_dirichlet_[current_id].interpolation = dirichlet_[i].interpolation;
 				}
 			}
 
@@ -1986,7 +1956,6 @@ namespace polyfem
 			neumann_.clear();
 			dirichlet_.clear();
 
-			nodal_dirichlet_.clear();
 			nodal_neumann_.clear();
 			nodal_dirichlet_mat_.clear();
 			nodal_neumann_mat_.clear();

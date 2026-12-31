@@ -1763,22 +1763,6 @@ TEST_CASE("generic elastic stress product operations", "[assembler][elasticity]"
 	assembler.compute_stress_grad_multiply_mat(opt_data, stress, expected_stress_result_stress, expected_stress_result);
 	require_approx_matrix(expected_stress_result_stress, stress, 1e-12);
 	require_approx_matrix(stress_result, expected_stress_result, 1e-12);
-
-	const Eigen::RowVector3d row_vect(1, 2, 3);
-	Eigen::MatrixXd row_stress;
-	Eigen::MatrixXd row_result;
-	assembler.compute_stress_grad_multiply_vect(opt_data, row_vect, row_stress, row_result);
-	REQUIRE(row_result.rows() == 9);
-	REQUIRE(row_result.cols() == 3);
-	require_approx_matrix(row_stress, stress, 1e-12);
-
-	const Eigen::Vector3d col_vect(1, -1, 2);
-	Eigen::MatrixXd col_stress;
-	Eigen::MatrixXd col_result;
-	assembler.compute_stress_grad_multiply_vect(opt_data, col_vect, col_stress, col_result);
-	REQUIRE(col_result.rows() == 9);
-	REQUIRE(col_result.cols() == 3);
-	require_approx_matrix(col_stress, stress, 1e-12);
 }
 
 TEST_CASE("elasticity utilities conversions stresses and dispatch", "[assembler][elasticity]")

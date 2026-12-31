@@ -250,30 +250,6 @@ namespace polyfem::io
 		return close_output(csv, path);
 	}
 
-	template <typename T>
-	bool import_matrix(
-		const std::string &path, const json &import, Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> &mat)
-	{
-		bool success;
-		if (import.contains("offset"))
-		{
-			const int offset = import["offset"];
-
-			Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> tmp;
-			success = read_matrix(path, tmp);
-			if (success)
-			{
-				assert(mat.rows() >= offset && mat.cols() >= 1);
-				mat.block(0, 0, offset, 1) = tmp.block(0, 0, offset, 1);
-			}
-		}
-		else
-		{
-			success = read_matrix(path, mat);
-		}
-		return success;
-	}
-
 	// template instantiation
 	template bool read_matrix<int>(const std::string &, Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic> &);
 	template bool read_matrix<double>(const std::string &, Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic> &);
@@ -309,8 +285,5 @@ namespace polyfem::io
 	template bool write_matrix_binary<Eigen::MatrixXf>(const std::string &, const Eigen::MatrixXf &);
 	template bool write_matrix_binary<Eigen::VectorXd>(const std::string &, const Eigen::VectorXd &);
 	template bool write_matrix_binary<Eigen::VectorXf>(const std::string &, const Eigen::VectorXf &);
-
-	template bool import_matrix<int>(const std::string &path, const json &import, Eigen::MatrixXi &mat);
-	template bool import_matrix<double>(const std::string &path, const json &import, Eigen::MatrixXd &mat);
 
 } // namespace polyfem::io

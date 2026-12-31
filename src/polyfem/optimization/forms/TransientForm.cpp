@@ -94,8 +94,6 @@ namespace polyfem::solver
 			if (weights[i] == 0)
 				continue;
 			terms.col(i) = weights[i] * obj_->compute_adjoint_rhs_step(i, x, varform, diff_cache);
-			if (obj_->depends_on_step_prev() && i > 0)
-				terms.col(i - 1) = weights[i] * obj_->compute_adjoint_rhs_step_prev(i, x, varform, diff_cache);
 		}
 
 		return terms * weight();

@@ -861,7 +861,7 @@ namespace polyfem::varform
 		const double rho = constant_density();
 
 		logger().info("Matrices assembly...");
-		StiffnessMatrix stiffness_viscosity, mixed_stiffness, velocity_mass, pressure_stiffness;
+		StiffnessMatrix stiffness_viscosity, mixed_stiffness, pressure_stiffness;
 
 		// The components of the velocity are decoupled in the diffusion
 		primary_assembler_->set_size(1);
@@ -878,13 +878,12 @@ namespace polyfem::varform
 		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), gbases,
 								   pressure_ass_vals_cache_, ass_vals_cache_, 0, mixed_stiffness);
 		mass_assembler_->set_size(mesh_->dimension());
-		mass_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, mass_ass_vals_cache_, 0, velocity_mass, true);
 		mixed_stiffness = mixed_stiffness.transpose();
 		logger().info("Matrices assembly ends!");
 
 		solver::OperatorSplittingSolver solver(
-			*mesh_, shape, n_el, boundary_.total_local_boundary, boundary_.boundary_nodes, pressure_boundary_.boundary_nodes, bnd_nodes, mass_,
-			stiffness_viscosity, pressure_stiffness, velocity_mass, dt, args["solver"]["linear"]);
+			*mesh_, shape, n_el, boundary_.total_local_boundary, pressure_boundary_.boundary_nodes, bnd_nodes, mass_,
+			stiffness_viscosity, pressure_stiffness, dt, args["solver"]["linear"]);
 
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), discr_order);
 		for (int t = 1; t <= time_steps; ++t)

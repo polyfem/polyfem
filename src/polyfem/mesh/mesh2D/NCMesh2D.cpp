@@ -446,23 +446,11 @@ namespace polyfem
 			}
 		}
 
-		double line_weight(const Eigen::Matrix<double, 2, 2> &e, const InlineVector<double, 3> &v)
-		{
-			assert(v.size() == 2);
-			double w1 = (v(0) - e(0, 0)) / (e(1, 0) - e(0, 0));
-			double w2 = (v(1) - e(0, 1)) / (e(1, 1) - e(0, 1));
-			if (0 <= w1 && w1 <= 1)
-				return w1;
-			else
-				return w2;
-		}
-
 		void NCMesh2D::build_element_vertex_adjacency()
 		{
 			for (auto &vert : vertices)
 			{
 				vert.edge = -1;
-				vert.weight = -1;
 			}
 
 			Eigen::VectorXi vertexEdgeAdjacency;
@@ -496,15 +484,7 @@ namespace polyfem
 					if (vertexEdgeAdjacency[v_global] < 0)
 						continue;
 
-					auto &large_edge = edges[vertexEdgeAdjacency[v_global]];
-					auto &large_element = elements[large_edge.get_element()];
 					vertices[v_global].edge = vertexEdgeAdjacency[v_global];
-
-					int e_local = find(large_element.edges, vertices[v_global].edge);
-					Eigen::Matrix<double, 2, 2> edge;
-					edge.row(0) = vertices[large_element.vertices[e_local]].pos;
-					edge.row(1) = vertices[large_element.vertices[(e_local + 1) % 3]].pos;
-					vertices[v_global].weight = line_weight(edge, vertices[v_global].pos);
 				}
 			}
 		}
@@ -597,7 +577,7 @@ namespace polyfem
 
 			vertices.reserve(v_off + other.vertices.size());
 			for (const ncVert &v : other.vertices)
-				vertices.push_back(v); // edge/weight are rebuilt by prepare_mesh()
+				vertices.push_back(v); // edge is rebuilt by prepare_mesh()
 
 			edges.reserve(e_off + other.edges.size());
 			for (const ncBoundary &e : other.edges)

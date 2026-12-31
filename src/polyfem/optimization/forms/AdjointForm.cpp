@@ -168,14 +168,8 @@ namespace polyfem::solver
 		compute_partial_gradient_step(0, x, gradv);
 	}
 
-	Eigen::VectorXd StaticForm::compute_adjoint_rhs_step_prev(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const
-	{
-		return Eigen::MatrixXd::Zero(varform.primary_space().ndof(), 1);
-	}
-
 	Eigen::MatrixXd StaticForm::compute_adjoint_rhs(const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const
 	{
-		assert(!depends_on_step_prev());
 		Eigen::MatrixXd term = Eigen::MatrixXd::Zero(varform.primary_space().ndof(), diff_cache.size());
 		term.col(0) = compute_adjoint_rhs_step(0, x, varform, diff_cache);
 

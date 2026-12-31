@@ -36,7 +36,6 @@ namespace polyfem::assembler
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 
 		std::string name() const override { return "MooneyRivlin3ParamSymbolic"; }
-		bool allow_inversion() const override { return false; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 		bool compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
@@ -50,11 +49,6 @@ namespace polyfem::assembler
 		void compute_stress_grad_multiply_stress(const OptAssemblerData &data,
 												 Eigen::MatrixXd &stress,
 												 Eigen::MatrixXd &result) const override;
-
-		void compute_stress_grad_multiply_vect(const OptAssemblerData &data,
-											   const Eigen::MatrixXd &vect,
-											   Eigen::MatrixXd &stress,
-											   Eigen::MatrixXd &result) const override;
 
 	private:
 		GenericMatParam c1_;

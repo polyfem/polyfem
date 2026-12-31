@@ -22,7 +22,6 @@ namespace polyfem::assembler
 		bool is_time_dependent() const override { return params_.is_time_dependent(); }
 
 		std::string name() const override { return "IncompressibleLinearElasticity"; }
-		bool allow_inversion() const override { return true; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 	protected:

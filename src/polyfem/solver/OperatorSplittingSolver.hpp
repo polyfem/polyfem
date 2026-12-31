@@ -22,11 +22,6 @@ namespace polyfem
 		class OperatorSplittingSolver
 		{
 		public:
-			void initialize_grid(const mesh::Mesh &mesh,
-								 const std::vector<basis::ElementBases> &gbases,
-								 const std::vector<basis::ElementBases> &bases,
-								 const double &density_dx);
-
 			void initialize_mesh(const mesh::Mesh &mesh,
 								 const int shape, const int n_el,
 								 const std::vector<mesh::LocalBoundary> &local_boundary);
@@ -48,13 +43,11 @@ namespace polyfem
 			OperatorSplittingSolver(const mesh::Mesh &mesh,
 									const int shape, const int n_el,
 									const std::vector<mesh::LocalBoundary> &local_boundary,
-									const std::vector<int> &boundary_nodes_,
 									const std::vector<int> &pressure_boundary_nodes,
 									const std::vector<int> &bnd_nodes,
 									const StiffnessMatrix &mass,
 									const StiffnessMatrix &stiffness_viscosity,
 									const StiffnessMatrix &stiffness_velocity,
-									const StiffnessMatrix &mass_velocity,
 									const double &dt,
 									const json &params);
 
@@ -77,34 +70,15 @@ namespace polyfem
 							 Eigen::MatrixXd &local_pos,
 							 const Eigen::MatrixXd &sol);
 
-			void interpolator(const RowVectorNd &pos, double &val);
-
 		public:
 			void advection(const mesh::Mesh &mesh,
 						   const std::vector<basis::ElementBases> &gbases,
 						   const std::vector<basis::ElementBases> &bases,
 						   Eigen::MatrixXd &sol,
 						   const double dt,
-						   const Eigen::MatrixXd &local_pts,
-						   const int order = 1,
-						   const int RK = 1);
+						   const Eigen::MatrixXd &local_pts);
 
-			void advect_density_exact(const std::vector<basis::ElementBases> &gbases,
-									  const std::vector<basis::ElementBases> &bases,
-									  const std::shared_ptr<assembler::Problem> problem,
-									  const double t,
-									  const double dt,
-									  const int RK = 3);
-
-			void advect_density(const std::vector<basis::ElementBases> &gbases,
-								const std::vector<basis::ElementBases> &bases,
-								const Eigen::MatrixXd &sol,
-								const double dt,
-								const int RK = 3);
-
-			void advection_FLIP(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &gbases, const std::vector<basis::ElementBases> &bases, Eigen::MatrixXd &sol, const double dt, const Eigen::MatrixXd &local_pts, const int order = 1);
-
-			void advection_PIC(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &gbases, const std::vector<basis::ElementBases> &bases, Eigen::MatrixXd &sol, const double dt, const Eigen::MatrixXd &local_pts, const int order = 1);
+			void advection_FLIP(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &gbases, const std::vector<basis::ElementBases> &bases, Eigen::MatrixXd &sol, const double dt, const Eigen::MatrixXd &local_pts);
 
 			void solve_diffusion_1st(const StiffnessMatrix &mass, const std::vector<int> &bnd_nodes, Eigen::MatrixXd &sol);
 
@@ -122,8 +96,6 @@ namespace polyfem
 
 			void solve_pressure(const StiffnessMatrix &mixed_stiffness, const std::vector<int> &pressure_boundary_nodes, Eigen::MatrixXd &sol, Eigen::MatrixXd &pressure);
 
-			void projection(const StiffnessMatrix &velocity_mass, const StiffnessMatrix &mixed_stiffness, const std::vector<int> &boundary_nodes_, Eigen::MatrixXd &sol, const Eigen::MatrixXd &pressure);
-
 			void projection(int n_bases,
 							const std::vector<basis::ElementBases> &gbases,
 							const std::vector<basis::ElementBases> &bases,
@@ -132,22 +104,12 @@ namespace polyfem
 							Eigen::MatrixXd &pressure,
 							Eigen::MatrixXd &sol);
 
-			void initialize_density(const std::shared_ptr<assembler::Problem> &problem);
-
 			long search_cell(const std::vector<basis::ElementBases> &gbases, const RowVectorNd &pos, Eigen::MatrixXd &local_pts);
-
-			bool outside_quad(const std::vector<RowVectorNd> &vert, const RowVectorNd &pos);
-
-			void compute_gbase_val(const int elem_idx, const Eigen::MatrixXd &local_pos, Eigen::MatrixXd &pos);
-
-			void compute_gbase_jacobi(const int elem_idx, const Eigen::MatrixXd &local_pos, Eigen::MatrixXd &jacobi);
 
 			void calculate_local_pts(const basis::ElementBases &gbase,
 									 const int elem_idx,
 									 const RowVectorNd &pos,
 									 Eigen::MatrixXd &local_pos);
-
-			void save_density();
 
 			/// Uniformly distributed points of the reference element, the same in every run
 			Eigen::MatrixXd sample_reference_points(const int n);
@@ -177,16 +139,9 @@ namespace polyfem
 
 			std::unique_ptr<polysolve::linear::Solver> solver_diffusion;
 			std::unique_ptr<polysolve::linear::Solver> solver_projection;
-			std::unique_ptr<polysolve::linear::Solver> solver_mass;
 
 			StiffnessMatrix mat_diffusion;
 			StiffnessMatrix mat_projection;
-
-			Eigen::VectorXd density;
-			// Eigen::VectorXi density_cell_no;
-			// std::vector<ElementAssemblyValues> density_local_weights;
-			Eigen::Matrix<double, 1, Eigen::Dynamic, Eigen::RowMajor, 1, 3> grid_cell_num;
-			double resolution;
 		};
 	} // namespace solver
 } // namespace polyfem

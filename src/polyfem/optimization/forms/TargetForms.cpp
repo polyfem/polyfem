@@ -3,7 +3,6 @@
 #include <polyfem/varforms/diff/DifferentiableVarForm.hpp>
 #include <polyfem/Common.hpp>
 #include <polyfem/io/Evaluator.hpp>
-#include <polyfem/io/OBJWriter.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/Types.hpp>
 #include <polyfem/utils/MaybeParallelFor.hpp>
@@ -254,13 +253,6 @@ namespace polyfem::solver
 		for (int i = 0; i < t_or_uv_sampling.size(); ++i)
 			point_sampling.row(i) = curve.evaluate(t_or_uv_sampling(i));
 
-		{
-			Eigen::MatrixXi edges(samples - 1, 2);
-			edges.col(0) = Eigen::VectorXi::LinSpaced(samples - 1, 0, samples - 2);
-			edges.col(1) = Eigen::VectorXi::LinSpaced(samples - 1, 1, samples - 1);
-			io::OBJWriter::write(fmt::format("spline_target_{:d}.obj", rand() % 100), point_sampling, edges);
-		}
-
 		interpolation_fn = std::make_unique<LazyCubicInterpolator>(dim, delta_);
 	}
 
@@ -290,21 +282,6 @@ namespace polyfem::solver
 		for (int i = 0; i < t_or_uv_sampling.rows(); ++i)
 		{
 			point_sampling.row(i) = patch.evaluate(t_or_uv_sampling(i, 0), t_or_uv_sampling(i, 1));
-		}
-
-		{
-			Eigen::MatrixXi F(2 * ((samples - 1) * (samples - 1)), 3);
-			int f = 0;
-			for (int i = 0; i < samples - 1; ++i)
-				for (int j = 0; j < samples - 1; ++j)
-				{
-					Eigen::MatrixXi F_local(2, 3);
-					F_local << (i * samples + j), ((i + 1) * samples + j), (i * samples + j + 1),
-						(i * samples + j + 1), ((i + 1) * samples + j), ((i + 1) * samples + j + 1);
-					F.block(f, 0, 2, 3) = F_local;
-					f += 2;
-				}
-			io::OBJWriter::write(fmt::format("spline_target_{:d}.obj", rand() % 100), point_sampling, F);
 		}
 
 		interpolation_fn = std::make_unique<LazyCubicInterpolator>(dim, delta_);

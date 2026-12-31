@@ -153,28 +153,6 @@ namespace polyfem
 			return res;
 		}
 
-		void LinearElasticity::compute_stiffness_value(const double t,
-													   const assembler::ElementAssemblyValues &vals,
-													   const Eigen::MatrixXd &local_pts,
-													   const Eigen::MatrixXd &displacement,
-													   Eigen::MatrixXd &tensor) const
-		{
-			tensor.resize(local_pts.rows(), size() * size() * size() * size());
-			assert(displacement.cols() == 1);
-
-			for (long p = 0; p < local_pts.rows(); ++p)
-			{
-				double lambda, mu;
-				params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
-
-				for (int i = 0, idx = 0; i < size(); i++)
-					for (int j = 0; j < size(); j++)
-						for (int k = 0; k < size(); k++)
-							for (int l = 0; l < size(); l++)
-								tensor(p, idx++) = mu * delta(i, k) * delta(j, l) + mu * delta(i, l) * delta(j, k) + lambda * delta(i, j) * delta(k, l);
-			}
-		}
-
 		bool LinearElasticity::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
 													 const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 		{

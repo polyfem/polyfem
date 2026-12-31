@@ -110,31 +110,6 @@ namespace polyfem
 			}
 		}
 
-		void TwoSpheres::initial_density(const Eigen::MatrixXd &pts, Eigen::MatrixXd &val) const
-		{
-			val = Eigen::MatrixXd::Zero(pts.rows(), 1);
-			for (int i = 0; i < pts.rows(); ++i)
-			{
-				const double x = pts(i, 0);
-				const double y = pts(i, 1);
-
-				if (pts.cols() == 2)
-				{
-					const double r1 = sqrt((pts(i, 0) - 0.04) * (pts(i, 0) - 0.04) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2));
-					const double r2 = sqrt((pts(i, 0) - 0.16) * (pts(i, 0) - 0.16) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2));
-
-					val(i, 0) = bump(r1 * 70) + bump(r2 * 70);
-				}
-				else
-				{
-					const double r1 = sqrt((pts(i, 0) - 0.04) * (pts(i, 0) - 0.04) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2) + (pts(i, 2) - 0.2) * (pts(i, 2) - 0.2));
-					const double r2 = sqrt((pts(i, 0) - 0.16) * (pts(i, 0) - 0.16) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2) + (pts(i, 2) - 0.2) * (pts(i, 2) - 0.2));
-
-					val(i, 0) = bump(r1 * 70) + bump(r2 * 70);
-				}
-			}
-		}
-
 		DrivenCavity::DrivenCavity(const std::string &name)
 			: TimeDepentendStokesProblem(name)
 		{
@@ -1194,7 +1169,7 @@ namespace polyfem
 		}
 
 		TransientStokeProblemExact::TransientStokeProblemExact(const std::string &name)
-			: Problem(name), func_(0), viscosity_(1)
+			: Problem(name), viscosity_(1)
 		{
 		}
 
@@ -1208,11 +1183,6 @@ namespace polyfem
 			if (params.count("viscosity"))
 			{
 				viscosity_ = params["viscosity"];
-			}
-
-			if (params.find("func") != params.end())
-			{
-				func_ = params["func"];
 			}
 		}
 

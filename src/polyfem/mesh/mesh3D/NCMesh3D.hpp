@@ -493,9 +493,6 @@ namespace polyfem
 			std::vector<int> all_to_valid_faceMap, valid_to_all_faceMap;
 
 			std::vector<int> refineHistory;
-
-			// elementAdj(i, j) = 1 iff element i touches element j
-			Eigen::SparseMatrix<bool, Eigen::RowMajor> elementAdj;
 		};
 	} // namespace mesh
 } // namespace polyfem

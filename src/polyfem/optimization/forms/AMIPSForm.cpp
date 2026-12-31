@@ -18,69 +18,6 @@
 
 namespace polyfem::solver
 {
-	namespace
-	{
-		void scaled_jacobian(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, Eigen::VectorXd &quality)
-		{
-			const int dim = F.cols() - 1;
-
-			quality.setZero(F.rows());
-			if (dim == 2)
-			{
-				for (int i = 0; i < F.rows(); i++)
-				{
-					Eigen::RowVector3d e0;
-					e0(2) = 0;
-					e0.head(2) = V.row(F(i, 2)) - V.row(F(i, 1));
-					Eigen::RowVector3d e1;
-					e1(2) = 0;
-					e1.head(2) = V.row(F(i, 0)) - V.row(F(i, 2));
-					Eigen::RowVector3d e2;
-					e2(2) = 0;
-					e2.head(2) = V.row(F(i, 1)) - V.row(F(i, 0));
-
-					double l0 = e0.norm();
-					double l1 = e1.norm();
-					double l2 = e2.norm();
-
-					double A = 0.5 * (e0.cross(e1)).norm();
-					double Lmax = std::max(l0 * l1, std::max(l1 * l2, l0 * l2));
-
-					quality(i) = 2 * A * (2 / sqrt(3)) / Lmax;
-				}
-			}
-			else
-			{
-				for (int i = 0; i < F.rows(); i++)
-				{
-					Eigen::RowVector3d e0 = V.row(F(i, 1)) - V.row(F(i, 0));
-					Eigen::RowVector3d e1 = V.row(F(i, 2)) - V.row(F(i, 1));
-					Eigen::RowVector3d e2 = V.row(F(i, 0)) - V.row(F(i, 2));
-					Eigen::RowVector3d e3 = V.row(F(i, 3)) - V.row(F(i, 0));
-					Eigen::RowVector3d e4 = V.row(F(i, 3)) - V.row(F(i, 1));
-					Eigen::RowVector3d e5 = V.row(F(i, 3)) - V.row(F(i, 2));
-
-					double l0 = e0.norm();
-					double l1 = e1.norm();
-					double l2 = e2.norm();
-					double l3 = e3.norm();
-					double l4 = e4.norm();
-					double l5 = e5.norm();
-
-					double J = std::abs((e0.cross(e3)).dot(e2));
-
-					double a1 = l0 * l2 * l3;
-					double a2 = l0 * l1 * l4;
-					double a3 = l1 * l2 * l5;
-					double a4 = l3 * l4 * l5;
-
-					double a = std::max({a1, a2, a3, a4, J});
-					quality(i) = J * sqrt(2) / a;
-				}
-			}
-		}
-	} // namespace
-
 	double MinJacobianForm::value_unweighted(const Eigen::VectorXd &x) const
 	{
 		const bool is_volume = varform_->get_mesh().is_volume();

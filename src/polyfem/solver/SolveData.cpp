@@ -409,13 +409,7 @@ namespace polyfem::solver
 					const Eigen::MatrixXd Ain = file.read_matrix(child("A"));
 					utils::scatter_matrix(ndof, dim, Ain, bin, local2global, A, b);
 					if (file.exists(child("A_proj")))
-					{
-						if (!file.exists(child("b_proj")))
-							log_and_throw_error("Missing b_proj in hard constraint resource");
-						utils::scatter_matrix_col(
-							ndof, dim, file.read_matrix(child("A_proj")), file.read_matrix(child("b_proj")),
-							local2global, A_proj, b_proj);
-					}
+						log_and_throw_error("A dense A_proj is not supported in a hard constraint resource, store A as A_triplets and A_proj as A_proj_triplets");
 				}
 				else
 				{

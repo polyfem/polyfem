@@ -25,12 +25,6 @@ namespace polyfem::assembler
 		// rhs for fabbricated solution, compute with automatic sympy code
 		VectorNd compute_rhs(const AutodiffHessianPt &pt) const override;
 
-		void compute_stiffness_value(const double t,
-									 const assembler::ElementAssemblyValues &vals,
-									 const Eigen::MatrixXd &local_pts,
-									 const Eigen::MatrixXd &displacement,
-									 Eigen::MatrixXd &tensor) const override;
-
 		void compute_stress_grad_multiply_mat(const OptAssemblerData &data,
 											  const Eigen::MatrixXd &mat,
 											  Eigen::MatrixXd &stress,
@@ -39,11 +33,6 @@ namespace polyfem::assembler
 		void compute_stress_grad_multiply_stress(const OptAssemblerData &data,
 												 Eigen::MatrixXd &stress,
 												 Eigen::MatrixXd &result) const override;
-
-		void compute_stress_grad_multiply_vect(const OptAssemblerData &data,
-											   const Eigen::MatrixXd &vect,
-											   Eigen::MatrixXd &stress,
-											   Eigen::MatrixXd &result) const override;
 
 		void compute_dstress_dmu_dlambda(const OptAssemblerData &data,
 										 Eigen::MatrixXd &dstress_dmu,
@@ -62,7 +51,6 @@ namespace polyfem::assembler
 		}
 
 		std::string name() const override { return "NeoHookean"; }
-		bool allow_inversion() const override { return false; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 		template <typename T>

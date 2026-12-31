@@ -38,15 +38,12 @@ set(SOURCES
 	MaybeParallelFor.tpp
 	par_for.cpp
 	par_for.hpp
-	raster.cpp
-	raster.hpp
 	RBFInterpolation.cpp
 	RBFInterpolation.hpp
 	RefElementSampler.cpp
 	RefElementSampler.hpp
 	BSplineParametrization.cpp
 	BSplineParametrization.hpp
-	CubicHermiteSplineParametrization.hpp
 	Selection.cpp
 	Selection.hpp
 	StringUtils.cpp

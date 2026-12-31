@@ -304,14 +304,6 @@ namespace polyfem::solver
 			return false;
 
 		return true;
-
-		// Check the scalar field in the output does not contain NANs.
-		// WARNING: Does not work because the energy is not evaluated at the same quadrature points.
-		//          This causes small step lengths in the LS.
-		// TVector x1_full;
-		// reduced_to_full(x1, x1_full);
-		// return state_.check_scalar_value(x1_full, true, false);
-		// return true;
 	}
 
 	void ElasticForm::post_step(const polysolve::nonlinear::PostStepData &data)

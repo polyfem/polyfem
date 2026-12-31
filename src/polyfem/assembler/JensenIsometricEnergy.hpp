@@ -35,8 +35,6 @@ namespace polyfem::assembler
 		/// weight, normalized, and barrier (0 for "log", 1 for "inverse").
 		std::map<std::string, ParamFunc> parameters() const override;
 
-		bool allow_inversion() const override { return false; }
-
 		Barrier barrier() const { return barrier_; }
 
 		/// Value of |F|^2 + h(det F) at the rotations (its minimum).

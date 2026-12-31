@@ -69,8 +69,6 @@ namespace polyfem
 				int edge = -1; // only used if the vertex is on the interior of an edge
 				int face = -1; // only 3d, only used if the vertex is on the interior of an face
 
-				double weight = -1.; // only 2d, the local position of this vertex on the edge
-
 				int n_elem = 0; // number of valid elements that share this vertex
 			};
 
@@ -379,7 +377,7 @@ namespace polyfem
 			// call traverse_edge() for every interface, and store everything needed
 			void build_edge_follower_chain();
 
-			// assign ncElement2D.leader_edges and ncVertex2D.weight
+			// assign ncVert.edge of the hanging vertices
 			void build_element_vertex_adjacency();
 
 			// edges are created if not exist
@@ -413,9 +411,6 @@ namespace polyfem
 			std::vector<int> all_to_valid_edgeMap, valid_to_all_edgeMap;
 
 			std::vector<int> refineHistory;
-
-			// elementAdj(i, j) = 1 iff element i touches element j
-			Eigen::SparseMatrix<bool, Eigen::RowMajor> elementAdj;
 		};
 	} // namespace mesh
 } // namespace polyfem

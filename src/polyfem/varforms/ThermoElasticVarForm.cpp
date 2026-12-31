@@ -28,6 +28,8 @@
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
 
+#include <polyfem/varforms/VarFormUtils.hpp>
+
 #include <igl/Timer.h>
 
 #include <polysolve/linear/Solver.hpp>
@@ -70,35 +72,6 @@ namespace polyfem::varform
 
 	namespace
 	{
-		json first_material(const json &materials)
-		{
-			return materials.is_array() ? materials.front() : materials;
-		}
-
-		void disable_newton_psd_projection(json &solver_params)
-		{
-			const auto disable_for_newton = [](json &params) {
-				if (!params.contains("Newton") || params["Newton"].is_null())
-					params["Newton"] = json::object();
-				params["Newton"]["use_psd_projection"] = false;
-			};
-
-			if (solver_params.contains("solver") && solver_params["solver"].is_array())
-			{
-				for (json &strategy : solver_params["solver"])
-				{
-					const std::string type = strategy.value("type", "");
-					if (type == "Newton" || type == "SparseNewton" || type == "sparse_newton"
-						|| type == "DenseNewton" || type == "dense_newton")
-						disable_for_newton(strategy);
-				}
-			}
-			else
-			{
-				disable_for_newton(solver_params);
-			}
-		}
-
 		void assert_same_space_ids(
 			const json &materials,
 			const int displacement_space_id,
@@ -132,56 +105,20 @@ namespace polyfem::varform
 			return elastic_material;
 		}
 
-		json solver_params_for_residual_mode(const json &solver_params, const bool is_residual)
-		{
-			json params = solver_params;
-			if (is_residual)
-			{
-				disable_newton_psd_projection(params);
-				// The residual is not the gradient of the value of the problem, so the line search only compares its norms.
-				params["line_search"]["method"] = "ResidualBacktracking";
-			}
-			return params;
-		}
-
 		std::string elastic_formulation_from_thermo_materials(const json &materials)
 		{
 			std::string formulation;
 			for (const json &material : utils::json_as_array(materials))
 			{
-				const json elastic_material = elastic_material_from_thermo_material(material);
-				const std::string type = elastic_material["type"];
-				if (formulation.empty())
-					formulation = type;
-				else if (formulation != type)
-					formulation = "MultiModels";
+				const std::string type = elastic_material_from_thermo_material(material)["type"];
+				if (!formulation.empty() && formulation != type)
+					log_and_throw_error(
+						"ThermoElasticity requires all elastic_material entries to have the same type, got '{}' and '{}'.",
+						formulation, type);
+				formulation = type;
 			}
 
 			return formulation;
-		}
-
-		StiffnessMatrix block_diag(const StiffnessMatrix &a, const StiffnessMatrix &b)
-		{
-			std::vector<Eigen::Triplet<double>> entries;
-			entries.reserve(a.nonZeros() + b.nonZeros());
-
-			for (int k = 0; k < a.outerSize(); ++k)
-				for (StiffnessMatrix::InnerIterator it(a, k); it; ++it)
-					entries.emplace_back(it.row(), it.col(), it.value());
-
-			for (int k = 0; k < b.outerSize(); ++k)
-				for (StiffnessMatrix::InnerIterator it(b, k); it; ++it)
-					entries.emplace_back(a.rows() + it.row(), a.cols() + it.col(), it.value());
-
-			StiffnessMatrix out(a.rows() + b.rows(), a.cols() + b.cols());
-			out.setFromTriplets(entries.begin(), entries.end());
-			out.makeCompressed();
-			return out;
-		}
-
-		StiffnessMatrix identity_mass(const int size)
-		{
-			return utils::sparse_identity(size, size);
 		}
 
 	} // namespace
@@ -278,7 +215,7 @@ namespace polyfem::varform
 
 	void ThermoElasticVarForm::read_material_space_ids(const json &args)
 	{
-		const json material = first_material(args.at("materials"));
+		const json material = internal::first_material(args.at("materials"));
 		displacement_space_id_ = material.at("displacement_space_id").get<int>();
 		temperature_space_id_ = material.at("temperature_space_id").get<int>();
 		if (displacement_space_id_ == temperature_space_id_)
@@ -664,9 +601,9 @@ namespace polyfem::varform
 			temperature_mass_ = utils::lump_matrix(temperature_mass_);
 		}
 
-		stacked_lumped_mass_ = block_diag(
-			pure_mass_.size() > 0 ? pure_mass_ : identity_mass(displacement_ndof()),
-			temperature_pure_mass_.size() > 0 ? temperature_pure_mass_ : identity_mass(temperature_ndof()));
+		stacked_lumped_mass_ = internal::block_diag(
+			pure_mass_.size() > 0 ? pure_mass_ : internal::identity_mass(displacement_ndof()),
+			temperature_pure_mass_.size() > 0 ? temperature_pure_mass_ : internal::identity_mass(temperature_ndof()));
 
 		timer.stop();
 		timings.assembling_mass_mat_time = timer.getElapsedTime();
@@ -874,8 +811,8 @@ namespace polyfem::varform
 		assert(solve_data_.nl_problem != nullptr && "Thermoelastic forms must initialize the nonlinear problem before solving");
 		solver::NLProblem &nl_problem = *solve_data_.nl_problem;
 
-		const json nonlinear_params = solver_params_for_residual_mode(args["solver"]["nonlinear"], nl_problem.is_residual());
-		const json al_nonlinear_params = solver_params_for_residual_mode(args["solver"]["augmented_lagrangian"]["nonlinear"], nl_problem.is_residual());
+		const json nonlinear_params = internal::solver_params_for_residual_mode(args["solver"]["nonlinear"], nl_problem.is_residual());
+		const json al_nonlinear_params = internal::solver_params_for_residual_mode(args["solver"]["augmented_lagrangian"]["nonlinear"], nl_problem.is_residual());
 
 		if (nl_problem.uses_lagging())
 			nl_problem.init_lagging(solution);
@@ -980,7 +917,7 @@ namespace polyfem::varform
 			forms, solve_data_.al_form,
 			polysolve::linear::Solver::create(args["solver"]["linear"], logger()),
 			characteristic_length, characteristic_force_density,
-			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : identity_mass(total_ndof()),
+			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : internal::identity_mass(total_ndof()),
 			mesh_->dimension(),
 			/*is_residual=*/true); // the one-way coupled system is not the gradient of an energy
 		solve_data_.nl_problem->init(sol);

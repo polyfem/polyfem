@@ -19,15 +19,6 @@ namespace polyfem::solver
 		using typename FullNLProblem::THessian;
 		using typename FullNLProblem::TVector;
 
-	protected:
-		NLProblem(
-			const int full_size,
-			const std::vector<std::shared_ptr<Form>> &forms,
-			const std::vector<std::shared_ptr<AugmentedLagrangianForm>> &penalty_forms,
-			const std::shared_ptr<polysolve::linear::Solver> &solver,
-			const bool is_residual = false);
-
-	public:
 		NLProblem(const int full_size,
 				  const double t,
 				  const std::vector<std::shared_ptr<Form>> &forms,

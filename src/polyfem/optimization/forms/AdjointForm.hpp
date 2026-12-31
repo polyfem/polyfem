@@ -75,15 +75,10 @@ namespace polyfem::solver
 		double value_unweighted(const Eigen::VectorXd &x) const final override;
 
 		virtual Eigen::VectorXd compute_adjoint_rhs_step(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const = 0;
-		virtual Eigen::VectorXd compute_adjoint_rhs_step_prev(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const;
 		virtual void compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const = 0;
 		virtual double value_unweighted_step(const int time_step, const Eigen::VectorXd &x) const = 0;
 		virtual void solution_changed(const Eigen::VectorXd &new_x) final override;
 		virtual void solution_changed_step(const int time_step, const Eigen::VectorXd &new_x) {}
-		virtual bool depends_on_step_prev() const final { return depends_on_step_prev_; }
-
-	protected:
-		bool depends_on_step_prev_ = false;
 	};
 
 	/// Objective component G_ij, used to penalize macroscopic shear or lateral expansion.

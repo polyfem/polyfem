@@ -252,59 +252,6 @@ namespace polyfem::utils
 		return mat_;
 	}
 
-	std::shared_ptr<MatrixCache> SparseMatrixCache::operator+(const MatrixCache &a) const
-	{
-		assert(&a == &dynamic_cast<const SparseMatrixCache &>(a));
-		return *this + dynamic_cast<const SparseMatrixCache &>(a);
-	}
-
-	std::shared_ptr<MatrixCache> SparseMatrixCache::operator+(const SparseMatrixCache &a) const
-	{
-		std::shared_ptr<SparseMatrixCache> out = std::make_shared<SparseMatrixCache>(a);
-
-		if (a.mapping().empty() || mapping().empty())
-		{
-			out->mat_ = a.mat_ + mat_;
-			const size_t this_e_size = second_cache_entries_.size();
-			const size_t a_e_size = a.second_cache_entries_.size();
-
-			out->second_cache_entries_.resize(std::max(this_e_size, a_e_size));
-			for (int e = 0; e < std::min(this_e_size, a_e_size); ++e)
-			{
-				assert(second_cache_entries_[e].size() == 0 || a.second_cache_entries_[e].size() == 0);
-				out->second_cache_entries_[e].insert(out->second_cache_entries_[e].end(), second_cache_entries_[e].begin(), second_cache_entries_[e].end());
-				out->second_cache_entries_[e].insert(out->second_cache_entries_[e].end(), a.second_cache_entries_[e].begin(), a.second_cache_entries_[e].end());
-			}
-
-			for (int e = std::min(this_e_size, a_e_size); e < std::max(this_e_size, a_e_size); ++e)
-			{
-				if (second_cache_entries_.size() < e)
-					out->second_cache_entries_[e].insert(out->second_cache_entries_[e].end(), second_cache_entries_[e].begin(), second_cache_entries_[e].end());
-				else
-					out->second_cache_entries_[e].insert(out->second_cache_entries_[e].end(), a.second_cache_entries_[e].begin(), a.second_cache_entries_[e].end());
-			}
-		}
-		else
-		{
-			const auto &outer_index = main_cache()->outer_index_;
-			const auto &inner_index = main_cache()->inner_index_;
-			const auto &aouter_index = a.main_cache()->outer_index_;
-			const auto &ainner_index = a.main_cache()->inner_index_;
-			assert(ainner_index.size() == inner_index.size());
-			assert(aouter_index.size() == outer_index.size());
-			assert(a.values_.size() == values_.size());
-
-			maybe_parallel_for(a.values_.size(), [&](int start, int end, int thread_id) {
-				for (int i = start; i < end; ++i)
-				{
-					out->values_[i] = a.values_[i] + values_[i];
-				}
-			});
-		}
-
-		return out;
-	}
-
 	void SparseMatrixCache::operator+=(const MatrixCache &o)
 	{
 		assert(&o == &dynamic_cast<const SparseMatrixCache &>(o));
@@ -403,18 +350,6 @@ namespace polyfem::utils
 	polyfem::StiffnessMatrix DenseMatrixCache::get_matrix(const bool compute_mapping)
 	{
 		return mat_.sparseView();
-	}
-
-	std::shared_ptr<MatrixCache> DenseMatrixCache::operator+(const MatrixCache &a) const
-	{
-		return *this + dynamic_cast<const DenseMatrixCache &>(a);
-	}
-
-	std::shared_ptr<MatrixCache> DenseMatrixCache::operator+(const DenseMatrixCache &a) const
-	{
-		std::shared_ptr<DenseMatrixCache> out = std::make_shared<DenseMatrixCache>(a);
-		out->mat_ += mat_;
-		return out;
 	}
 
 	void DenseMatrixCache::operator+=(const MatrixCache &o)

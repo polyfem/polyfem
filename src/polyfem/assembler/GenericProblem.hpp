@@ -157,7 +157,6 @@ namespace polyfem
 			std::array<utils::ExpressionValue, 3> exact_;
 			std::array<utils::ExpressionValue, 9> exact_grad_;
 
-			std::map<int, TensorBCValue> nodal_dirichlet_;
 			std::map<int, std::map<int, TensorBCValue>> nodal_neumann_; ///< by selection id and FE space
 			std::vector<NodalValues> nodal_dirichlet_mat_;
 			std::vector<NodalValues> nodal_neumann_mat_;
@@ -211,7 +210,6 @@ namespace polyfem
 			std::vector<ScalarBCValue> dirichlet_;
 			std::vector<ScalarInitialValue> initial_solution_;
 
-			std::map<int, ScalarBCValue> nodal_dirichlet_;
 			std::map<int, std::map<int, ScalarBCValue>> nodal_neumann_; ///< by selection id and FE space
 			std::vector<NodalValues> nodal_dirichlet_mat_;
 			std::vector<NodalValues> nodal_neumann_mat_;

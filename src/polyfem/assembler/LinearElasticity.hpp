@@ -37,12 +37,6 @@ namespace polyfem::assembler
 		// pt is the evaluation of the solution at a point
 		VectorNd compute_rhs(const AutodiffHessianPt &pt) const override;
 
-		void compute_stiffness_value(const double t,
-									 const assembler::ElementAssemblyValues &vals,
-									 const Eigen::MatrixXd &local_pts,
-									 const Eigen::MatrixXd &displacement,
-									 Eigen::MatrixXd &tensor) const override;
-
 		void compute_stress_grad_multiply_mat(const OptAssemblerData &data,
 											  const Eigen::MatrixXd &mat,
 											  Eigen::MatrixXd &stress,
@@ -73,7 +67,6 @@ namespace polyfem::assembler
 		bool is_time_dependent() const override { return params_.is_time_dependent(); }
 
 		std::string name() const override { return "LinearElasticity"; }
-		bool allow_inversion() const override { return true; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 		bool compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
