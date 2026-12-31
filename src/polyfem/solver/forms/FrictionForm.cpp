@@ -103,6 +103,7 @@ namespace polyfem::solver
 			// would silently downgrade OGC to IPC here.
 			collision_set.set_collision_set_type(barrier_contact->collision_set().collision_set_type());
 
+			collision_set.set_skip_obstacles(barrier_contact->collision_set().skip_obstacles());
 			collision_set.set_enable_shape_derivatives(barrier_contact->enable_shape_derivatives());
 			collision_set.build(
 				collision_mesh_, displaced_surface, barrier_contact->dhat(), /*dmin=*/0, broad_phase.get());

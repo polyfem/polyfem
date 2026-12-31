@@ -15,6 +15,18 @@
 
 namespace polyfem::io
 {
+	namespace
+	{
+		/// Close a file and check that everything was written, e.g. that the disk is not full.
+		bool close_output(std::ofstream &out, const std::string &path)
+		{
+			out.close();
+			if (!out)
+				logger().error("Failed to write to file: {}", path);
+			return bool(out);
+		}
+	} // namespace
+
 	template <typename T>
 	bool read_matrix(const std::string &path, Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> &mat)
 	{
@@ -56,7 +68,7 @@ namespace polyfem::io
 		}
 		else
 		{
-			logger().warn("Uknown output matrix format (\"{}\"). Using ASCII format.");
+			logger().warn("Unknown output matrix format (\"{}\"). Using ASCII format.", extension);
 			return write_matrix_ascii(path, mat);
 		}
 	}
@@ -144,11 +156,10 @@ namespace polyfem::io
 			return false;
 		}
 
-		out.precision(15);
+		out.precision(std::numeric_limits<typename Mat::Scalar>::max_digits10);
 		out << mat;
-		out.close();
 
-		return true;
+		return close_output(out, path);
 	}
 
 	template <typename T>
@@ -206,9 +217,8 @@ namespace polyfem::io
 		out.write((const char *)(&rows), sizeof(Index));
 		out.write((const char *)(&cols), sizeof(Index));
 		out.write((const char *)mat.data(), rows * cols * sizeof(Scalar));
-		out.close();
 
-		return true;
+		return close_output(out, path);
 	}
 
 	bool write_sparse_matrix_csv(const std::string &path, const Eigen::SparseMatrix<double> &mat)
@@ -236,33 +246,8 @@ namespace polyfem::io
 					<< it.value() << "\n";
 			}
 		}
-		csv.close();
 
-		return true;
-	}
-
-	template <typename T>
-	bool import_matrix(
-		const std::string &path, const json &import, Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> &mat)
-	{
-		bool success;
-		if (import.contains("offset"))
-		{
-			const int offset = import["offset"];
-
-			Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> tmp;
-			success = read_matrix(path, tmp);
-			if (success)
-			{
-				assert(mat.rows() >= offset && mat.cols() >= 1);
-				mat.block(0, 0, offset, 1) = tmp.block(0, 0, offset, 1);
-			}
-		}
-		else
-		{
-			success = read_matrix(path, mat);
-		}
-		return success;
+		return close_output(csv, path);
 	}
 
 	// template instantiation
@@ -300,8 +285,5 @@ namespace polyfem::io
 	template bool write_matrix_binary<Eigen::MatrixXf>(const std::string &, const Eigen::MatrixXf &);
 	template bool write_matrix_binary<Eigen::VectorXd>(const std::string &, const Eigen::VectorXd &);
 	template bool write_matrix_binary<Eigen::VectorXf>(const std::string &, const Eigen::VectorXf &);
-
-	template bool import_matrix<int>(const std::string &path, const json &import, Eigen::MatrixXi &mat);
-	template bool import_matrix<double>(const std::string &path, const json &import, Eigen::MatrixXd &mat);
 
 } // namespace polyfem::io

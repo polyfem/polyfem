@@ -75,6 +75,9 @@ namespace polyfem::solver
 
 			if (args["power"] > 0)
 				in_power_ = args["power"];
+
+			if (varform_->primary_assembler().name() == "Electrostatics" && in_power_ != 2)
+				log_and_throw_adjoint_error("[{}] Only \"power\": 2 is supported for Electrostatics!", name());
 		}
 
 		std::string name() const override { return "stress_norm"; }
@@ -85,7 +88,7 @@ namespace polyfem::solver
 		IntegrableFunctional get_integral_functional() const override;
 
 	private:
-		int in_power_ = 2;
+		double in_power_ = 2;
 	};
 
 	class DirichletEnergyForm : public SpatialIntegralForm
@@ -190,6 +193,8 @@ namespace polyfem::solver
 			auto tmp_ids = args["volume_selection"].get<std::vector<int>>();
 			ids_ = std::set(tmp_ids.begin(), tmp_ids.end());
 		}
+
+		std::string name() const override { return "kinetic"; }
 
 	protected:
 		IntegrableFunctional get_integral_functional() const override;

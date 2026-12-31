@@ -4,12 +4,14 @@
 #include <polyfem/assembler/ViscousDamping.hpp>
 #include <polyfem/optimization/AdjointTools.hpp>
 #include <polyfem/optimization/VarFormDiff.hpp>
+#include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
 
 #include <Eigen/Core>
 
 #include <cassert>
 #include <string>
+#include <vector>
 
 namespace polyfem::solver
 {
@@ -110,14 +112,13 @@ namespace polyfem::solver
 	Eigen::VectorXd DampingVariableToSimulation::inverse_eval() const
 	{
 		Eigen::VectorXd y(para_out_dof());
-		json material = varforms_[0]->get_args()["materials"];
-		if (material.is_array())
-		{
-			material = material[0];
-		}
+		const std::vector<json> materials = utils::json_as_array(varforms_[0]->get_args()["materials"]);
+		// Not every material has damping parameters in the specification, those have no damping until the variable sets it.
+		y << materials[0].value("psi", 0.), materials[0].value("phi", 0.);
+		for (const json &material : materials)
+			if (material.value("psi", 0.) != y(0) || material.value("phi", 0.) != y(1))
+				log_and_throw_adjoint_error("The {} variable sets the same psi and phi in all materials, but their values in the simulation differ. Give the initial values of the parameters.", name());
 
-		y(0) = material["psi"].get<double>();
-		y(1) = material["phi"].get<double>();
 		return parametrization_.inverse_eval(y);
 	}
 

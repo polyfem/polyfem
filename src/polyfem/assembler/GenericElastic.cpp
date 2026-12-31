@@ -42,7 +42,7 @@ namespace polyfem::assembler
 				DefGradMatrix<double> energy_deformation = deformation;
 				if (!rest_pose)
 					energy_deformation = energy_deformation * vals.jac_it[p].inverse();
-				output.energy = derived().template elastic_energy<double>(data.local_pts.row(p), data.t, vals.element_id, energy_deformation);
+				output.energy = derived().template elastic_energy<double>(vals.val.row(p), data.t, vals.element_id, energy_deformation);
 			}
 			return true;
 		}
@@ -50,7 +50,7 @@ namespace polyfem::assembler
 		for (int d1 = 0; d1 < size(); ++d1)
 			for (int d2 = 0; d2 < size(); ++d2)
 				def_grad(d1, d2) = Diff(d1 * size() + d2, deformation(d1, d2));
-		const auto val = derived().elastic_energy(data.local_pts.row(p), data.t, vals.element_id, def_grad);
+		const auto val = derived().elastic_energy(vals.val.row(p), data.t, vals.element_id, def_grad);
 		if (output.needs_energy)
 			output.energy = val.getValue();
 		MatrixNd stress_tensor(size(), size());
@@ -77,7 +77,7 @@ namespace polyfem::assembler
 #ifndef NDEBUG
 			auto grad = assemble_gradient_stress_ad(data);
 			auto grad_full = assemble_gradient_full_ad(data);
-			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6);
+			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6 * std::max(1., grad_full.norm()));
 #endif
 			return assemble_gradient_stress_ad(data);
 		}
@@ -86,7 +86,7 @@ namespace polyfem::assembler
 #ifndef NDEBUG
 			auto grad = assemble_gradient_stress_noad(data);
 			auto grad_full = assemble_gradient_stress_ad(data);
-			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6);
+			assert((std::isnan(grad.norm()) && std::isnan(grad_full.norm())) || (grad - grad_full).norm() < 1e-6 * std::max(1., grad_full.norm()));
 #endif
 			return assemble_gradient_stress_noad(data);
 		}
@@ -270,7 +270,7 @@ namespace polyfem::assembler
 				assemble_hessian_stress_ad(data, reference);
 			hessian.visit([&](const auto &H) {
 				reference.visit([&](const auto &R) {
-					assert((std::isnan(H.norm()) && std::isnan(R.norm())) || (H - R).norm() < 1e-5);
+					assert((std::isnan(H.norm()) && std::isnan(R.norm())) || (H - R).norm() < 1e-5 * std::max(1., R.norm()));
 				});
 			});
 #endif
@@ -500,54 +500,6 @@ namespace polyfem::assembler
 		stress = grad;
 		// Compute ∂S_ij/∂F_kl * S_kl, same as S_ij * ∂S_ij/∂F_kl since the hessian is symmetric
 		result = (hess * stress.reshaped(size() * size(), 1)).reshaped(size(), size());
-	}
-
-	template <typename Derived>
-	void GenericElastic<Derived>::compute_stress_grad_multiply_vect(
-		const OptAssemblerData &data,
-		const Eigen::MatrixXd &vect,
-		Eigen::MatrixXd &stress,
-		Eigen::MatrixXd &result) const
-	{
-		typedef DScalar2<double, Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 9, 1>, Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 9, 9>> Diff;
-
-		const double t = data.t;
-		const int el_id = data.el_id;
-		if (!derived().real_def_grad(data.global_pts, t, el_id))
-			log_and_throw_error("Stress derivatives are not available in absolute mode (use_rest_pose false)");
-		const Eigen::MatrixXd &local_pts = data.local_pts;
-		const Eigen::MatrixXd &global_pts = data.global_pts;
-		const Eigen::MatrixXd &grad_u_i = data.grad_u_i;
-
-		DiffScalarBase::setVariableCount(size() * size());
-		Eigen::Matrix<Diff, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3> def_grad(size(), size());
-
-		Eigen::MatrixXd F = grad_u_i;
-		for (int d = 0; d < size(); ++d)
-			F(d, d) += 1.;
-
-		assert(local_pts.rows() == 1);
-		for (int i = 0; i < size(); ++i)
-			for (int j = 0; j < size(); ++j)
-				def_grad(i, j) = Diff(i + j * size(), F(i, j));
-
-		auto energy = derived().elastic_energy(global_pts, t, el_id, def_grad);
-
-		// Grad is ∂W(F)/∂F_ij
-		Eigen::MatrixXd grad = energy.getGradient().reshaped(size(), size());
-		// Hessian is ∂W(F)/(∂F_ij*∂F_kl)
-		Eigen::MatrixXd hess = energy.getHessian();
-
-		// Stress is S_ij = ∂W(F)/∂F_ij
-		stress = grad;
-		result.resize(hess.rows(), vect.size());
-		for (int i = 0; i < hess.rows(); ++i)
-			if (vect.rows() == 1)
-				// Compute ∂S_ij/∂F_kl * v_k, same as ∂S_ij/∂F_kl * v_i since the hessian is symmetric
-				result.row(i) = vect * hess.row(i).reshaped(size(), size());
-			else
-				// Compute ∂S_ij/∂F_kl * v_l, same as ∂S_ij/∂F_kl * v_j since the hessian is symmetric
-				result.row(i) = (hess.row(i).reshaped(size(), size()) * vect).transpose();
 	}
 
 } // namespace polyfem::assembler

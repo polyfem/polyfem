@@ -93,7 +93,7 @@
             "id",
             "rho"
         ],
-        "doc": "Two-mesh ALE Navier-Stokes material with an independently assembled physical solid."
+        "doc": "Two-mesh ALE Navier-Stokes material with an independently assembled physical solid. To stabilize the pressure, its mean over the fluid is always zero, also when the fluid has an open boundary: the reported pressure is the one relative to this mean, and only pressure differences can be compared with a computation without the solid. As in the other fluids, the viscous stress is the viscosity times the velocity gradient $\\nabla v$, not the symmetric $\\nabla v + \\nabla v^T$; the traction on the solid is computed with it."
     },
     {
         "pointer": "/",
@@ -109,7 +109,7 @@
             "id",
             "rho"
         ],
-        "doc": "Material Parameters including ID, viscosity, density ($\\rho$)"
+        "doc": "Material Parameters including ID, viscosity, density ($\\rho$) of an incompressible fluid that is solved with operator splitting. The density must be constant. Boundaries without a condition on the velocity are open, there the pressure is zero; tractions are not supported."
     },
     {
         "pointer": "/",
@@ -219,7 +219,7 @@
             "heat_capacity",
             "conductivity"
         ],
-        "doc": "Thermoelastic mixed material. The displacement block currently reuses the nested elastic_material and the temperature block uses a scalar Laplacian."
+        "doc": "Thermoelastic mixed material. The displacement block currently reuses the nested elastic_material and the temperature block uses a scalar Laplacian. The coupling is one-way: the temperature changes the stress through the thermal expansion, the deformation does not change the temperature."
     },
     {
         "pointer": "/",
@@ -244,7 +244,7 @@
         "pointer": "/viscosity",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Fuild's viscosity"
+        "doc": "Dynamic viscosity of the fluid"
     },
     {
         "pointer": "/velocity_space_id",

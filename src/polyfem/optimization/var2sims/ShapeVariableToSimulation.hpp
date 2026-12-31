@@ -41,6 +41,7 @@ namespace polyfem::solver
 		Eigen::VectorXd inverse_eval() const override;
 		Eigen::VectorXd apply_parametrization_jacobian(const Eigen::VectorXd &term, const Eigen::VectorXd &x) const override;
 		const Eigen::VectorXi &active_geometry_nodes() const { return active_geom_nodes_; }
+		const Eigen::VectorXi &active_dimensions() const { return active_dimensions_; }
 
 	private:
 		int dim_;

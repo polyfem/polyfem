@@ -38,6 +38,12 @@ namespace polyfem
 			}
 			return (std::find(selection.begin(), selection.end(), id) != selection.end());
 		}
+
+		/// Number of vertices of an edge (2D) or a face (3D)
+		int n_boundary_element_vertices(const mesh::Mesh &mesh, const int primitive_id)
+		{
+			return mesh.is_volume() ? mesh.n_face_vertices(primitive_id) : 2;
+		}
 	} // namespace
 
 	Eigen::VectorXi select_interior_nodes(
@@ -55,9 +61,8 @@ namespace polyfem
 				continue;
 			}
 
-			for (int i = 0; i < mesh->dimension() + 1; ++i)
+			for (const int vid : mesh->element_vertices(e))
 			{
-				const int vid = mesh->element_vertex(e, i);
 				if (!mesh->is_boundary_vertex(vid))
 				{
 					node_ids.insert(vid);
@@ -89,7 +94,7 @@ namespace polyfem
 					continue;
 				}
 
-				for (int n = 0; n < mesh->dimension(); ++n)
+				for (int n = 0; n < n_boundary_element_vertices(*mesh, primitive_global_id); ++n)
 				{
 					node_ids.insert(mesh->boundary_element_vertex(primitive_global_id, n));
 				}
@@ -107,31 +112,24 @@ namespace polyfem
 	{
 		const auto *mesh = &varform.get_mesh();
 
-		if (!mesh->is_simplicial())
-		{
-			log_and_throw_adjoint_error("select_boundary_node_dofs_excluding_surfaces only supports simplices!");
-		}
-
 		std::set<int> excluded_node_ids{};
 		std::set<int> all_node_ids{};
 		for (const auto &lb : varform.boundary_state().total_local_boundary)
 		{
-			int e = lb.element_id();
 			for (int i = 0; i < lb.size(); ++i)
 			{
 				int primitive_global_id = lb.global_primitive_id(i);
 				int boundary_id = mesh->get_boundary_id(primitive_global_id);
 
-				assert(mesh->is_simplex(e));
 				if (std::count(exclude_surface_selections.begin(), exclude_surface_selections.end(), boundary_id) != 0)
 				{
-					for (int n = 0; n < mesh->dimension(); ++n)
+					for (int n = 0; n < n_boundary_element_vertices(*mesh, primitive_global_id); ++n)
 					{
 						excluded_node_ids.insert(mesh->boundary_element_vertex(primitive_global_id, n));
 					}
 				}
 
-				for (int n = 0; n < mesh->dimension(); ++n)
+				for (int n = 0; n < n_boundary_element_vertices(*mesh, primitive_global_id); ++n)
 				{
 					all_node_ids.insert(mesh->boundary_element_vertex(primitive_global_id, n));
 				}

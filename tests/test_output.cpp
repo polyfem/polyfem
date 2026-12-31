@@ -1,4 +1,17 @@
 ////////////////////////////////////////////////////////////////////////////////
+#ifdef POLYFEM_WITH_PYTHON
+// See ExpressionValue.cpp for the NDEBUG workaround.
+#if defined(_MSC_VER) && !defined(NDEBUG) && !defined(PYBIND11_HANDLE_REF_DEBUG)
+#define POLYFEM_RESTORE_NDEBUG_AFTER_PYBIND11
+#define NDEBUG
+#endif
+#include <pybind11/embed.h>
+#ifdef POLYFEM_RESTORE_NDEBUG_AFTER_PYBIND11
+#undef NDEBUG
+#undef POLYFEM_RESTORE_NDEBUG_AFTER_PYBIND11
+#endif
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
@@ -17,6 +30,7 @@
 #include <polyfem/utils/par_for.hpp>
 #include <polyfem/varforms/VarForm.hpp>
 #include "TestTempPath.hpp"
+#include "SmallScene.hpp"
 #include "VarFormTestAccess.hpp"
 
 #ifdef POLYFEM_WITH_TBB
@@ -33,6 +47,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <regex>
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -76,6 +91,52 @@ TEST_CASE("output interpolation preserves weighted mappings and sample order", "
 		-0.375, 0, 1.375;
 	const StiffnessMatrix interpolation = io::Evaluator::build_interpolation_matrix(3, bases, points, elements);
 	CHECK(Eigen::MatrixXd(interpolation).isApprox(expected, 1e-14));
+}
+
+TEST_CASE("the validity field marks the samples in inverted elements", "[output]")
+{
+	const test::TempDirectory directory;
+	json args = test::small_scene(directory.write("mesh.msh", test::grid_mesh(test::Cell::Triangle, 4)), {{"type", "NeoHookean"}, {"E", 1}, {"nu", 0.3}});
+	args["boundary_conditions"]["dirichlet_boundary"] = {{{"id", 1}, {"value", {0, 0}}}};
+	State state;
+	state.init(args, true);
+	state.load_mesh();
+	auto &form = *state.variational_formulation;
+	test::VarFormTestAccess::prepare(form);
+	const auto debug = test::VarFormTestAccess::debug_data(form);
+	const int n_elements = debug.bases->size();
+
+	// Large displacements invert many elements.
+	const Eigen::MatrixXd solution = Eigen::VectorXd::NullaryExpr(2 * debug.n_bases, [](const Eigen::Index i) { return 0.2 * std::sin(1. + 3. * i); });
+	io::OutputSample sample;
+	sample.element_ids.resize(2 * n_elements + 1);
+	sample.element_ids << Eigen::VectorXi::LinSpaced(n_elements, 0, n_elements - 1), Eigen::VectorXi::LinSpaced(n_elements, n_elements - 1, 0), -1;
+	sample.local_points = Eigen::MatrixXd::Constant(sample.element_ids.size(), 2, 0.25);
+	sample.points = sample.local_points;
+	const auto fields = form.output_fields(sample, solution, {{"validity"}});
+	REQUIRE(fields.size() == 1);
+	REQUIRE(fields[0].values.rows() == sample.element_ids.size());
+
+	int n_inverted = 0;
+	for (int i = 0; i < sample.element_ids.size(); ++i)
+	{
+		const int e = sample.element_ids(i);
+		double area = 1;
+		if (e >= 0)
+		{
+			Eigen::Matrix<double, 3, 2> x;
+			for (int j = 0; j < 3; ++j)
+			{
+				const auto &global = (*debug.bases)[e].bases[j].global()[0];
+				x.row(j) = global.node + solution.middleRows<2>(2 * global.index).transpose();
+			}
+			area = (x(1, 0) - x(0, 0)) * (x(2, 1) - x(0, 1)) - (x(1, 1) - x(0, 1)) * (x(2, 0) - x(0, 0));
+		}
+		CHECK(fields[0].values(i) == (area <= 0 ? 1 : 0));
+		n_inverted += area <= 0;
+	}
+	CHECK(n_inverted > 2);
+	CHECK(n_inverted < n_elements);
 }
 
 TEST_CASE("elastic output reuses samples without changing fields", "[output]")
@@ -183,9 +244,9 @@ TEST_CASE("elastic output reuses samples without changing fields", "[output]")
 			expected_energy(row) = energy(0, 0);
 			scalar.emplace_back("energy", std::move(energy));
 			const std::vector<std::pair<std::string, ElasticityTensorType>> tensor_types = {
-				{"cauchy_stess", ElasticityTensorType::CAUCHY},
-				{"pk1_stess", ElasticityTensorType::PK1},
-				{"pk2_stess", ElasticityTensorType::PK2},
+				{"cauchy_stress", ElasticityTensorType::CAUCHY},
+				{"pk1_stress", ElasticityTensorType::PK1},
+				{"pk2_stress", ElasticityTensorType::PK2},
 				{"F", ElasticityTensorType::F}};
 			for (const auto &[name, type] : tensor_types)
 			{
@@ -233,7 +294,7 @@ TEST_CASE("elastic output reuses samples without changing fields", "[output]")
 			REQUIRE(saved_energy.size() == 1);
 			CHECK(saved_energy[0].values.isApprox(field_values(name), 1e-10));
 		}
-		const auto averaged = form.output_fields(sample, solution, {{"von_mises_avg", "cauchy_stess_avg", "pk1_stess_avg", "pk2_stess_avg", "F_avg"}});
+		const auto averaged = form.output_fields(sample, solution, {{"von_mises_avg", "cauchy_stress_avg", "pk1_stress_avg", "pk2_stress_avg", "F_avg"}});
 		for (const auto &field : averaged)
 			CHECK(field_values(field.name).isApprox(field.values, 1e-10));
 		const auto gradients = form.output_fields(sample, solution, {{"solution", "solution_gradient"}});
@@ -297,7 +358,7 @@ TEST_CASE("absolute AMIPS output preserves undefined stresses", "[output]")
 	for (const auto &field : form.output_fields(sample, solution, {}))
 	{
 		CAPTURE(field.name);
-		if (field.name.find("stess") != std::string::npos || field.name.find("von_mises") != std::string::npos)
+		if (field.name.find("stress") != std::string::npos || field.name.find("von_mises") != std::string::npos)
 			CHECK(field.values.array().isNaN().all());
 		else
 			CHECK(field.values.allFinite());
@@ -421,7 +482,9 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 {
 	const std::string material = GENERATE("NeoHookean", "LinearElasticity");
 	const bool fail = GENERATE(false, true);
-	CAPTURE(material, fail);
+	// A program that embeds PolyFEM can hold Python's lock during the solve.
+	const bool holds_lock = GENERATE(false, true);
+	CAPTURE(material, fail, holds_lock);
 	const auto output_dir = test::unique_temp_path("polyfem_python_output_" + material + (fail ? "_failure" : ""));
 	std::filesystem::create_directories(output_dir);
 	const auto python_file = output_dir / "material.py";
@@ -430,9 +493,10 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 		REQUIRE(file.good());
 		file << "import threading\n"
 			 << "caller = threading.get_ident()\n"
-			 << "def value(x, y, z, t, index):\n"
-			 << "    if threading.get_ident() != caller:\n"
-			 << "        raise RuntimeError('material evaluated on output worker')\n";
+			 << "def value(x, y, z, t, index):\n";
+		if (holds_lock)
+			file << "    if threading.get_ident() != caller:\n"
+				 << "        raise RuntimeError('material evaluated on output worker')\n";
 		if (fail)
 			file << "    if t > 0.5:\n"
 				 << "        raise RuntimeError('material output failure')\n";
@@ -464,7 +528,10 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 	Eigen::MatrixXd solution(debug.n_bases * 2, 1);
 	for (int i = 0; i < solution.rows(); ++i)
 		solution(i) = 0.01 * std::sin(i * 0.37);
-	REQUIRE(utils::python_gil_held());
+	REQUIRE(!utils::python_gil_held());
+	std::optional<pybind11::gil_scoped_acquire> lock;
+	if (holds_lock)
+		lock.emplace();
 	state.set_max_threads(2);
 	std::string synchronous_vtu;
 	for (const bool asynchronous : {false, true})
@@ -481,7 +548,7 @@ TEST_CASE("Python material fields are prepared before asynchronous output", "[ou
 		REQUIRE(file.good());
 		const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 		REQUIRE(bytes.find("Name=\"energy\"") != std::string::npos);
-		REQUIRE(bytes.find("Name=\"cauchy_stess_1\"") != std::string::npos);
+		REQUIRE(bytes.find("Name=\"cauchy_stress_1\"") != std::string::npos);
 		if (asynchronous)
 			CHECK(bytes == synchronous_vtu);
 		else

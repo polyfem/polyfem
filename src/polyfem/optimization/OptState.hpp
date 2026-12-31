@@ -14,6 +14,8 @@
 
 #include <polysolve/nonlinear/Criteria.hpp>
 
+#include <spdlog/details/periodic_worker.h>
+
 #include <string>
 #include <vector>
 #include <memory>
@@ -106,14 +108,20 @@ namespace polyfem
 		/// @brief Check and throw if any forward simulation varform::DifferentiableVarForm is not supported.
 		void check_unsupported() const;
 
+		/// @brief Check and throw if the derivative with respect to a variable misses terms.
+		void check_unsupported_variables() const;
+
 		/// initializing the logger meant for internal usage
 		void init_logger(const std::vector<spdlog::sink_ptr> &sinks, const spdlog::level::level_enum log_level);
 
 		/// logger sink to stdout
 		spdlog::sink_ptr console_sink_ = nullptr;
 		spdlog::sink_ptr file_sink_ = nullptr;
+		/// writes the buffered messages to the log file every few seconds
+		std::unique_ptr<spdlog::details::periodic_worker> file_flusher_;
 
 		bool remeshing_requested_ = false;
+		bool append_to_log_ = false; ///< the rounds after a remeshing continue the log file
 		bool strict_validation_ = true;
 		std::unique_ptr<const io::ResourceIO> resources_;
 

@@ -3,7 +3,6 @@
 #include <polyfem/varforms/diff/DifferentiableVarForm.hpp>
 #include <polyfem/Common.hpp>
 #include <polyfem/io/Evaluator.hpp>
-#include <polyfem/io/OBJWriter.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/Types.hpp>
 #include <polyfem/utils/MaybeParallelFor.hpp>
@@ -56,30 +55,26 @@ namespace polyfem::solver
 			assert(target_diff_cache_->size() > 0);
 
 			auto j_func = [this](const Eigen::MatrixXd &local_pts, const Eigen::MatrixXd &pts, const Eigen::MatrixXd &u, const Eigen::MatrixXd &grad_u, const Eigen::VectorXd &lambda, const Eigen::VectorXd &mu, const Eigen::MatrixXd &reference_normals, const assembler::ElementAssemblyValues &vals, const IntegrableFunctional::ParameterType &params, Eigen::MatrixXd &val) {
-				int e_ref = params.elem;
-				if (auto search = e_to_ref_e_.find(params.elem); search != e_to_ref_e_.end())
-					e_ref = search->second;
+				const int e_ref = e_to_ref_e_.at(params.elem);
 
 				Eigen::MatrixXd pts_ref;
 				target_varform_->primary_space().geometry_basis_list()[e_ref].eval_geom_mapping(local_pts, pts_ref);
 
 				Eigen::MatrixXd u_ref, grad_u_ref;
-				const Eigen::VectorXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
+				const Eigen::MatrixXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
 				io::Evaluator::interpolate_at_local_vals(target_varform_->get_mesh(), target_varform_->get_problem().is_scalar(), target_varform_->primary_space().basis_list(), target_varform_->primary_space().geometry_basis_list(), e_ref, local_pts, sol_ref, u_ref, grad_u_ref);
 
 				val = (u_ref + pts_ref - u - pts).rowwise().squaredNorm();
 			};
 
 			auto djdu_func = [this](const Eigen::MatrixXd &local_pts, const Eigen::MatrixXd &pts, const Eigen::MatrixXd &u, const Eigen::MatrixXd &grad_u, const Eigen::VectorXd &lambda, const Eigen::VectorXd &mu, const Eigen::MatrixXd &reference_normals, const assembler::ElementAssemblyValues &vals, const IntegrableFunctional::ParameterType &params, Eigen::MatrixXd &val) {
-				int e_ref = params.elem;
-				if (auto search = e_to_ref_e_.find(params.elem); search != e_to_ref_e_.end())
-					e_ref = search->second;
+				const int e_ref = e_to_ref_e_.at(params.elem);
 
 				Eigen::MatrixXd pts_ref;
 				target_varform_->primary_space().geometry_basis_list()[e_ref].eval_geom_mapping(local_pts, pts_ref);
 
 				Eigen::MatrixXd u_ref, grad_u_ref;
-				const Eigen::VectorXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
+				const Eigen::MatrixXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
 				io::Evaluator::interpolate_at_local_vals(target_varform_->get_mesh(), target_varform_->get_problem().is_scalar(), target_varform_->primary_space().basis_list(), target_varform_->primary_space().geometry_basis_list(), e_ref, local_pts, sol_ref, u_ref, grad_u_ref);
 
 				val = 2 * (u + pts - u_ref - pts_ref);
@@ -156,46 +151,38 @@ namespace polyfem::solver
 		target_varform_ = target_varform;
 		target_diff_cache_ = std::move(target_diff_cache);
 
-		std::map<int, std::vector<int>> ref_interested_body_id_to_e;
-		int ref_count = 0;
-		for (int e = 0; e < target_varform_->primary_space().basis_list().size(); ++e)
-		{
-			int body_id = target_varform_->get_mesh().get_body_id(e);
-			if (reference_cached_body_ids.size() > 0 && reference_cached_body_ids.count(body_id) == 0)
-				continue;
-			if (ref_interested_body_id_to_e.find(body_id) != ref_interested_body_id_to_e.end())
-				ref_interested_body_id_to_e[body_id].push_back(e);
-			else
-				ref_interested_body_id_to_e[body_id] = {e};
-			ref_count++;
-		}
+		// The i-th element of a body corresponds to the i-th element of the same body in the reference.
+		const auto body_id_to_elements = [](const varform::DifferentiableVarForm &varform) {
+			std::map<int, std::vector<int>> elements;
+			for (int e = 0; e < varform.primary_space().basis_list().size(); ++e)
+				elements[varform.get_mesh().get_body_id(e)].push_back(e);
+			return elements;
+		};
+		const std::map<int, std::vector<int>> elements = body_id_to_elements(*varform_);
+		std::map<int, std::vector<int>> ref_elements = body_id_to_elements(*target_varform_);
 
-		std::map<int, std::vector<int>> interested_body_id_to_e;
-		int count = 0;
-		for (int e = 0; e < varform_->primary_space().basis_list().size(); ++e)
-		{
-			int body_id = varform_->get_mesh().get_body_id(e);
-			if (reference_cached_body_ids.size() > 0 && reference_cached_body_ids.count(body_id) == 0)
-				continue;
-			if (interested_body_id_to_e.find(body_id) != interested_body_id_to_e.end())
-				interested_body_id_to_e[body_id].push_back(e);
-			else
-				interested_body_id_to_e[body_id] = {e};
-			count++;
-		}
+		// Only the bodies with a selected side are compared, the others can have different elements.
+		std::set<int> integrated_bodies;
+		for (const auto &lb : varform_->boundary_state().total_local_boundary)
+			for (int i = 0; i < lb.size(); ++i)
+				if (ids_.empty() || ids_.count(varform_->get_mesh().get_boundary_id(lb.global_primitive_id(i))) > 0)
+					integrated_bodies.insert(varform_->get_mesh().get_body_id(lb.element_id()));
 
-		if (count != ref_count)
-			adjoint_logger().error("[{}] Number of interested elements in the reference and optimization examples do not match! {} {}", name(), count, ref_count);
-		else
-			adjoint_logger().trace("[{}] Found {} matching elements.", name(), count);
-
-		for (const auto &kv : interested_body_id_to_e)
+		e_to_ref_e_.clear();
+		for (const int body_id : integrated_bodies)
 		{
-			for (int i = 0; i < kv.second.size(); ++i)
-			{
-				e_to_ref_e_[kv.second[i]] = ref_interested_body_id_to_e[kv.first][i];
-			}
+			if (!reference_cached_body_ids.empty() && reference_cached_body_ids.count(body_id) == 0)
+				log_and_throw_adjoint_error("[{}] The selected surface contains sides of body {}, which is not in reference_cached_body_ids. Add the body or change surface_selection.", name(), body_id);
+			const std::vector<int> &body_elements = elements.at(body_id);
+			const std::vector<int> &ref = ref_elements[body_id];
+			if (ref.size() != body_elements.size())
+				log_and_throw_adjoint_error(
+					"[{}] Body {} has {} elements, but {} in the reference; the two meshes must have the same elements. Exclude the sides of this body with surface_selection if it is not compared.",
+					name(), body_id, body_elements.size(), ref.size());
+			for (int i = 0; i < body_elements.size(); ++i)
+				e_to_ref_e_[body_elements[i]] = ref[i];
 		}
+		adjoint_logger().trace("[{}] Found {} matching elements.", name(), e_to_ref_e_.size());
 	}
 
 	void TargetForm::set_reference(const json &func, const json &grad_func)
@@ -266,13 +253,6 @@ namespace polyfem::solver
 		for (int i = 0; i < t_or_uv_sampling.size(); ++i)
 			point_sampling.row(i) = curve.evaluate(t_or_uv_sampling(i));
 
-		{
-			Eigen::MatrixXi edges(samples - 1, 2);
-			edges.col(0) = Eigen::VectorXi::LinSpaced(samples - 1, 0, samples - 2);
-			edges.col(1) = Eigen::VectorXi::LinSpaced(samples - 1, 1, samples - 1);
-			io::OBJWriter::write(fmt::format("spline_target_{:d}.obj", rand() % 100), point_sampling, edges);
-		}
-
 		interpolation_fn = std::make_unique<LazyCubicInterpolator>(dim, delta_);
 	}
 
@@ -302,21 +282,6 @@ namespace polyfem::solver
 		for (int i = 0; i < t_or_uv_sampling.rows(); ++i)
 		{
 			point_sampling.row(i) = patch.evaluate(t_or_uv_sampling(i, 0), t_or_uv_sampling(i, 1));
-		}
-
-		{
-			Eigen::MatrixXi F(2 * ((samples - 1) * (samples - 1)), 3);
-			int f = 0;
-			for (int i = 0; i < samples - 1; ++i)
-				for (int j = 0; j < samples - 1; ++j)
-				{
-					Eigen::MatrixXi F_local(2, 3);
-					F_local << (i * samples + j), ((i + 1) * samples + j), (i * samples + j + 1),
-						(i * samples + j + 1), ((i + 1) * samples + j), ((i + 1) * samples + j + 1);
-					F.block(f, 0, 2, 3) = F_local;
-					f += 2;
-				}
-			io::OBJWriter::write(fmt::format("spline_target_{:d}.obj", rand() % 100), point_sampling, F);
 		}
 
 		interpolation_fn = std::make_unique<LazyCubicInterpolator>(dim, delta_);
@@ -544,7 +509,7 @@ namespace polyfem::solver
 			{
 				const RowVectorNd cur_pos = varform_->primary_space().mesh_nodes->node_position(v) + disp.segment(v * dim, dim).transpose();
 
-				rhs.segment(v * dim, dim) = 2 * (cur_pos - target_vertex_positions.row(i++));
+				rhs.segment(v * dim, dim) += 2 * (cur_pos - target_vertex_positions.row(i++));
 			}
 		}
 
@@ -567,11 +532,10 @@ namespace polyfem::solver
 
 	void NodeTargetForm::compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
-		gradv.setZero(x.size());
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [this]() {
-			log_and_throw_adjoint_error("[{}] Doesn't support derivatives wrt. shape!", name());
-			return Eigen::VectorXd::Zero(0).eval();
-		});
+		gradv = weight() * apply_shape_jacobian(*varform_, x, [this]() {
+					log_and_throw_adjoint_error("[{}] Doesn't support derivatives wrt. shape!", name());
+					return Eigen::VectorXd::Zero(0).eval();
+				});
 	}
 
 	BarycenterTargetForm::BarycenterTargetForm(const VariableToSimulationGroup &variable_to_simulations, const json &args, const std::shared_ptr<varform::DifferentiableVarForm> &varform1, std::shared_ptr<const DiffCache> diff_cache1, const std::shared_ptr<varform::DifferentiableVarForm> &varform2, std::shared_ptr<const DiffCache> diff_cache2)
@@ -623,6 +587,13 @@ namespace polyfem::solver
 	MinTargetDistForm::MinTargetDistForm(const VariableToSimulationGroup &variable_to_simulations, const std::vector<int> &steps, const Eigen::VectorXd &target, const json &args, const std::shared_ptr<varform::DifferentiableVarForm> &varform, std::shared_ptr<const DiffCache> diff_cache)
 		: AdjointForm(variable_to_simulations), steps_(steps), target_(target)
 	{
+		if (steps_.empty())
+			log_and_throw_adjoint_error("[min-dist-target] The list \"steps\" is empty.");
+		const int time_steps = varform->get_problem().is_time_dependent() ? varform->get_args()["time"]["time_steps"].get<int>() : 0;
+		for (const int step : steps_)
+			if (step < 0 || step > time_steps)
+				log_and_throw_adjoint_error("[min-dist-target] Step {} in \"steps\" is not in the simulation, which has the steps 0 to {}.", step, time_steps);
+
 		dim = varform->get_mesh().dimension();
 		json tmp_args = args;
 		for (int d = 0; d < dim; d++)

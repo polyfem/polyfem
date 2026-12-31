@@ -14,9 +14,79 @@
 
 #include <strnatcmp.h>
 
+#include <map>
+
 namespace polyfem::mesh
 {
 	using namespace polyfem::utils;
+
+	namespace
+	{
+		/// Type of a geometry entry. An entry that keeps the default type but has the keys of another one is
+		/// not a plain mesh: an array is unambiguous, the other types have to be named.
+		std::string geometry_type(const json &geometry)
+		{
+			const std::string type = geometry["type"];
+			if (type != "mesh")
+				return type;
+			if (is_param_valid(geometry, "array"))
+				return "mesh_array";
+			for (const auto &[key, other_type] : std::map<std::string, std::string>{{"normal", "plane"}, {"height", "ground"}, {"mesh_sequence", "mesh_sequence"}})
+				if (is_param_valid(geometry, key))
+					log_and_throw_error("Geometry with \"{}\" needs \"type\": \"{}\".", key, other_type);
+			return type;
+		}
+
+		/// Warns about the options that are set for an obstacle but only apply to simulated meshes.
+		void warn_ignored_obstacle_options(const json &geometry)
+		{
+			std::vector<std::string> ignored;
+			for (const char *key : {"volume_selection", "point_selection", "geometry_selection", "curve_selection"})
+				if (is_param_valid(geometry, key))
+					ignored.push_back(key);
+
+			const json advanced = geometry.value("advanced", json::object());
+			if (advanced.value("normalize_mesh", false))
+				ignored.push_back("advanced/normalize_mesh");
+			if (advanced.value("force_linear_geometry", false))
+				ignored.push_back("advanced/force_linear_geometry");
+			if (advanced.value("min_component", -1) != -1)
+				ignored.push_back("advanced/min_component");
+
+			if (!ignored.empty())
+				logger().warn("Obstacles ignore the option(s) {}.", fmt::join(ignored, ", "));
+		}
+
+		/// Appends the meshes in order. Every append rebuilds the topology of the whole result, so that merging
+		/// neighbors first takes O(n log n) time instead of O(n^2).
+		std::unique_ptr<Mesh> merge_meshes(std::vector<std::unique_ptr<Mesh>> meshes)
+		{
+			for (size_t step = 1; step < meshes.size(); step *= 2)
+			{
+				for (size_t i = 0; i + step < meshes.size(); i += 2 * step)
+				{
+					meshes[i]->append(*meshes[i + step]);
+					meshes[i + step].reset();
+				}
+			}
+			return meshes.empty() ? nullptr : std::move(meshes.front());
+		}
+
+		/// First boundary condition of the list with the given ID, or null. Entries can be file names, which
+		/// have no ID.
+		const json *find_displacement(const std::vector<json> &conditions, const int id)
+		{
+			for (const json &condition : conditions)
+			{
+				if (!is_param_valid(condition, "id"))
+					continue;
+				for (const json &condition_id : utils::json_as_array(condition["id"]))
+					if (condition_id == "all" || condition_id == id)
+						return &condition;
+			}
+			return nullptr;
+		}
+	} // namespace
 
 	LoadedGeometry GeometryLoader::load(
 		const json &geometry,
@@ -107,6 +177,10 @@ namespace polyfem::mesh
 				j_mesh["transformation"],
 				(bbox[1] - bbox[0]).cwiseAbs().transpose(),
 				A, b);
+			if (A.determinant() <= 0)
+				log_and_throw_error(
+					"The transformation of {} mirrors or flattens the mesh, which inverts its elements; the scale factors of a simulated mesh must be positive.",
+					j_mesh["mesh"].get<std::string>());
 			mesh->apply_affine_transformation(A, b);
 		}
 
@@ -128,9 +202,16 @@ namespace polyfem::mesh
 		// 	else
 		// 		n_refs = 1;
 		// }
+		// A selection replaces the stored body ids, unless it only offsets them.
+		const json &volume_selection = j_mesh["volume_selection"];
+		const bool has_volume_selection =
+			!volume_selection.is_null() && !(volume_selection.is_array() && volume_selection.empty())
+			&& !(volume_selection.is_object() && volume_selection.size() == 1 && volume_selection.contains("id_offset"));
+
 		if (n_refs > 0)
 		{
-			if (mesh->has_boundary_ids() && surface_selections.empty())
+			// The edges, faces, and elements of a refined non-conforming mesh inherit the ids.
+			if (mesh->is_conforming() && mesh->has_boundary_ids() && surface_selections.empty())
 				log_and_throw_error("Unable to refine a mesh with stored surface selections; provide an explicit surface_selection to recompute them after refinement.");
 			if (mesh->has_node_ids() && !is_param_valid(j_mesh, "point_selection"))
 				log_and_throw_error("Unable to refine a mesh with stored point selections; provide an explicit point_selection to recompute them after refinement.");
@@ -139,16 +220,26 @@ namespace polyfem::mesh
 			if (mesh->orders().size() > 0 && mesh->orders().maxCoeff() > 1)
 				logger().warn("Refinement drops the higher-order geometry of the mesh; the refined mesh is linear.");
 
-			// Check if the stored volume selection is uniform.
+			// A refined conforming mesh loses the body ids, so they are kept only if they are uniform.
 			assert(mesh->n_elements() > 0);
 			const int uniform_value = mesh->get_body_id(0);
+			bool is_uniform = true;
 			for (int i = 1; i < mesh->n_elements(); ++i)
-				if (mesh->get_body_id(i) != uniform_value)
-					log_and_throw_error("Unable to apply stored nonuniform volume_selection because n_refs={} > 0!", n_refs);
+				is_uniform = is_uniform && mesh->get_body_id(i) == uniform_value;
+			if (!is_uniform && mesh->is_conforming())
+			{
+				if (!has_volume_selection)
+					log_and_throw_error("Unable to refine a mesh with several stored body ids (n_refs={}); provide an explicit volume_selection to recompute them after refinement.", n_refs);
+				logger().warn("Refinement drops the stored body ids; the elements that volume_selection does not select get the id 0.");
+			}
+
+			if (refinement_location != 0.5 && (mesh->is_volume() || !mesh->has_poly()))
+				logger().warn("refinement_location is only used for polygons with more than four sides, all other cells are split in the middle.");
 
 			logger().info("Performing global h-refinement with {} refinements", n_refs);
 			mesh->refine(n_refs, refinement_location);
-			mesh->set_body_ids(std::vector<int>(mesh->n_elements(), uniform_value));
+			if (is_uniform)
+				mesh->set_body_ids(std::vector<int>(mesh->n_elements(), uniform_value));
 		}
 
 		// --------------------------------------------------------------------
@@ -227,7 +318,7 @@ namespace polyfem::mesh
 					if (selection->inside(n_id, tmp, p))
 						return selection->id(n_id, tmp, p);
 				}
-				return std::numeric_limits<int>::max(); // default for no selected boundary
+				return is_boundary ? std::numeric_limits<int>::max() : -1; // not selected
 			});
 		}
 
@@ -260,14 +351,13 @@ namespace polyfem::mesh
 					if (selection->inside(p_id, vs, p))
 						return selection->id(p_id, vs, p);
 				}
-				return std::numeric_limits<int>::max(); // default for no selected boundary
+				return is_boundary ? std::numeric_limits<int>::max() : -1; // not selected
 			});
 		}
 
 		// --------------------------------------------------------------------
 
 		// If the selection is of the form {"id_offset": ...}
-		const json volume_selection = j_mesh["volume_selection"];
 		if (volume_selection.is_object()
 			&& volume_selection.size() == 1
 			&& volume_selection.contains("id_offset"))
@@ -328,29 +418,30 @@ namespace polyfem::mesh
 
 		// --------------------------------------------------------------------
 
-		std::unique_ptr<Mesh> mesh = nullptr;
+		std::vector<std::unique_ptr<Mesh>> meshes;
 
 		for (const json &geometry : geometries)
 		{
 			if (!geometry["enabled"].get<bool>() || geometry["is_obstacle"].get<bool>())
 				continue;
 
-			if (geometry["type"] != "mesh" && geometry["type"] != "mesh_array")
-				log_and_throw_error("Invalid geometry type {} for FEM mesh!", geometry["type"].dump());
+			const std::string type = geometry_type(geometry);
+			if (type != "mesh" && type != "mesh_array")
+				log_and_throw_error("Invalid geometry type \"{}\" for FEM mesh!", type);
 
-			const std::unique_ptr<Mesh> tmp_mesh = load_fem_entry(geometry, non_conforming);
+			meshes.push_back(load_fem_entry(geometry, non_conforming));
+			const Mesh &mesh = *meshes.back();
+			if (mesh.dimension() != meshes.front()->dimension())
+				log_and_throw_error(
+					"{} is a {}D mesh, but the geometries before it are {}D.",
+					geometry["mesh"].get<std::string>(), mesh.dimension(), meshes.front()->dimension());
 
-			if (mesh == nullptr)
-				mesh = tmp_mesh->copy();
-			else
-				mesh->append(tmp_mesh);
-
-			if (geometry["type"] == "mesh_array")
+			if (type == "mesh_array")
 			{
 				Selection::BBox bbox;
-				tmp_mesh->bounding_box(bbox[0], bbox[1]);
+				mesh.bounding_box(bbox[0], bbox[1]);
 
-				const long dim = tmp_mesh->dimension();
+				const long dim = mesh.dimension();
 				const bool is_offset_relative = geometry["array"]["relative"];
 				const double offset = geometry["array"]["offset"];
 				const VectorNd dimensions = (bbox[1] - bbox[0]);
@@ -371,9 +462,9 @@ namespace polyfem::mesh
 							if (is_offset_relative)
 								translation.array() *= dimensions.array();
 
-							const std::unique_ptr<Mesh> copy_mesh = tmp_mesh->copy();
+							std::unique_ptr<Mesh> copy_mesh = mesh.copy();
 							copy_mesh->apply_affine_transformation(MatrixNd::Identity(dim, dim), translation);
-							mesh->append(copy_mesh);
+							meshes.push_back(std::move(copy_mesh));
 						}
 					}
 				}
@@ -382,14 +473,15 @@ namespace polyfem::mesh
 
 		// --------------------------------------------------------------------
 
-		return mesh;
+		return merge_meshes(std::move(meshes));
 	}
 
 	// ========================================================================
 
 	SurfaceMesh GeometryLoader::load_surface(
 		const json &j_mesh,
-		const int dim) const
+		const int dim,
+		VectorNd *reference_dimensions) const
 	{
 		if (!is_param_valid(j_mesh, "mesh"))
 			log_and_throw_error("Mesh obstacle {} is mising a \"mesh\" field!", j_mesh.dump());
@@ -414,7 +506,14 @@ namespace polyfem::mesh
 			if (!unit.empty())
 				unit_scale = Units::convert(1, unit, units_.length());
 
-			const VectorNd mesh_dimensions = (vertices.colwise().maxCoeff() - vertices.colwise().minCoeff()).cwiseAbs();
+			VectorNd mesh_dimensions = (vertices.colwise().maxCoeff() - vertices.colwise().minCoeff()).cwiseAbs();
+			if (reference_dimensions != nullptr)
+			{
+				if (reference_dimensions->size() == 0)
+					*reference_dimensions = mesh_dimensions;
+				else
+					mesh_dimensions = *reference_dimensions;
+			}
 			MatrixNd A;
 			VectorNd b;
 			construct_affine_transformation(unit_scale, j_mesh["transformation"], mesh_dimensions, A, b);
@@ -519,7 +618,9 @@ namespace polyfem::mesh
 			if (!geometry["enabled"].get<bool>())
 				continue;
 
-			if (geometry["type"] == "mesh" || geometry["type"] == "mesh_array")
+			const std::string type = geometry_type(geometry);
+			warn_ignored_obstacle_options(geometry);
+			if (type == "mesh" || type == "mesh_array")
 			{
 				SurfaceMesh loaded = load_surface(geometry, dim);
 				Eigen::MatrixXd &vertices = loaded.vertices;
@@ -528,7 +629,7 @@ namespace polyfem::mesh
 				Eigen::MatrixXi &faces = loaded.faces;
 				Eigen::MatrixXi &tets = loaded.tets;
 
-				if (geometry["type"] == "mesh_array")
+				if (type == "mesh_array")
 				{
 					const Selection::BBox bbox{{vertices.colwise().minCoeff(), vertices.colwise().maxCoeff()}};
 
@@ -585,68 +686,33 @@ namespace polyfem::mesh
 						log_and_throw_error("Invalid surface_selection for obstacle, needs to be an integer!");
 
 					const int id = geometry["surface_selection"];
-					for (const json &disp : dirichlets)
-					{
-						if ((disp["id"].is_string() && disp["id"].get<std::string>() == "all")
-							|| (disp["id"].is_number_integer() && disp["id"].get<int>() == id))
-						{
-							displacement = disp;
-							break;
-						}
-						else if (disp["id"].is_array())
-						{
-							for (const json &disp_id : disp["id"])
-							{
-								assert(disp_id.is_number_integer());
-								if (disp_id.get<int>() == id)
-								{
-									displacement = disp;
-									break;
-								}
-							}
-						}
-					}
-					for (const json &disp : displacements)
-					{
-						if ((disp["id"].is_string() && disp["id"].get<std::string>() == "all")
-							|| (disp["id"].is_number_integer() && disp["id"].get<int>() == id))
-						{
-							displacement = disp;
-							break;
-						}
-						else if (disp["id"].is_array())
-						{
-							for (const json &disp_id : disp["id"])
-							{
-								assert(disp_id.is_number_integer());
-								if (disp_id.get<int>() == id)
-								{
-									displacement = disp;
-									break;
-								}
-							}
-						}
-					}
+					const json *condition = find_displacement(displacements, id);
+					if (condition == nullptr)
+						condition = find_displacement(dirichlets, id);
+					if (condition != nullptr)
+						displacement = *condition;
 				}
 
 				obstacle.append_mesh(
 					vertices, codim_vertices, codim_edges, faces, displacement, resources_, tets);
 			}
-			else if (geometry["type"] == "plane")
+			else if (type == "plane")
 			{
-				obstacle.append_plane(geometry["point"], geometry["normal"]);
-			}
-			else if (geometry["type"] == "ground")
-			{
-				VectorNd gravity = VectorNd::Zero(dim); // TODO: Expose as parameter
-				gravity[1] = -9.81;
-				const double height = geometry["height"];
-				assert(gravity.norm() != 0);
-				const VectorNd normal = -gravity.normalized();
-				const VectorNd point = height * normal; // origin + height * normal
+				const VectorNd point = geometry["point"], normal = geometry["normal"];
+				if (point.size() != dim || normal.size() != dim)
+					log_and_throw_error(
+						"plane: \"point\" and \"normal\" need one entry per dimension ({}), got {} and {}.",
+						dim, point.size(), normal.size());
+				if (normal.isZero())
+					log_and_throw_error("plane: \"normal\" is zero.");
 				obstacle.append_plane(point, normal);
 			}
-			else if (geometry["type"] == "mesh_sequence")
+			else if (type == "ground")
+			{
+				const VectorNd up = VectorNd::Unit(dim, 1);
+				obstacle.append_plane(geometry["height"].get<double>() * up, up);
+			}
+			else if (type == "mesh_sequence")
 			{
 				std::vector<std::string> mesh_files;
 				if (geometry["mesh_sequence"].is_array())
@@ -664,19 +730,27 @@ namespace polyfem::mesh
 					});
 				}
 
+				if (mesh_files.empty())
+					log_and_throw_error("mesh_sequence {} contains no files.", geometry["mesh_sequence"].dump());
+
 				std::vector<Eigen::MatrixXd> vertices(mesh_files.size());
 				Eigen::VectorXi codim_vertices;
 				Eigen::MatrixXi codim_edges;
 				Eigen::MatrixXi faces;
 				Eigen::MatrixXi tets;
 
+				const auto is_equal = [](const auto &a, const auto &b) {
+					return a.rows() == b.rows() && a.cols() == b.cols() && a == b;
+				};
+
+				// "dimensions" fixes the size of the first frame; the same map applies to the others.
+				VectorNd first_dimensions;
 				for (int i = 0; i < mesh_files.size(); ++i)
 				{
 					json jmesh = geometry;
 					jmesh["mesh"] = mesh_files[i];
-					jmesh["n_refs"] = 0;
 
-					SurfaceMesh loaded = load_surface(jmesh, dim);
+					SurfaceMesh loaded = load_surface(jmesh, dim, &first_dimensions);
 					vertices[i] = std::move(loaded.vertices);
 					Eigen::VectorXi &tmp_codim_vertices = loaded.points;
 					Eigen::MatrixXi &tmp_codim_edges = loaded.edges;
@@ -689,12 +763,13 @@ namespace polyfem::mesh
 						faces = tmp_faces;
 						tets = tmp_tets;
 					}
-					else
+					else if (
+						vertices[i].rows() != vertices[0].rows() || !is_equal(codim_vertices, tmp_codim_vertices)
+						|| !is_equal(codim_edges, tmp_codim_edges) || !is_equal(faces, tmp_faces) || !is_equal(tets, tmp_tets))
 					{
-						assert((codim_vertices.array() == tmp_codim_vertices.array()).all());
-						assert((codim_edges.array() == tmp_codim_edges.array()).all());
-						assert((faces.array() == tmp_faces.array()).all());
-						assert((tets.array() == tmp_tets.array()).all());
+						log_and_throw_error(
+							"mesh_sequence: {} and {} have different vertices or connectivity; all frames must be the same mesh with moved vertices.",
+							mesh_files[0], mesh_files[i]);
 					}
 				}
 
@@ -703,7 +778,7 @@ namespace polyfem::mesh
 			}
 			else
 			{
-				log_and_throw_error("Invalid geometry type {} for obstacle!", geometry["type"].dump());
+				log_and_throw_error("Invalid geometry type \"{}\" for obstacle!", type);
 			}
 		}
 
@@ -726,35 +801,45 @@ namespace polyfem::mesh
 		// Scale
 		// -----
 
+		// One entry per dimension; the third entry of a 3D value is ignored in 2D.
+		const auto read_factors = [&](const std::string &key) {
+			if (transform[key].size() < dim || transform[key].size() > 3)
+				log_and_throw_error(
+					"Geometry transformation: \"{}\" needs one entry per dimension ({}), got {}.", key, dim, transform[key].dump());
+			RowVectorNd factors = transform[key];
+			factors.conservativeResize(dim);
+			return factors;
+		};
+
 		RowVectorNd scale;
-		if (transform["dimensions"].is_array()) // default is nullptr
+		if (transform["dimensions"].is_number())
 		{
-			VectorNd modified_dimensions =
+			// Inputs written by older versions contain the former default, 1, which had no effect.
+			if (transform["dimensions"] != 1)
+				log_and_throw_error(
+					"Geometry transformation: \"dimensions\" needs one entry per dimension ({}), got {}.", dim, transform["dimensions"].dump());
+			logger().warn("Geometry transformation: ignoring \"dimensions\": 1, it needs one entry per dimension.");
+		}
+
+		if (transform["dimensions"].is_array() && !transform["dimensions"].empty())
+		{
+			const VectorNd modified_dimensions =
 				(mesh_dimensions.array() == 0).select(1, mesh_dimensions);
 
-			scale = transform["dimensions"];
-			const int scale_size = scale.size();
-			scale.conservativeResize(dim);
-			if (scale_size < dim)
-				scale.tail(dim - scale_size).setZero();
-
-			scale.array() /= modified_dimensions.array();
+			scale = read_factors("dimensions");
+			scale.array() /= modified_dimensions.transpose().array();
 		}
 		else if (transform["scale"].is_number())
 		{
 			scale.setConstant(dim, transform["scale"].get<double>());
 		}
+		else if (transform["scale"].empty())
+		{
+			scale.setOnes(dim);
+		}
 		else
 		{
-			assert(transform["scale"].is_array());
-			scale = transform["scale"];
-			const int scale_size = scale.size();
-			scale.conservativeResize(dim);
-			if (scale_size < dim)
-				scale.tail(dim - scale_size).setZero();
-
-			if (scale_size == 0)
-				scale.setOnes();
+			scale = read_factors("scale");
 		}
 
 		A = (unit_scale * scale).asDiagonal();
@@ -770,11 +855,11 @@ namespace polyfem::mesh
 		{
 			if (dim == 2)
 			{
-				if (transform["rotation"].is_number())
-					R = Eigen::Rotation2Dd(deg2rad(transform["rotation"].get<double>()))
-							.toRotationMatrix();
-				else if (!transform["rotation"].is_array() || !transform["rotation"].empty())
-					log_and_throw_error("Invalid 2D rotation; 2D rotations can only be a angle in degrees.");
+				const std::vector<json> rotation = utils::json_as_array(transform["rotation"]);
+				if (rotation.size() > 1 || (rotation.size() == 1 && !rotation[0].is_number()))
+					log_and_throw_error("Invalid 2D rotation {}; 2D rotations can only be a angle in degrees.", transform["rotation"].dump());
+				if (rotation.size() == 1)
+					R = Eigen::Rotation2Dd(deg2rad(rotation[0].get<double>())).toRotationMatrix();
 			}
 			else if (dim == 3)
 			{

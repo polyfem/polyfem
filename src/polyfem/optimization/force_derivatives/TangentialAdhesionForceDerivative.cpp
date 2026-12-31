@@ -12,16 +12,14 @@ namespace polyfem::solver
 	void TangentialAdhesionForceDerivative::force_shape_derivative(
 		TangentialAdhesionForm &form,
 		const Eigen::MatrixXd &prev_solution,
-		const Eigen::MatrixXd &solution,
+		const Eigen::MatrixXd &velocity,
 		const Eigen::MatrixXd &adjoint,
 		const ipc::TangentialCollisions &tangential_constraints_set,
 		Eigen::VectorXd &term)
 	{
-		Eigen::MatrixXd U = form.collision_mesh_.vertices(utils::unflatten(solution, form.collision_mesh_.dim()));
-		Eigen::MatrixXd U_prev = form.collision_mesh_.vertices(utils::unflatten(prev_solution, form.collision_mesh_.dim()));
+		Eigen::MatrixXd U_prev = form.collision_mesh_.map_displacements(utils::unflatten(prev_solution, form.collision_mesh_.dim()));
 
-		// TODO: use the time integration to compute the velocity
-		const Eigen::MatrixXd velocities = (U - U_prev) / form.time_integrator_->dt();
+		const Eigen::MatrixXd velocities = form.collision_mesh_.map_displacements(utils::unflatten(velocity, form.collision_mesh_.dim()));
 
 		StiffnessMatrix hess = -form.tangential_adhesion_potential_.force_jacobian(
 			tangential_constraints_set,

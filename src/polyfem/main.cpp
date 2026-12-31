@@ -1,4 +1,5 @@
 #include <filesystem>
+#include <iostream>
 
 #include <CLI/CLI.hpp>
 
@@ -47,8 +48,10 @@ int forward_simulation(const CLI::App &command_line,
 #ifdef POLYFEM_WITH_OPTIMIZATION
 int optimization_simulation(const CLI::App &command_line,
 							const io::ResourceIO &resources,
+							const std::string &output_dir,
 							const unsigned max_threads,
 							const bool is_strict,
+							const bool fallback_solver,
 							const spdlog::level::level_enum &log_level,
 							json &opt_args);
 #endif
@@ -91,7 +94,7 @@ int run_forward_simulation(State &state)
 	return EXIT_SUCCESS;
 }
 
-int main(int argc, char **argv)
+int run(int argc, char **argv)
 {
 	using namespace polyfem;
 
@@ -129,7 +132,7 @@ int main(int argc, char **argv)
 	command_line.add_option("-o,--output_dir", output_dir, "Directory for output files")->check(CLI::ExistingDirectory | CLI::NonexistentPath);
 
 	bool is_strict = true;
-	command_line.add_flag("-s,--strict_validation,!--ns,!--no_strict_validation", is_strict, "Disables strict validation of input JSON");
+	command_line.add_flag("-s,--strict_validation,!--ns,!--no_strict_validation", is_strict, "Reports unknown options in the input as errors (default); --ns or --no_strict_validation turns this off");
 
 	bool fallback_solver = false;
 	command_line.add_flag("--enable_overwrite_solver", fallback_solver, "If solver in input is not present, falls back to default.");
@@ -162,7 +165,8 @@ int main(int argc, char **argv)
 #ifndef POLYFEM_WITH_OPTIMIZATION
 			log_and_throw_error("PolyFEM was built without optimization support.");
 #else
-			return optimization_simulation(command_line, *loaded.resources, max_threads, is_strict, log_level, in_args);
+			return optimization_simulation(command_line, *loaded.resources, output_dir, max_threads,
+										   is_strict, fallback_solver, log_level, in_args);
 #endif
 		}
 		else
@@ -185,6 +189,22 @@ int main(int argc, char **argv)
 	}
 }
 
+int main(int argc, char **argv)
+{
+	try
+	{
+		return run(argc, argv);
+	}
+	catch (const std::exception &e)
+	{
+		// The log can be a file only, so tell it on the terminal as well.
+		logger().critical("Exiting because of an error: {}", e.what());
+		logger().flush();
+		std::cerr << "PolyFEM failed: " << e.what() << std::endl;
+		return EXIT_FAILURE;
+	}
+}
+
 int forward_simulation(const CLI::App &command_line,
 					   const io::ResourceIO &resources,
 					   const std::string &output_dir,
@@ -200,6 +220,22 @@ int forward_simulation(const CLI::App &command_line,
 		return command_line.exit(CLI::RequiredError("--json or --hdf5"));
 	}
 
+	const std::string checkpoint_path =
+		in_args.contains("/input/checkpoint/path"_json_pointer)
+			? in_args["/input/checkpoint/path"_json_pointer].get<std::string>()
+			: std::string();
+	if (!checkpoint_path.empty())
+	{
+		const std::filesystem::path path = std::filesystem::path(checkpoint_path).is_absolute()
+											   ? std::filesystem::path(checkpoint_path)
+											   : resources.host_directory() / checkpoint_path;
+		io::CheckpointReader checkpoint(path.lexically_normal());
+		json continuation = io::continuation_config(checkpoint, in_args);
+		return forward_simulation(
+			command_line, checkpoint, output_dir, max_threads,
+			is_strict, fallback_solver, log_level, continuation);
+	}
+
 	json tmp = json::object();
 	if (has_arg(command_line, "log_level"))
 		tmp["/output/log/level"_json_pointer] = int(log_level);
@@ -211,27 +247,6 @@ int forward_simulation(const CLI::App &command_line,
 		tmp["/solver/linear/enable_overwrite_solver"_json_pointer] = fallback_solver;
 	assert(tmp.is_object());
 	in_args.merge_patch(tmp);
-
-	const std::string checkpoint_path =
-		in_args.contains("/input/checkpoint/path"_json_pointer)
-			? in_args["/input/checkpoint/path"_json_pointer].get<std::string>()
-			: std::string();
-	if (!checkpoint_path.empty())
-	{
-		const std::filesystem::path path = std::filesystem::path(checkpoint_path).is_absolute()
-											   ? std::filesystem::path(checkpoint_path)
-											   : resources.host_directory() / checkpoint_path;
-		io::CheckpointReader checkpoint(path.lexically_normal());
-		json continuation = checkpoint.config();
-		continuation["input"]["checkpoint"]["path"] = "";
-		continuation["input"]["checkpoint"]["reorder"] =
-			in_args.contains("/input/checkpoint/reorder"_json_pointer)
-				? in_args["/input/checkpoint/reorder"_json_pointer].get<bool>()
-				: false;
-		return forward_simulation(
-			command_line, checkpoint, output_dir, max_threads,
-			is_strict, fallback_solver, log_level, continuation);
-	}
 
 	return forward_simulation_with_varform_state(resources, in_args, is_strict);
 }
@@ -264,8 +279,10 @@ int forward_simulation(const CLI::App &command_line,
 #ifdef POLYFEM_WITH_OPTIMIZATION
 int optimization_simulation(const CLI::App &command_line,
 							const io::ResourceIO &resources,
+							const std::string &output_dir,
 							const unsigned max_threads,
 							const bool is_strict,
+							const bool fallback_solver,
 							const spdlog::level::level_enum &log_level,
 							json &opt_args)
 {
@@ -274,6 +291,10 @@ int optimization_simulation(const CLI::App &command_line,
 		tmp["/output/log/level"_json_pointer] = int(log_level);
 	if (has_arg(command_line, "max_threads"))
 		tmp["/solver/max_threads"_json_pointer] = max_threads;
+	if (has_arg(command_line, "output_dir"))
+		tmp["/output/directory"_json_pointer] = std::filesystem::absolute(output_dir);
+	if (has_arg(command_line, "enable_overwrite_solver"))
+		tmp["/solver/linear/enable_overwrite_solver"_json_pointer] = fallback_solver;
 	opt_args.merge_patch(tmp);
 
 	OptState opt_state;

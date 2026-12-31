@@ -8,11 +8,8 @@
 #include <igl/boundary_loop.h>
 #include <igl/exact_geodesic.h>
 #include <igl/bounding_box.h>
-#include <igl/writeOBJ.h>
 
 #include <polyfem/utils/AutodiffTypes.hpp>
-
-#include <unsupported/Eigen/SparseExtra>
 
 #include <unordered_map>
 
@@ -291,9 +288,6 @@ namespace polyfem::solver
 		point_handles.block(0, 0, num_control_vertices_, 3) = control_points_;
 		point_handles.block(num_control_vertices_, 0, outer_loop.size(), 3) = V_outer_loop;
 
-		igl::writeOBJ("bbw_control_points_" + std::to_string(V.rows()) + ".obj", control_points_, Eigen::MatrixXi::Zero(0, 3));
-		igl::writeOBJ("bbw_outer_loop_" + std::to_string(V.rows()) + ".obj", V_outer_loop, Eigen::MatrixXi::Zero(0, 3));
-
 		Eigen::VectorXi b;
 		Eigen::MatrixXd bc;
 		Eigen::VectorXi point_handles_idx(point_handles.rows());
@@ -313,10 +307,6 @@ namespace polyfem::solver
 		complete_bbw_weights = (complete_bbw_weights.array().colwise() / complete_bbw_weights.array().rowwise().sum()).eval();
 		bbw_weights_ = complete_bbw_weights.block(0, 0, V.rows(), num_control_vertices_).matrix();
 		boundary_bbw_weights_ = complete_bbw_weights.block(0, num_control_vertices_, V.rows(), V_outer_loop.rows()).matrix();
-
-		igl::writeOBJ("surface_mesh.obj", V, F);
-		Eigen::saveMarket(bbw_weights_.sparseView(0, 1e-8).eval(), "bbw_control_weights.mat");
-		Eigen::saveMarket(boundary_bbw_weights_.sparseView(0, 1e-8).eval(), "bbw_boundary_weights.mat");
 
 		invoked_inverse_eval_ = true;
 

@@ -48,10 +48,26 @@ namespace polyfem
 			// computes the initial acceleration for time dependent, calls time_bc
 			void initial_acceleration(Eigen::MatrixXd &sol) const;
 
-			// sets boundary conditions to rhs, the boundary conditions are projected (Dirichlet) integrated (Neumann) at resolution
+			// sets the values at the Dirichlet nodes and at the obstacle, projected or sampled at resolution
 			// local boundary stores the mapping from elemment to nodes for Dirichlet nodes
+			void set_dirichlet(
+				const std::vector<mesh::LocalBoundary> &local_boundary,
+				const std::vector<int> &bounday_nodes,
+				const QuadratureOrders &resolution,
+				Eigen::MatrixXd &rhs,
+				const double t = 1) const;
+
+			// adds the Neumann loads of the surfaces, integrated at resolution, and of the nodes, except at bounday_nodes
 			// local local_neumann_boundary stores the mapping from elemment to nodes for Neumann nodes
-			// calls set_bc
+			void add_neumann(
+				const std::vector<int> &bounday_nodes,
+				const QuadratureOrders &resolution,
+				const std::vector<mesh::LocalBoundary> &local_neumann_boundary,
+				Eigen::MatrixXd &rhs,
+				const Eigen::MatrixXd &displacement = Eigen::MatrixXd(),
+				const double t = 1) const;
+
+			// calls set_dirichlet and add_neumann
 			void set_bc(
 				const std::vector<mesh::LocalBoundary> &local_boundary,
 				const std::vector<int> &bounday_nodes,
@@ -60,6 +76,9 @@ namespace polyfem
 				Eigen::MatrixXd &rhs,
 				const Eigen::MatrixXd &displacement = Eigen::MatrixXd(),
 				const double t = 1) const;
+
+			// sets the bases of the displacement passed to add_neumann, if they are not the bases of the solution
+			void set_displacement_bases(const std::vector<basis::ElementBases> &bases) { displacement_bases_ = &bases; }
 
 			// compute body energy
 			bool is_rhs_time_dependent(const Density &density) const
@@ -121,20 +140,6 @@ namespace polyfem
 						   const std::vector<int> &bounday_nodes,
 						   Eigen::MatrixXd &rhs) const;
 
-			// set boundary condition
-			// the 2 lambdas are callback to dirichlet df and neumann nf
-			// diriclet boundary condition are projected on the FEM bases, it inverts a linear system
-			void set_bc(
-				const std::function<void(const Eigen::MatrixXi &, const Eigen::MatrixXd &, const Eigen::MatrixXd &, Eigen::MatrixXd &)> &df,
-				const std::function<void(const Eigen::MatrixXi &, const Eigen::MatrixXd &, const Eigen::MatrixXd &, const Eigen::MatrixXd &, Eigen::MatrixXd &)> &nf,
-				const std::vector<mesh::LocalBoundary> &local_boundary,
-				const std::vector<int> &bounday_nodes,
-				const QuadratureOrders &resolution,
-				const std::vector<mesh::LocalBoundary> &local_neumann_boundary,
-				const Eigen::MatrixXd &displacement,
-				const double t,
-				Eigen::MatrixXd &rhs) const;
-
 			// sets the time (initial) boundary condition
 			// the lambda depeneds if soltuion, velocity, or acceleration
 			// they are projected on the FEM bases, it inverts a linear system
@@ -145,9 +150,10 @@ namespace polyfem
 			const mesh::MeshNodes *mesh_nodes_;
 			const mesh::Obstacle *obstacle_;
 			const int n_basis_;
-			const int size_;                                 ///< dimension of problem
-			const std::vector<basis::ElementBases> &bases_;  ///< basis functions associated with solution
-			const std::vector<basis::ElementBases> &gbases_; ///< basis functions associated with geometric mapping
+			const int size_;                                                       ///< dimension of problem
+			const std::vector<basis::ElementBases> &bases_;                        ///< basis functions associated with solution
+			const std::vector<basis::ElementBases> &gbases_;                       ///< basis functions associated with geometric mapping
+			const std::vector<basis::ElementBases> *displacement_bases_ = nullptr; ///< basis functions of the displacement in add_neumann, bases_ if null
 			const AssemblyValsCache &ass_vals_cache_;
 			const Problem &problem_;
 			const io::ResourceIO &resources_;

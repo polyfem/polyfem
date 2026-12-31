@@ -8,7 +8,7 @@ endif()
 include(ExternalProject)
 
 set(POLYFEM_DATA_DIR "${PROJECT_SOURCE_DIR}/data/" CACHE PATH "Where should polyfem download and look for test data?")
-option(POLYFEM_USE_EXISTING_DATA_DIR "Use and existing data directory instead of downloading it" OFF)
+option(POLYFEM_USE_EXISTING_DATA_DIR "Use an existing data directory instead of downloading it" OFF)
 
 if(POLYFEM_USE_EXISTING_DATA_DIR)
     ExternalProject_Add(
@@ -28,7 +28,7 @@ else()
         PREFIX ${FETCHCONTENT_BASE_DIR}/polyfem-test-data
         SOURCE_DIR ${POLYFEM_DATA_DIR}
         GIT_REPOSITORY https://github.com/polyfem/polyfem-data
-        GIT_TAG b65a2cb0c06ea39a06bf15ab8e673b9a72887f4d
+        GIT_TAG 24e3736604afb07fe549ef58fbe9820a0f59a736
         CONFIGURE_COMMAND ""
         BUILD_COMMAND ""
         INSTALL_COMMAND ""

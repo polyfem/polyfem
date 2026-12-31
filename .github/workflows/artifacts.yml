@@ -23,11 +23,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        # The package needs the glibc of this system or a newer one, so use the oldest one.
+        os: [ubuntu-22.04]
         config: [Release]
         threading: [TBB]
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             name: Linux
     steps:
       - name: Checkout repository
@@ -88,6 +89,15 @@ jobs:
       - name: Package
         run: cpack --config build/CPackConfig.cmake -B build/packages --verbose
 
+      - name: Check that the package does not need a newer system
+        run: |
+          mkdir package
+          tar -xzf build/packages/PolyFEM-Linux-*.tar.gz -C package --strip-components=1
+          docker run --rm -v "$PWD/package:/package" ubuntu:22.04 ldd /package/bin/polyfem_app > ldd.txt 2>&1 || true
+          cat ldd.txt
+          grep -q "libc.so" ldd.txt
+          if grep "version .* not found" ldd.txt; then exit 1; fi
+
       - name: Upload Artifact
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
@@ -146,7 +156,8 @@ jobs:
             -DPOLYFEM_THREADING=${{ matrix.threading }} \
             -DPOLYFEM_WITH_APP=ON \
             -DPOLYFEM_WITH_TESTS=OFF \
-            -DPOLYFEM_WITH_PYTHON=OFF
+            -DPOLYFEM_WITH_PYTHON=OFF \
+            -DPOLYFEM_PORTABLE_BUILD=ON
 
       - name: Build
         id: build

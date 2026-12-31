@@ -16,7 +16,7 @@ namespace polyfem::solver
 		  stiffness_(stiffness),
 		  n_lagging_iters_(n_lagging_iters)
 	{
-		assert(0 < stiffness);
+		assert(0 <= stiffness);
 		assert(n_lagging_iters_ > 0);
 	}
 
@@ -36,9 +36,14 @@ namespace polyfem::solver
 		const bool use_stiffness_as_ratio = params.contains("stiffness_ratio");
 		const double stiffness = use_stiffness_as_ratio ? params["stiffness_ratio"] : params["stiffness"];
 
+		if (!(stiffness >= 0))
+			log_and_throw_error("The stiffness of the Rayleigh damping cannot be negative (is {}).", stiffness);
+		const int lagging_iterations = params["lagging_iterations"];
+		if (lagging_iterations <= 0)
+			log_and_throw_error("The lagging_iterations of the Rayleigh damping must be positive (is {}).", lagging_iterations);
+
 		return std::make_shared<RayleighDampingForm>(
-			*form_to_damp, time_integrator, use_stiffness_as_ratio, stiffness,
-			params["lagging_iterations"]);
+			*form_to_damp, time_integrator, use_stiffness_as_ratio, stiffness, lagging_iterations);
 	}
 
 	double RayleighDampingForm::value_unweighted(const Eigen::VectorXd &x) const
@@ -67,8 +72,8 @@ namespace polyfem::solver
 	void RayleighDampingForm::update_lagging(const Eigen::VectorXd &x, const int iter_num)
 	{
 		form_to_damp_.second_derivative(x, lagged_stiffness_matrix_);
-		// Divide by form_to_damp_.weight() to cancel out the weighting in form_to_damp_.second_derivative
-		lagged_stiffness_matrix_ /= form_to_damp_.weight();
+		// Cancel out the time step scaling in form_to_damp_.second_derivative, but keep factors like the barrier stiffness
+		lagged_stiffness_matrix_ /= form_to_damp_.base_weight();
 	}
 
 	double RayleighDampingForm::stiffness() const
@@ -76,6 +81,6 @@ namespace polyfem::solver
 		if (use_stiffness_as_ratio_)
 			return 0.75 * stiffness_ * std::pow(time_integrator_.dt(), 3);
 		else
-			return stiffness_;
+			return stiffness_ * time_integrator_.acceleration_scaling();
 	}
 } // namespace polyfem::solver

@@ -6,6 +6,7 @@
 #include <polyfem/optimization/DiffCache.hpp>
 #include <polyfem/optimization/var2sims/VariableToSimulationGroup.hpp>
 
+#include <functional>
 #include <memory>
 #include <utility>
 #include <set>
@@ -42,6 +43,12 @@ namespace polyfem::solver
 		virtual void first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const final override;
 		virtual void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const final override;
 
+		/// @brief Vertices of the mesh at x, if they depend on x; X otherwise.
+		Eigen::VectorXd updated_vertices(const varform::DifferentiableVarForm &varform, const Eigen::VectorXd &x, const Eigen::VectorXd &X) const;
+		/// @brief Gradient with respect to x of a function of the vertices, given its gradient with respect to the vertices.
+		/// @param grad only evaluated if the vertices depend on x
+		Eigen::VectorXd apply_shape_jacobian(const varform::DifferentiableVarForm &varform, const Eigen::VectorXd &x, const std::function<Eigen::VectorXd()> &grad) const;
+
 		const VariableToSimulationGroup variable_to_simulations_;
 
 		enum class PrintStage
@@ -68,15 +75,10 @@ namespace polyfem::solver
 		double value_unweighted(const Eigen::VectorXd &x) const final override;
 
 		virtual Eigen::VectorXd compute_adjoint_rhs_step(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const = 0;
-		virtual Eigen::VectorXd compute_adjoint_rhs_step_prev(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const;
 		virtual void compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const = 0;
 		virtual double value_unweighted_step(const int time_step, const Eigen::VectorXd &x) const = 0;
 		virtual void solution_changed(const Eigen::VectorXd &new_x) final override;
 		virtual void solution_changed_step(const int time_step, const Eigen::VectorXd &new_x) {}
-		virtual bool depends_on_step_prev() const final { return depends_on_step_prev_; }
-
-	protected:
-		bool depends_on_step_prev_ = false;
 	};
 
 	/// Objective component G_ij, used to penalize macroscopic shear or lateral expansion.

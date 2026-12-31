@@ -24,6 +24,13 @@ namespace polyfem
 		/// Initial-condition override storage for initial condition optimization.
 		std::optional<varform::InitialConditionOverride> initial_condition_override;
 
+		/// @brief Discard the forward solution and the adjoint. Call this before a new forward solve.
+		void clear();
+		/// @brief The forward solve that filled this cache has ended without an error.
+		void set_complete(const varform::DifferentiableVarForm &varform) { revision_ = varform.revision(); }
+		/// @brief Is this the complete forward solution of the simulation in its current state?
+		bool is_current(const varform::DifferentiableVarForm &varform) const { return revision_ == varform.revision(); }
+
 		void cache_adjoints(const Eigen::MatrixXd &adjoint_mat);
 
 		/// @brief Cache time-dependent adjoint optimization data.
@@ -52,7 +59,7 @@ namespace polyfem
 			return bdf_order_(step);
 		}
 
-		Eigen::MatrixXd disp_grad(int step = 0) const
+		const Eigen::MatrixXd &disp_grad(int step = 0) const
 		{
 			assert(step < size());
 			if (step < 0)
@@ -60,26 +67,29 @@ namespace polyfem
 			return disp_grad_[step];
 		}
 
-		Eigen::VectorXd u(int step) const
+		/// Solution of a step as a column, a reference because it is read once per element
+		const Eigen::MatrixXd &u(int step) const
 		{
 			assert(step < size());
 			if (step < 0)
-				step += u_.cols();
-			return u_.col(step);
+				step += u_.size();
+			return u_[step];
 		}
-		Eigen::VectorXd v(int step) const
+		const Eigen::MatrixXd &v(int step) const
 		{
 			assert(step < size());
 			if (step < 0)
-				step += v_.cols();
-			return v_.col(step);
+				step += v_.size();
+			return v_[step];
 		}
-		Eigen::VectorXd acc(int step) const
+		/// Velocities at the start, one column for each given step: the newest first.
+		const Eigen::MatrixXd &initial_velocities() const { return initial_velocities_; }
+		const Eigen::MatrixXd &acc(int step) const
 		{
 			assert(step < size());
 			if (step < 0)
-				step += acc_.cols();
-			return acc_.col(step);
+				step += acc_.size();
+			return acc_[step];
 		}
 
 		const StiffnessMatrix &gradu_h(int step) const
@@ -130,14 +140,16 @@ namespace polyfem
 	private:
 		int n_time_steps_ = 0;
 		int cur_size_ = 0;
+		std::optional<int> revision_; // revision of the simulation in the complete forward solve
 
 		// Mapping from positions of FE basis nodes to positions of geometry nodes.
 		StiffnessMatrix basis_nodes_to_gbasis_nodes_;
 
 		std::vector<Eigen::MatrixXd> disp_grad_; // macro linear displacement in homogenization
-		Eigen::MatrixXd u_;                      // PDE solution
-		Eigen::MatrixXd v_;                      // velocity in transient elastic simulations
-		Eigen::MatrixXd acc_;                    // acceleration in transient elastic simulations
+		std::vector<Eigen::MatrixXd> u_;         // PDE solution of each step
+		std::vector<Eigen::MatrixXd> v_;         // velocity in transient elastic simulations
+		Eigen::MatrixXd initial_velocities_;     // velocities of the history given to the time integrator
+		std::vector<Eigen::MatrixXd> acc_;       // acceleration in transient elastic simulations
 
 		Eigen::VectorXi bdf_order_; // BDF orders used at each time step in forward simulation
 
@@ -175,7 +187,9 @@ namespace polyfem
 			// const StiffnessMatrix &gradu_h_prev,
 			const ipc::NormalCollisions &collision_set,
 			const ipc::GCPCollisions &smooth_collision_set,
-			const ipc::TangentialCollisions &friction_collision_set);
+			const ipc::TangentialCollisions &friction_collision_set,
+			const ipc::NormalCollisions &normal_adhesion_set,
+			const ipc::TangentialCollisions &tangential_adhesion_set);
 
 		void cache_quantities_quasistatic(
 			const int cur_step,

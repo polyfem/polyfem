@@ -15,6 +15,7 @@ namespace polyfem
 			ProblemWithSolution(const std::string &name);
 
 			virtual void rhs(const assembler::Assembler &assembler, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int fe_space_id = -1) const override;
+			void apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const override {}
 			virtual void dirichlet_bc(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int fe_space_id = -1) const override;
 
 			virtual void exact(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const override;
@@ -39,6 +40,7 @@ namespace polyfem
 			BilaplacianProblemWithSolution(const std::string &name);
 
 			void rhs(const assembler::Assembler &assembler, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int fe_space_id = -1) const override;
+			void apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const override {}
 			void dirichlet_bc(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int fe_space_id = -1) const override;
 
 			void exact(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const override;

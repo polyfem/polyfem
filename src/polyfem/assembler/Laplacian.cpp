@@ -136,29 +136,8 @@ namespace polyfem::assembler
 													 Eigen::MatrixXd &stress,
 													 Eigen::MatrixXd &result) const
 	{
-		stress = data.grad_u_i;
-		result = mat;
-	}
-
-	void Laplacian::compute_stiffness_value(const double t,
-											const assembler::ElementAssemblyValues &vals,
-											const Eigen::MatrixXd &local_pts,
-											const Eigen::MatrixXd &displacement,
-											Eigen::MatrixXd &tensor) const
-	{
-		const int dim = local_pts.cols();
-		tensor.resize(local_pts.rows(), dim * dim);
-		assert(displacement.cols() == 1);
-
-		for (long p = 0; p < local_pts.rows(); ++p)
-		{
-			const double kappa = conductivity(vals.quadrature.points.row(p), vals.val.row(p), t, vals.element_id);
-			for (int i = 0, idx = 0; i < dim; i++)
-				for (int j = 0; j < dim; j++)
-				{
-					tensor(p, idx) = kappa * delta(i, j);
-					idx++;
-				}
-		}
+		const double kappa = conductivity(data.local_pts, data.global_pts, data.t, data.el_id);
+		stress = kappa * data.grad_u_i;
+		result = kappa * mat;
 	}
 } // namespace polyfem::assembler

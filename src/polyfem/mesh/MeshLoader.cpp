@@ -239,6 +239,8 @@ namespace polyfem::mesh
 				result = MeshReader::read_msh_surface(materialized, keep_volume);
 			else if (extension == ".obj")
 				result = MeshReader::read_obj_surface(materialized);
+			else if (extension == ".mesh")
+				result = MeshReader::read_medit_surface(materialized, keep_volume);
 			else if (!MeshReader::read_triangle_surface(materialized, result))
 				log_and_throw_error(
 					"Unable to decode surface {} (supported: .msh, .obj, and the triangle meshes read by libigl: .off, .ply, .stl, .mesh, .wrl).",

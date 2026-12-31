@@ -127,9 +127,9 @@ namespace polyfem::time_integrator
 	{
 		if (i == 0)
 			return 1 / beta_dt();
-		if (i >= steps())
+		if (i > steps())
 			return 0;
-		return -alphas(steps() - 1)[i] / beta_dt();
+		return -alphas(steps() - 1)[i - 1] / beta_dt();
 	}
 
 	double BDF::beta_dt() const

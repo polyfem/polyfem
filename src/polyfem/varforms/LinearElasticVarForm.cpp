@@ -1,5 +1,6 @@
 #include "LinearElasticVarForm.hpp"
 
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/solver/forms/InertiaForm.hpp>
@@ -7,26 +8,12 @@
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/Timer.hpp>
-
-#include <unsupported/Eigen/SparseExtra>
+#include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <polysolve/linear/FEMSolver.hpp>
 
 namespace polyfem::varform
 {
-	namespace
-	{
-		bool write_matrix_market(const json &args, const StiffnessMatrix &stiffness)
-		{
-			const std::string full_mat_path = args["output"]["data"]["full_mat"];
-			if (full_mat_path.empty())
-				return false;
-
-			Eigen::saveMarket(stiffness, full_mat_path);
-			return true;
-		}
-	} // namespace
-
 	void LinearElasticVarForm::reset()
 	{
 		ElasticVarForm::reset();
@@ -34,6 +21,12 @@ namespace polyfem::varform
 		solve_data_.body_form = nullptr;
 		solve_data_.inertia_form = nullptr;
 		solve_data_.time_integrator = nullptr;
+	}
+
+	void LinearElasticVarForm::clear_solve_data()
+	{
+		ElasticVarForm::clear_solve_data();
+		solve_data_ = solver::SolveData();
 	}
 
 	std::vector<io::OutputField> LinearElasticVarForm::output_fields(
@@ -58,14 +51,14 @@ namespace polyfem::varform
 											  solve_data_.elastic_form.get());
 	}
 
-	void LinearElasticVarForm::build_stiffness_mat(StiffnessMatrix &stiffness)
+	void LinearElasticVarForm::build_stiffness_mat(StiffnessMatrix &stiffness, const double t)
 	{
 		igl::Timer timer;
 		timer.start();
 		logger().info("Assembling stiffness mat...");
 		assert(primary_assembler_->is_linear());
 
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, stiffness);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, t, stiffness);
 
 		timer.stop();
 		timings.assembling_stiffness_mat_time = timer.getElapsedTime();
@@ -76,7 +69,7 @@ namespace polyfem::varform
 		stats.mat_size = (long long)stiffness.rows() * (long long)stiffness.cols();
 		logger().info("sparsity: {}/{}", stats.nn_zero, stats.mat_size);
 
-		write_matrix_market(args, stiffness);
+		internal::write_matrix_market(resolve_output_path(args["output"]["data"]["full_mat"]), stiffness);
 	}
 
 	void LinearElasticVarForm::solve_linear_system(
@@ -100,7 +93,7 @@ namespace polyfem::varform
 			boundary_.boundary_nodes,
 			x,
 			precond_num,
-			args["output"]["data"]["stiffness_mat"],
+			resolve_output_path(args["output"]["data"]["stiffness_mat"]),
 			compute_spectrum,
 			primary_assembler_->is_fluid(),
 			/*use_avg_pressure=*/true);
@@ -142,7 +135,6 @@ namespace polyfem::varform
 		if (problem->is_time_dependent())
 		{
 			solve_data_.time_integrator = time_integrator::ImplicitTimeIntegrator::construct_time_integrator(args["time"]["integrator"]);
-			solve_data_.inertia_form = std::make_shared<solver::InertiaForm>(mass_, *solve_data_.time_integrator);
 
 			POLYFEM_SCOPED_TIMER("Initialize time integrator");
 
@@ -163,9 +155,11 @@ namespace polyfem::varform
 			}
 
 			solve_data_.time_integrator->init(solution, velocity, acceleration, dt);
+			integrator_has_solution_ = true;
 			restore_checkpoint_integrator(
 				solve_data_.time_integrator, "/checkpoint/state/primary_integrator", dt,
 				"primary", space_, mesh_->dimension());
+			solve_data_.inertia_form = std::make_shared<solver::InertiaForm>(mass_, *solve_data_.time_integrator);
 
 			solve_data_.elastic_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
 			solve_data_.body_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
@@ -181,14 +175,16 @@ namespace polyfem::varform
 		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
 		logger().info("{}...", solver->name());
 
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(),
-			boundary_.local_neumann_boundary, rhs_);
+			boundary_.local_neumann_boundary, rhs);
 
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
+		build_stiffness_mat(A, /*t=*/1);
 
-		Eigen::VectorXd b = rhs_;
+		Eigen::VectorXd b = rhs;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
 		if (post_step)
 			post_step(0, sol);
@@ -200,7 +196,8 @@ namespace polyfem::varform
 		assert(rhs_assembler_ != nullptr);
 		assert(solve_data_.time_integrator != nullptr && "Transient linear elasticity requires an initialized time integrator");
 
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		save_timestep(t0, 0, t0, dt, sol);
@@ -210,25 +207,33 @@ namespace polyfem::varform
 		Eigen::MatrixXd current_rhs = rhs_;
 
 		StiffnessMatrix stiffness;
-		build_stiffness_mat(stiffness);
+		build_stiffness_mat(stiffness, t0 + dt);
 
 		for (int t = 1; t <= time_steps; ++t)
 		{
 			const double time = t0 + t * dt;
+			if (t > 1 && primary_assembler_->is_time_dependent())
+				build_stiffness_mat(stiffness, time);
+
+			integrator_has_solution_ = false;
+			solve_data_.elastic_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
+			solve_data_.body_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
+			solve_data_.elastic_form->update_quantities(time, sol);
+			solve_data_.body_form->update_quantities(time, sol);
+			solve_data_.inertia_form->update_quantities(time, sol);
 
 			rhs_assembler_->assemble(mass_assembler_->density(), current_rhs, time);
 			current_rhs *= -1;
 
-			rhs_assembler_->set_bc(
-				std::vector<mesh::LocalBoundary>(), std::vector<int>(), elastic_boundary_samples(),
+			rhs_assembler_->add_neumann(
+				boundary_.boundary_nodes, elastic_boundary_samples(),
 				boundary_.local_neumann_boundary, current_rhs, sol, time);
 
 			current_rhs *= solve_data_.time_integrator->acceleration_scaling();
 			current_rhs += mass_ * solve_data_.time_integrator->x_tilde();
 
-			rhs_assembler_->set_bc(
-				boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(),
-				std::vector<mesh::LocalBoundary>(), current_rhs, sol, time);
+			rhs_assembler_->set_dirichlet(
+				boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(), current_rhs, time);
 
 			StiffnessMatrix A = stiffness * solve_data_.time_integrator->acceleration_scaling() + mass_;
 			Eigen::VectorXd b = current_rhs;
@@ -237,8 +242,10 @@ namespace polyfem::varform
 			if (post_step)
 				post_step(t, sol);
 
-			solve_data_.time_integrator->update_quantities(sol);
+			// The exported forces need the forms and the integrator of this step.
 			save_timestep(time, t, t0, dt, sol);
+			solve_data_.time_integrator->update_quantities(sol);
+			integrator_has_solution_ = true;
 			save_elastic_step_state(t0, dt, t, sol, solve_data_.time_integrator.get());
 
 			logger().info("{}/{}  t={}", t, time_steps, time);

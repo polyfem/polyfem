@@ -22,7 +22,7 @@ namespace polyfem::solver
 		const VariableToSimulationGroup &variable_to_simulations,
 		std::shared_ptr<const varform::DifferentiableVarForm> varform,
 		const bool scale_invariant,
-		const int power,
+		const double power,
 		const std::vector<int> &surface_selections,
 		const std::vector<int> &active_dims) : AdjointForm(variable_to_simulations), varform_(std::move(varform)), scale_invariant_(scale_invariant), power_(power), active_dims_(active_dims)
 	{
@@ -37,6 +37,14 @@ namespace polyfem::solver
 			std::iota(active_dims_.begin(), active_dims_.end(), 0);
 		}
 
+		active_mask_.setZero(dim);
+		for (const int d : active_dims_)
+		{
+			if (d < 0 || d >= dim)
+				log_and_throw_adjoint_error("[boundary_smoothing] Dimension {} in \"dimensions\" does not exist in a {}D mesh.", d, dim);
+			active_mask_(d) = 1;
+		}
+
 		surface_ids_ = std::set(surface_selections.begin(), surface_selections.end());
 
 		// collect active nodes
@@ -46,8 +54,11 @@ namespace polyfem::solver
 
 		for (int b = 0; b < mesh.n_boundary_elements(); b++)
 		{
-			const int boundary_id = mesh.get_boundary_id(b);
-			if (!surface_ids_.empty() && surface_ids_.find(boundary_id) == surface_ids_.end())
+			// The boundary elements of the mesh are all edges (2D) or faces (3D), also the interior ones.
+			const bool is_selected = surface_ids_.empty()
+										 ? (mesh.is_volume() ? mesh.is_boundary_face(b) : mesh.is_boundary_edge(b))
+										 : surface_ids_.count(mesh.get_boundary_id(b)) > 0;
+			if (!is_selected)
 				continue;
 
 			for (int lv = 0; lv < dim; lv++)
@@ -120,7 +131,7 @@ namespace polyfem::solver
 				}
 				if (valence)
 				{
-					s = s / sum_norm;
+					s = s.cwiseProduct(active_mask_) / sum_norm;
 					val += pow(s.norm(), power_);
 				}
 			}
@@ -164,7 +175,10 @@ namespace polyfem::solver
 				}
 				if (valence)
 				{
-					s = s / sum_norm;
+					s = s.cwiseProduct(active_mask_) / sum_norm;
+					if (s.isZero(0))
+						continue; // regular vertex, pow() below may be infinite
+
 					const double coeff = power_ * pow(s.norm(), power_ - 2.) / sum_norm;
 
 					grad.segment(b * dim, dim) += (s * valence - s.squaredNorm() * sum_normalized) * coeff;
@@ -185,9 +199,9 @@ namespace polyfem::solver
 			grad = utils::flatten(grad_mat);
 		}
 
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [&grad]() {
-			return grad;
-		});
+		gradv = weight() * apply_shape_jacobian(*varform_, x, [&grad]() {
+					return grad;
+				});
 	}
 
 	ElasticMaterialSmoothingForm::ElasticMaterialSmoothingForm(
@@ -209,7 +223,11 @@ namespace polyfem::solver
 				++elastic_mappings;
 			}
 		}
-		if (elastic_mappings != 1)
+		if (elastic_mappings == 0)
+		{
+			log_and_throw_adjoint_error("Elastic material smoothing form needs an elastic variable of its state!");
+		}
+		if (elastic_mappings > 1)
 		{
 			// Unclear how to define neighboring elements when multiple varforms (potentially multiple meshes) exists.
 			log_and_throw_adjoint_error("Elastic material smoothing form does not support more than one affects varform!");
@@ -276,6 +294,9 @@ namespace polyfem::solver
 		Eigen::VectorXd parameters = Eigen::VectorXd::Zero(2 * n_elements);
 		variable_to_simulations_.compute_state_variable(
 			ParameterType::LameParameter, *varform_, x, parameters);
+		for (const auto &[a, b] : adjacent_elements_)
+			if (parameters(b) == 0 || parameters(n_elements + b) == 0)
+				log_and_throw_adjoint_error("[{}] Lambda and mu must not be 0, the objective contains their ratios; element {} has lambda {} and mu {}.", name(), b, parameters(b), parameters(n_elements + b));
 		return parameters;
 	}
 

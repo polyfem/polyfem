@@ -287,6 +287,7 @@ namespace polyfem
 				"ActiveFiber",
 				"FixedCorotational",
 				"VolumePenalty",
+				"InversionBarrier",
 				"AMIPS",
 				"JensenAMIPS",
 				"JensenIsometric",
@@ -334,9 +335,14 @@ namespace polyfem
 
 		void AllElasticMaterials::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
 		{
+			get_assembler(params.at("type"))->add_multimaterial(index, params, units, resources);
+		}
+
+		void AllElasticMaterials::set_use_robust_jacobian()
+		{
 			for (auto &it : elastic_material_map_)
 			{
-				it.second->add_multimaterial(index, params, units, resources);
+				it.second->set_use_robust_jacobian();
 			}
 		}
 

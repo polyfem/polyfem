@@ -1149,66 +1149,72 @@ void MeshProcessing3D::refine_red_refinement_tet(Mesh3DStorage &M, int iter)
 	}
 }
 
-void MeshProcessing3D::orient_surface_mesh(Mesh3DStorage &hmi)
+void MeshProcessing3D::orient_surface_mesh(Mesh3DStorage &hmi, const Eigen::Matrix3Xd &inner_points)
 {
+	assert(inner_points.cols() == hmi.n_faces());
 
 	vector<bool> flag(hmi.n_faces(), true);
-	flag[0] = false;
-
-	std::queue<uint32_t> pf_temp;
-	pf_temp.push(0);
-	while (!pf_temp.empty())
+	for (uint32_t seed = 0; seed < hmi.n_faces(); ++seed)
 	{
-		uint32_t fid = pf_temp.front();
-		pf_temp.pop();
-		const auto fvs = hmi.face_vs[fid];
-		for (auto eid : hmi.face_es[fid])
-			for (auto nfid : hmi.edge_fs[eid])
-			{
-				if (!flag[nfid])
-					continue;
-				uint32_t v0 = hmi.edge_vs[eid][0], v1 = hmi.edge_vs[eid][1];
-				int32_t v0_pos = std::find(fvs.begin(), fvs.end(), v0) - fvs.begin();
-				int32_t v1_pos = std::find(fvs.begin(), fvs.end(), v1) - fvs.begin();
+		if (!flag[seed])
+			continue;
+		flag[seed] = false;
 
-				if ((v0_pos + 1) % fvs.size() != v1_pos)
-					swap(v0, v1);
-
-				const auto nfvs = hmi.face_vs[nfid];
-				int32_t v0_pos_ = std::find(nfvs.begin(), nfvs.end(), v0) - nfvs.begin();
-				int32_t v1_pos_ = std::find(nfvs.begin(), nfvs.end(), v1) - nfvs.begin();
-
-				if ((v0_pos_ + 1) % nfvs.size() == v1_pos_)
-					std::reverse(nfvs.begin(), nfvs.end());
-
-				pf_temp.push(nfid);
-				flag[nfid] = false;
-			}
-	}
-	double res = 0;
-	Vector3d ori;
-	ori.setZero();
-	for (int f = 0; f < hmi.n_faces(); ++f)
-	{
-		const auto fvs = hmi.face_vs[f];
-		Vector3d center;
-		center.setZero();
-		for (auto vid : fvs)
-			center += hmi.points.col(vid);
-		center /= fvs.size();
-
-		for (uint32_t j = 0; j < fvs.size(); j++)
+		// Same orientation for all faces that are connected to the seed by edges
+		std::vector<uint32_t> component = {seed};
+		for (size_t front = 0; front < component.size(); ++front)
 		{
-			Vector3d x = hmi.points.col(fvs[j]) - ori, y = hmi.points.col(fvs[(j + 1) % fvs.size()]) - ori, z = center - ori;
-			res += -((x[0] * y[1] * z[2] + x[1] * y[2] * z[0] + x[2] * y[0] * z[1]) - (x[2] * y[1] * z[0] + x[1] * y[0] * z[2] + x[0] * y[2] * z[1]));
+			const uint32_t fid = component[front];
+			const auto fvs = hmi.face_vs[fid];
+			for (auto eid : hmi.face_es[fid])
+				for (auto nfid : hmi.edge_fs[eid])
+				{
+					if (!flag[nfid])
+						continue;
+					uint32_t v0 = hmi.edge_vs[eid][0], v1 = hmi.edge_vs[eid][1];
+					int32_t v0_pos = std::find(fvs.begin(), fvs.end(), v0) - fvs.begin();
+					int32_t v1_pos = std::find(fvs.begin(), fvs.end(), v1) - fvs.begin();
+
+					if ((v0_pos + 1) % fvs.size() != v1_pos)
+						swap(v0, v1);
+
+					const auto nfvs = hmi.face_vs[nfid];
+					int32_t v0_pos_ = std::find(nfvs.begin(), nfvs.end(), v0) - nfvs.begin();
+					int32_t v1_pos_ = std::find(nfvs.begin(), nfvs.end(), v1) - nfvs.begin();
+
+					if ((v0_pos_ + 1) % nfvs.size() == v1_pos_)
+						std::reverse(nfvs.begin(), nfvs.end());
+
+					component.push_back(nfid);
+					flag[nfid] = false;
+				}
 		}
-	}
-	if (res > 0)
-	{
-		for (uint32_t i = 0; i < hmi.n_faces(); i++)
+
+		// Volume between the faces and their inner points, which is right also for the surface of a cavity
+		double res = 0;
+		for (const uint32_t f : component)
 		{
-			const auto fvs = hmi.face_vs[i];
-			std::reverse(fvs.begin(), fvs.end());
+			const Vector3d ori = inner_points.col(f);
+			const auto fvs = hmi.face_vs[f];
+			Vector3d center;
+			center.setZero();
+			for (auto vid : fvs)
+				center += hmi.points.col(vid);
+			center /= fvs.size();
+
+			for (uint32_t j = 0; j < fvs.size(); j++)
+			{
+				Vector3d x = hmi.points.col(fvs[j]) - ori, y = hmi.points.col(fvs[(j + 1) % fvs.size()]) - ori, z = center - ori;
+				res += -((x[0] * y[1] * z[2] + x[1] * y[2] * z[0] + x[2] * y[0] * z[1]) - (x[2] * y[1] * z[0] + x[1] * y[0] * z[2] + x[0] * y[2] * z[1]));
+			}
+		}
+		if (res > 0)
+		{
+			for (const uint32_t f : component)
+			{
+				const auto fvs = hmi.face_vs[f];
+				std::reverse(fvs.begin(), fvs.end());
+			}
 		}
 	}
 }
@@ -1233,16 +1239,24 @@ void MeshProcessing3D::orient_volume_mesh(Mesh3DStorage &hmi)
 			V_map_reverse.push_back(v);
 		}
 	std::vector<uint32_t> boundary_fvs;
+	Eigen::Matrix3Xd cell_centers(3, std::count(hmi.face_boundary.begin(), hmi.face_boundary.end(), true));
 	for (int f = 0; f < hmi.n_faces(); ++f)
 		if (hmi.face_boundary[f])
 		{
 			boundary_fvs.clear();
 			for (const auto v : hmi.face_vs[f])
 				boundary_fvs.push_back(V_map[v]);
+
+			const auto cell_vs = hmi.cell_vs[hmi.face_hs[f][0]];
+			auto center = cell_centers.col(M_sur.face_vs.size());
+			center.setZero();
+			for (const auto v : cell_vs)
+				center += hmi.points.col(v) / cell_vs.size();
+
 			M_sur.face_vs.push_back(boundary_fvs);
 		}
 	build_connectivity(M_sur);
-	orient_surface_mesh(M_sur);
+	orient_surface_mesh(M_sur, cell_centers);
 
 	int fn_ = 0;
 	for (int f = 0; f < hmi.n_faces(); ++f)

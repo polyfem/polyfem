@@ -144,18 +144,15 @@ namespace polyfem::assembler
 	bool MooneyRivlin3ParamSymbolic::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
 														   const Eigen::Index p, const MatrixNd &displacement_grad, OutputStress &output) const
 	{
-		const auto &local_pts = data.local_pts;
 		const auto &def_grad = output.deformation();
 		if (output.needs_energy)
-			output.energy = elastic_energy<double>(vals.val.row(p), vals.element_id, def_grad);
+			output.energy = elastic_energy<double>(vals.val.row(p), data.t, vals.element_id, def_grad);
 		if (!output.needs_stress)
 			return true;
-		// Preserve the symbolic model's existing parameter time convention.
-		const double material_time = 0;
-		const double c1 = c1_(local_pts.row(p), material_time, vals.element_id);
-		const double c2 = c2_(local_pts.row(p), material_time, vals.element_id);
-		const double c3 = c3_(local_pts.row(p), material_time, vals.element_id);
-		const double d1 = d1_(local_pts.row(p), material_time, vals.element_id);
+		const double c1 = c1_(vals.val.row(p), data.t, vals.element_id);
+		const double c2 = c2_(vals.val.row(p), data.t, vals.element_id);
+		const double c3 = c3_(vals.val.row(p), data.t, vals.element_id);
+		const double d1 = d1_(vals.val.row(p), data.t, vals.element_id);
 		const Eigen::MatrixXd def_grad_T = def_grad.transpose();
 		Eigen::MatrixXd stress_tensor;
 		autogen::generate_gradient(c1, c2, c3, d1, def_grad_T, stress_tensor);
@@ -187,7 +184,7 @@ namespace polyfem::assembler
 
 		Eigen::MatrixXd grad, hess;
 		get_grad_hess_symbolic(c1, c2, c3, d1, F, grad, hess);
-		// get_grad_hess_autodiff(c1, c2, c3, d1, global_pts, el_id, F, grad, hess);
+		// get_grad_hess_autodiff(c1, c2, c3, d1, global_pts, t, el_id, F, grad, hess);
 
 		// Stress is S_ij = ∂W(F)/∂F_ij
 		stress = grad;
@@ -217,7 +214,7 @@ namespace polyfem::assembler
 
 		Eigen::MatrixXd grad, hess;
 		get_grad_hess_symbolic(c1, c2, c3, d1, F, grad, hess);
-		// get_grad_hess_autodiff(c1, c2, c3, d1, global_pts, el_id, F, grad, hess);
+		// get_grad_hess_autodiff(c1, c2, c3, d1, global_pts, t, el_id, F, grad, hess);
 
 		// Stress is S_ij = ∂W(F)/∂F_ij
 		stress = grad;
@@ -225,53 +222,13 @@ namespace polyfem::assembler
 		result = (hess * stress.reshaped(size() * size(), 1)).reshaped(size(), size());
 	}
 
-	void MooneyRivlin3ParamSymbolic::compute_stress_grad_multiply_vect(
-		const OptAssemblerData &data,
-		const Eigen::MatrixXd &vect,
-		Eigen::MatrixXd &stress,
-		Eigen::MatrixXd &result) const
-	{
-
-		const double t = data.t;
-		const int el_id = data.el_id;
-		const Eigen::MatrixXd &local_pts = data.local_pts;
-		const Eigen::MatrixXd &global_pts = data.global_pts;
-		const Eigen::MatrixXd &grad_u_i = data.grad_u_i;
-
-		Eigen::MatrixXd F = grad_u_i;
-		for (int d = 0; d < size(); ++d)
-			F(d, d) += 1.;
-		Eigen::MatrixXd F_T = F.transpose();
-
-		const double c1 = c1_(global_pts, t, el_id);
-		const double c2 = c2_(global_pts, t, el_id);
-		const double c3 = c3_(global_pts, t, el_id);
-		const double d1 = d1_(global_pts, t, el_id);
-
-		Eigen::MatrixXd grad, hess;
-		get_grad_hess_symbolic(c1, c2, c3, d1, F, grad, hess);
-		// get_grad_hess_autodiff(c1, c2, c3, d1, global_pts, el_id, F, grad, hess);
-
-		// Stress is S_ij = ∂W(F)/∂F_ij
-		stress = grad;
-		result.resize(hess.rows(), vect.size());
-		for (int i = 0; i < hess.rows(); ++i)
-			if (vect.rows() == 1)
-				// Compute ∂S_ij/∂F_kl * v_k, same as ∂S_ij/∂F_kl * v_i since the hessian is symmetric
-				result.row(i) = vect * hess.row(i).reshaped(size(), size());
-			else
-				// Compute ∂S_ij/∂F_kl * v_l, same as ∂S_ij/∂F_kl * v_j since the hessian is symmetric
-				result.row(i) = hess.row(i).reshaped(size(), size()) * vect;
-	}
-
 	template <typename T>
 	T MooneyRivlin3ParamSymbolic::elastic_energy(
 		const RowVectorNd &p,
+		const double t,
 		const int el_id,
 		const AutoDiffGradMat<T> &def_grad) const
 	{
-		const double t = 0; // TODO
-
 		const double c1 = c1_(p, t, el_id);
 		const double c2 = c2_(p, t, el_id);
 		const double c3 = c3_(p, t, el_id);
@@ -282,10 +239,18 @@ namespace polyfem::assembler
 		const auto F_tilde = def_grad;
 		const auto right_cauchy_green = F_tilde * F_tilde.transpose();
 
-		const auto I1_tilde = pow(J, -2. / size()) * first_invariant(right_cauchy_green);
-		const auto I2_tilde = pow(J, -4. / size()) * second_invariant(right_cauchy_green);
+		T I1 = first_invariant(right_cauchy_green);
+		T I2 = second_invariant(right_cauchy_green);
+		if (size() == 2) // plane strain, unit stretch out of the plane
+		{
+			I2 += I1;
+			I1 += T(1);
+		}
 
-		const T val = c1 * (I1_tilde - size()) + c2 * (I2_tilde - size()) + c3 * (I1_tilde - size()) * (I2_tilde - size()) + d1 * log_J * log_J;
+		const T I1_tilde = pow(J, -2. / 3) * I1;
+		const T I2_tilde = pow(J, -4. / 3) * I2;
+
+		const T val = c1 * (I1_tilde - 3) + c2 * (I2_tilde - 3) + c3 * (I1_tilde - 3) * (I2_tilde - 3) + d1 * log_J * log_J;
 
 		return val;
 	}
@@ -300,7 +265,7 @@ namespace polyfem::assembler
 		autogen::generate_hessian(c1, c2, c3, d1, F, hess);
 	}
 
-	void MooneyRivlin3ParamSymbolic::get_grad_hess_autodiff(const double c1, const double c2, const double c3, const double d1, const Eigen::MatrixXd &global_pts, const int el_id, const Eigen::MatrixXd &F, Eigen::MatrixXd &grad, Eigen::MatrixXd &hess) const
+	void MooneyRivlin3ParamSymbolic::get_grad_hess_autodiff(const double c1, const double c2, const double c3, const double d1, const Eigen::MatrixXd &global_pts, const double t, const int el_id, const Eigen::MatrixXd &F, Eigen::MatrixXd &grad, Eigen::MatrixXd &hess) const
 	{
 		typedef DScalar2<double, Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 9, 1>> Diff;
 
@@ -312,7 +277,7 @@ namespace polyfem::assembler
 			for (int j = 0; j < size(); ++j)
 				def_grad(i, j) = Diff(i + j * size(), F(i, j));
 
-		const auto energy = elastic_energy(global_pts, el_id, def_grad);
+		const auto energy = elastic_energy(global_pts, t, el_id, def_grad);
 
 		// Grad is ∂W(F)/∂F_ij
 		grad = energy.getGradient().reshaped(size(), size());
@@ -344,7 +309,7 @@ namespace polyfem::assembler
 			for (int d = 0; d < size(); ++d)
 				def_grad(d, d) += T(1);
 
-			const T val = elastic_energy(data.vals.val.row(p), data.vals.element_id, def_grad);
+			const T val = elastic_energy(data.vals.val.row(p), data.t, data.vals.element_id, def_grad);
 
 			energy += val * data.da(p);
 		}
@@ -394,7 +359,7 @@ namespace polyfem::assembler
 			def_grad = local_disp.transpose() * delF_delU + Eigen::Matrix<double, dim, dim>::Identity(size(), size());
 			def_grad_T = def_grad.transpose();
 
-			const double t = 0;
+			const double t = data.t;
 			const double c1 = c1_(data.vals.val.row(p), t, data.vals.element_id);
 			const double c2 = c2_(data.vals.val.row(p), t, data.vals.element_id);
 			const double c3 = c3_(data.vals.val.row(p), t, data.vals.element_id);
@@ -453,7 +418,7 @@ namespace polyfem::assembler
 			// Id + grad d
 			def_grad = local_disp.transpose() * delF_delU + Eigen::Matrix<double, dim, dim>::Identity(size(), size());
 
-			const double t = 0;
+			const double t = data.t;
 			const double c1 = c1_(data.vals.val.row(p), t, data.vals.element_id);
 			const double c2 = c2_(data.vals.val.row(p), t, data.vals.element_id);
 			const double c3 = c3_(data.vals.val.row(p), t, data.vals.element_id);

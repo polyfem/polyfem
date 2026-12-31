@@ -31,10 +31,20 @@
         "doc": "A list of functionals. Their sum is the functional being optimized."
     },
     {
+        "pointer": "/functionals/*",
+        "type": "object",
+        "doc": "A functional, its options are described in objective-spec.json."
+    },
+    {
         "pointer": "/stopping_conditions",
         "type": "list",
         "default": [],
         "doc": "A list of functionals. The optimization stops if these functionals are all negative, even if the objective gradient norm is not small enough."
+    },
+    {
+        "pointer": "/stopping_conditions/*",
+        "type": "object",
+        "doc": "A functional, its options are described in objective-spec.json."
     },
     {
         "pointer": "/states",
@@ -139,12 +149,6 @@
         "doc": "Minimum scaled Jacobian that triggers remeshing."
     },
     {
-        "pointer": "/states/*/reuse_stiffness_factorization",
-        "default": -1,
-        "type": "int",
-        "doc": "Specify the state ID, whose stiffness matrix factorization is used to solve this state. Only relevant for linear problems."
-    },
-    {
         "pointer": "/output",
         "default": null,
         "type": "object",
@@ -172,7 +176,7 @@
         "pointer": "/output/log",
         "spec_file": "log.json",
         "type": "include",
-        "doc": "Setting for the output log."
+        "doc": "Setting for the output log. The simulations write to the same log, their own settings are not used."
     },
     {
         "pointer": "/output/solution",
@@ -385,6 +389,10 @@
         "default": []
     },
     {
+        "pointer": "/variable_to_simulation/*/active_dimensions/*",
+        "type": "int"
+    },
+    {
         "pointer": "/variable_to_simulation/*/state",
         "type": "int"
     },
@@ -468,291 +476,10 @@
         "type": "int"
     },
     {
-        "pointer": "/variable_to_simulation/*/composition/*/type",
-        "type": "string",
-        "options": [
-            "per-body-to-per-elem",
-            "per-body-to-per-node",
-            "E-nu-to-lambda-mu",
-            "slice",
-            "exp",
-            "scale",
-            "power",
-            "append-values",
-            "append-const",
-            "linear-filter",
-            "bounded-biharmonic-weights",
-            "scalar-velocity-parametrization"
-        ]
-    },
-    {
         "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "bounded-biharmonic-weights",
-        "type": "object",
-        "required": [
-            "num_control_vertices",
-            "num_vertices",
-            "allow_rotations"
-        ],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "scalar-velocity-parametrization",
-        "type": "object",
-        "required": [
-            "start_val",
-            "dt"
-        ],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "append-const",
-        "type": "object",
-        "required": [
-            "value",
-            "size",
-            "type"
-        ],
-        "optional": [
-            "start"
-        ],
-        "doc": "Append repeated constant at the end of the input vector"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/size",
-        "type": "int"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/value",
-        "type": "float"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "append-values",
-        "type": "object",
-        "required": [
-            "values",
-            "type"
-        ],
-        "optional": [
-            "start"
-        ],
-        "doc": "Append a list of constants at the end of the input vector"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/start",
-        "type": "int",
-        "default": -1
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/values",
-        "type": "list"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/values/*",
-        "type": "float"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "slice",
-        "type": "object",
-        "required": [
-            "type"
-        ],
-        "optional": [
-            "from",
-            "to",
-            "parameter_index",
-            "last"
-        ],
-        "doc": "Ouputs x[from:to], where x is the input vector"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/from",
-        "default": -1,
-        "type": "int"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/to",
-        "default": -1,
-        "type": "int"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/last",
-        "type": "int",
-        "default": -1
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/parameter_index",
-        "default": -1,
-        "type": "int"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "power",
-        "type": "object",
-        "required": [
-            "power",
-            "type"
-        ],
-        "doc": "Ouputs x ^ power, where x is the input vector"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/power",
-        "type": "float"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "exp",
-        "type": "object",
-        "required": [
-            "type"
-        ],
-        "optional": [
-            "from",
-            "to"
-        ],
-        "doc": "Ouputs exp(x), where x is the input vector"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "scale",
-        "type": "object",
-        "required": [
-            "type",
-            "value",
-            "type"
-        ],
-        "doc": "Ouputs x * value, where x is the input vector"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/dimension",
-        "type": "int"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation",
-        "type": "object",
-        "default": null,
-        "optional": [
-            "translation",
-            "rotation",
-            "rotation_mode",
-            "scale",
-            "dimensions"
-        ]
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/rotation_mode",
-        "type": "string",
-        "default": "xyz",
-        "doc": "Type of rotation, supported are any permutation of [xyz]+, axis_angle, quaternion, or rotation_vector."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/translation",
-        "type": "list",
-        "default": [],
-        "doc": "Translate (two entries for 2D problems or three entries for 3D problems)."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/rotation",
-        "type": "list",
-        "default": [],
-        "doc": "Rotate, in 2D, one number, the rotation angle, in 3D, three or four Euler angles, axis+angle, or a unit quaternion. Depends on rotation mode."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/scale",
-        "type": "list",
-        "default": [],
-        "doc": "Scale by specified factors along axes (two entries for 2D problems or three entries for 3D problems)."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/dimensions",
-        "type": "float",
-        "default": 1,
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/dimensions",
-        "type": "list",
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/dimensions/*",
-        "type": "float",
-        "default": 0
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/translation/*",
-        "type": "float",
-        "default": 0
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/rotation/*",
-        "default": 0,
-        "type": "float"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/scale/*",
-        "default": 0,
-        "type": "float"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/dimensions",
-        "type": "list"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/dimensions/*",
-        "type": "int"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "per-body-to-per-elem",
-        "type": "object",
-        "required": [
-            "state",
-            "type"
-        ],
-        "doc": "From per volume selection to per element."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "per-body-to-per-node",
-        "type": "object",
-        "required": [
-            "state",
-            "type"
-        ],
-        "doc": "From per volume selection to per FE node."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "E-nu-to-lambda-mu",
-        "type": "object",
-        "required": [
-            "is_volume",
-            "type"
-        ]
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/is_volume",
-        "type": "bool"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*",
-        "type_name": "linear-filter",
-        "type": "object",
-        "required": [
-            "state",
-            "radius",
-            "type"
-        ],
-        "doc": "Apply linear smoothing filter on a field per element."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/state",
-        "type": "int"
+        "type": "include",
+        "spec_file": "parametrization-spec.json",
+        "doc": "A function that is applied to the optimization variables, the entries are applied in the given order."
     },
     {
         "pointer": "/parameters",
@@ -778,7 +505,10 @@
     },
     {
         "pointer": "/parameters/*/number",
-        "type": "int"
+        "type": "int",
+        "min": 0,
+        "default": "skip",
+        "doc": "Number of variables of this block. If it is not given, it is the length of `initial`."
     },
     {
         "pointer": "/parameters/*/number",
@@ -787,8 +517,7 @@
             "surface_selection",
             "state"
         ],
-        "default": null,
-        "doc": "TODO"
+        "doc": "One variable per coordinate of the nodes on the selected surfaces of the state."
     },
     {
         "pointer": "/parameters/*/number",
@@ -798,7 +527,7 @@
             "state",
             "exclude_boundary_nodes"
         ],
-        "doc": "TODO"
+        "doc": "One variable per coordinate of the nodes in the selected volumes of the state."
     },
     {
         "pointer": "/parameters/*/initial",
@@ -814,27 +543,27 @@
         "type": "float"
     },
     {
-        "pointer": "/parameters/*/state",
+        "pointer": "/parameters/*/number/state",
         "type": "int"
     },
     {
-        "pointer": "/parameters/*/surface_selection",
+        "pointer": "/parameters/*/number/surface_selection",
         "type": "list"
     },
     {
-        "pointer": "/parameters/*/surface_selection/*",
+        "pointer": "/parameters/*/number/surface_selection/*",
         "type": "int"
     },
     {
-        "pointer": "/parameters/*/volume_selection",
+        "pointer": "/parameters/*/number/volume_selection",
         "type": "list"
     },
     {
-        "pointer": "/parameters/*/volume_selection/*",
+        "pointer": "/parameters/*/number/volume_selection/*",
         "type": "int"
     },
     {
-        "pointer": "/parameters/*/exclude_boundary_nodes",
+        "pointer": "/parameters/*/number/exclude_boundary_nodes",
         "type": "bool"
     },
     {
@@ -866,7 +595,7 @@
         "pointer": "/solver/advanced/solve_in_order",
         "default": [],
         "type": "list",
-        "doc": "Run forward simulations in order."
+        "doc": "Not used, accepted for old input files. The order of the forward simulations follows from initial_guess of the states."
     },
     {
         "pointer": "/solver/advanced/solve_in_order/*",
@@ -889,6 +618,6 @@
         "pointer": "/solver/advanced/smooth_line_search",
         "default": false,
         "type": "bool",
-        "doc": "Whether to apply slim smoothing to the optimization line search."
+        "doc": "Deprecated, has no effect. Use `enable_slim` to smooth the mesh after each optimization step."
     }
 ]

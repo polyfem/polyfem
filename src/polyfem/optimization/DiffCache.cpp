@@ -79,7 +79,7 @@ namespace polyfem
 			}
 			else // static formulation
 			{
-				if (varform.primary_assembler().is_linear() && !varform.is_contact_enabled() && !varform.is_homogenization())
+				if (varform.is_problem_linear() && !varform.is_homogenization())
 				{
 					hessian.setZero();
 					StiffnessMatrix stiffness;
@@ -182,18 +182,25 @@ namespace polyfem
 		}
 	} // namespace
 
-	void DiffCache::init(const int dimension, const int ndof, const int n_time_steps)
+	void DiffCache::clear()
 	{
 		cur_size_ = 0;
+		revision_.reset();
+		adjoint_mat_.resize(0, 0);
+	}
+
+	void DiffCache::init(const int dimension, const int ndof, const int n_time_steps)
+	{
+		clear();
 		n_time_steps_ = n_time_steps;
 
-		u_.setZero(ndof, n_time_steps + 1);
+		u_.assign(n_time_steps + 1, Eigen::MatrixXd::Zero(ndof, 1));
 		disp_grad_.assign(n_time_steps + 1, Eigen::MatrixXd::Zero(dimension, dimension));
 		if (n_time_steps_ > 0)
 		{
 			bdf_order_.setZero(n_time_steps + 1);
-			v_.setZero(ndof, n_time_steps + 1);
-			acc_.setZero(ndof, n_time_steps + 1);
+			v_ = u_;
+			acc_ = u_;
 			// gradu_h_prev_.resize(n_time_steps + 1);
 		}
 		gradu_h_.resize(n_time_steps + 1);
@@ -214,7 +221,7 @@ namespace polyfem
 		const ipc::TangentialCollisions &tangential_adhesion_set,
 		const Eigen::MatrixXd &disp_grad)
 	{
-		u_ = u;
+		u_[0] = u;
 
 		gradu_h_[0] = gradu_h;
 		collision_set_[0] = collision_set;
@@ -237,13 +244,15 @@ namespace polyfem
 		// const StiffnessMatrix &gradu_h_prev,
 		const ipc::NormalCollisions &collision_set,
 		const ipc::GCPCollisions &smooth_collision_set,
-		const ipc::TangentialCollisions &friction_collision_set)
+		const ipc::TangentialCollisions &friction_collision_set,
+		const ipc::NormalCollisions &normal_adhesion_set,
+		const ipc::TangentialCollisions &tangential_adhesion_set)
 	{
 		bdf_order_(cur_step) = cur_bdf_order;
 
-		u_.col(cur_step) = u;
-		v_.col(cur_step) = v;
-		acc_.col(cur_step) = acc;
+		u_[cur_step] = u;
+		v_[cur_step] = v;
+		acc_[cur_step] = acc;
 
 		gradu_h_[cur_step] = gradu_h;
 		// gradu_h_prev_[cur_step] = gradu_h_prev;
@@ -251,6 +260,8 @@ namespace polyfem
 		collision_set_[cur_step] = collision_set;
 		smooth_collision_set_[cur_step] = smooth_collision_set;
 		friction_collision_set_[cur_step] = friction_collision_set;
+		normal_adhesion_collision_set_[cur_step] = normal_adhesion_set;
+		tangential_adhesion_collision_set_[cur_step] = tangential_adhesion_set;
 
 		cur_size_++;
 	}
@@ -264,7 +275,7 @@ namespace polyfem
 		const ipc::NormalCollisions &normal_adhesion_set,
 		const Eigen::MatrixXd &disp_grad)
 	{
-		u_.col(cur_step) = u;
+		u_[cur_step] = u;
 		gradu_h_[cur_step] = gradu_h;
 		collision_set_[cur_step] = collision_set;
 		smooth_collision_set_[cur_step] = smooth_collision_set;
@@ -344,20 +355,16 @@ namespace polyfem
 				Eigen::MatrixXd vel, acc;
 				if (step == 0)
 				{
-					if (dynamic_cast<time_integrator::BDF *>(solve_data->time_integrator.get()))
-					{
-						const auto bdf_integrator = dynamic_cast<time_integrator::BDF *>(solve_data->time_integrator.get());
-						vel = bdf_integrator->weighted_sum_v_prevs();
-					}
-					else if (dynamic_cast<time_integrator::ImplicitEuler *>(solve_data->time_integrator.get()))
-					{
-						const auto euler_integrator = dynamic_cast<time_integrator::ImplicitEuler *>(solve_data->time_integrator.get());
-						vel = euler_integrator->v_prev();
-					}
-					else
+					const auto &integrator = solve_data->time_integrator;
+					if (!dynamic_cast<time_integrator::BDF *>(integrator.get()) && !dynamic_cast<time_integrator::ImplicitEuler *>(integrator.get()))
 						log_and_throw_error("Differentiable code doesn't support this time integrator!");
 
-					acc.setZero(varform.primary_space().ndof(), 1);
+					vel = integrator->v_prev();
+					initial_velocities_.resize(vel.rows(), integrator->steps());
+					for (int i = 0; i < integrator->steps(); ++i)
+						initial_velocities_.col(i) = integrator->v_prevs()[i];
+
+					acc = integrator->a_prev();
 				}
 				else
 				{
@@ -365,7 +372,7 @@ namespace polyfem
 					acc = solve_data->time_integrator->compute_acceleration(vel);
 				}
 
-				cache_quantities_transient(step, solve_data->time_integrator->steps(), sol, vel, acc, gradu_h, cur_collision_set, cur_smooth_collision_set, cur_friction_set);
+				cache_quantities_transient(step, solve_data->time_integrator->steps(), sol, vel, acc, gradu_h, cur_collision_set, cur_smooth_collision_set, cur_friction_set, cur_normal_adhesion_set, cur_tangential_adhesion_set);
 			}
 		}
 		else

@@ -36,7 +36,6 @@ namespace polyfem::assembler
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 
 		std::string name() const override { return "MooneyRivlin3ParamSymbolic"; }
-		bool allow_inversion() const override { return false; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 		bool compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
@@ -50,11 +49,6 @@ namespace polyfem::assembler
 		void compute_stress_grad_multiply_stress(const OptAssemblerData &data,
 												 Eigen::MatrixXd &stress,
 												 Eigen::MatrixXd &result) const override;
-
-		void compute_stress_grad_multiply_vect(const OptAssemblerData &data,
-											   const Eigen::MatrixXd &vect,
-											   Eigen::MatrixXd &stress,
-											   Eigen::MatrixXd &result) const override;
 
 	private:
 		GenericMatParam c1_;
@@ -71,9 +65,9 @@ namespace polyfem::assembler
 		void compute_energy_aux_gradient_fast(const NonLinearAssemblerData &data, Eigen::VectorXd &G_flattened) const;
 
 		template <typename T>
-		T elastic_energy(const RowVectorNd &p, const int el_id, const AutoDiffGradMat<T> &def_grad) const;
+		T elastic_energy(const RowVectorNd &p, const double t, const int el_id, const AutoDiffGradMat<T> &def_grad) const;
 
 		void get_grad_hess_symbolic(const double c1, const double c2, const double c3, const double d1, const Eigen::MatrixXd &def_grad, Eigen::MatrixXd &grad, Eigen::MatrixXd &hess) const;
-		void get_grad_hess_autodiff(const double c1, const double c2, const double c3, const double d1, const Eigen::MatrixXd &global_pts, const int el_id, const Eigen::MatrixXd &F, Eigen::MatrixXd &grad, Eigen::MatrixXd &hess) const;
+		void get_grad_hess_autodiff(const double c1, const double c2, const double c3, const double d1, const Eigen::MatrixXd &global_pts, const double t, const int el_id, const Eigen::MatrixXd &F, Eigen::MatrixXd &grad, Eigen::MatrixXd &hess) const;
 	};
 } // namespace polyfem::assembler

@@ -43,8 +43,8 @@ namespace polyfem::solver
 	{
 		// Largest alpha in (0, 1] with x0 + alpha (x1 - x0) >= floor. A DOF
 		// already below its floor (only possible from outside data) is ignored
-		// here and rejected by is_step_valid; returning 0 would abort the line
-		// search outright.
+		// here, returning 0 would abort the line search outright;
+		// is_step_valid only rejects a growth that is not positive.
 		double alpha = 1.0;
 		for (int i = 0; i < x0.size(); ++i)
 		{

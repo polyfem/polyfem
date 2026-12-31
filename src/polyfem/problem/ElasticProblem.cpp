@@ -250,12 +250,6 @@ namespace polyfem
 		void ElasticProblemZeroBC::dirichlet_bc(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int) const
 		{
 			val = Eigen::MatrixXd::Zero(pts.rows(), mesh.dimension());
-
-			for (long i = 0; i < pts.rows(); ++i)
-			{
-				if (mesh.get_boundary_id(global_ids(i)) > 0)
-					val.row(i).setZero();
-			}
 		}
 
 		namespace

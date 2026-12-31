@@ -141,8 +141,20 @@ namespace polyfem::solver
 
 	Eigen::VectorXd DirichletNodesVariableToSimulation::inverse_eval() const
 	{
-		logger().warn("Inverse eval is not implemented in {}; falling back to zero.", name());
-		return parametrization_.inverse_eval(Eigen::VectorXd::Zero(para_out_dof()));
+		const auto &varform = *varforms_[0];
+		Eigen::VectorXd y = Eigen::VectorXd::Zero(para_out_dof());
+		for (int i = 0; i < active_geom_nodes_.size(); ++i)
+		{
+			const int node = varform.primary_space().space_in_node_to_node(active_geom_nodes_(i));
+			const int tag = varform.primary_space().node_tag(node);
+			Eigen::MatrixXd value;
+			varform.get_problem().dirichlet_nodal_value(
+				varform.get_mesh(), node, tag, varform.get_mesh().point(active_geom_nodes_(i)), /*t=*/0, value);
+			for (int d = 0; d < dim_; ++d)
+				if (varform.get_problem().is_nodal_dimension_dirichlet(node, tag, d))
+					y(i * dim_ + d) = value(d);
+		}
+		return parametrization_.inverse_eval(y);
 	}
 
 	Eigen::VectorXd DirichletNodesVariableToSimulation::apply_parametrization_jacobian(const Eigen::VectorXd &, const Eigen::VectorXd &) const

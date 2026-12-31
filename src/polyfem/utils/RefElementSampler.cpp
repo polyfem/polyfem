@@ -2,6 +2,7 @@
 #include <polyfem/mesh/MeshUtils.hpp>
 
 #include <polyfem/quadrature/PolyhedronQuadrature.hpp>
+#include <polyfem/utils/Logger.hpp>
 
 #include <igl/predicates/ear_clipping.h>
 
@@ -14,6 +15,7 @@
 #include <igl/triangle/triangulate.h>
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 
@@ -82,18 +84,6 @@ namespace polyfem
 
 		namespace
 		{
-			constexpr double PYRAMID_APEX_EPS = 1e-8;
-
-			void avoid_pyramid_apex(Eigen::MatrixXd &V)
-			{
-				assert(V.cols() == 3);
-				for (int i = 0; i < V.rows(); ++i)
-				{
-					if (std::abs(V(i, 2) - 1.0) < PYRAMID_APEX_EPS)
-						V(i, 2) = 1.0 - PYRAMID_APEX_EPS;
-				}
-			}
-
 			void add_tet(const std::array<int, 4> &tmp, const Eigen::MatrixXd &V, int &index, Eigen::MatrixXi &T)
 			{
 				if (tmp[0] >= 0 && tmp[1] >= 0 && tmp[2] >= 0 && tmp[3] >= 0)
@@ -177,7 +167,7 @@ namespace polyfem
 					}
 				}
 				V.conservativeResize(index, 3);
-				avoid_pyramid_apex(V);
+				RefElementSampler::avoid_pyramid_apex(V);
 
 				std::array<int, 8> indices;
 				std::array<int, 4> tmp;
@@ -325,6 +315,18 @@ namespace polyfem
 			F.block(3 * index, 0, index, 1) = T.col(2);
 			F.block(3 * index, 1, index, 1) = T.col(0);
 			F.block(3 * index, 2, index, 1) = T.col(3);
+		}
+
+		void RefElementSampler::avoid_pyramid_apex(Eigen::MatrixXd &V)
+		{
+			constexpr double PYRAMID_APEX_EPS = 1e-8;
+
+			assert(V.cols() == 3);
+			for (int i = 0; i < V.rows(); ++i)
+			{
+				if (std::abs(V(i, 2) - 1.0) < PYRAMID_APEX_EPS)
+					V(i, 2) = 1.0 - PYRAMID_APEX_EPS;
+			}
 		}
 
 		void RefElementSampler::init(const bool is_volume, const int n_elements, double target_rel_area)
@@ -575,11 +577,20 @@ namespace polyfem
 
 		void RefElementSampler::sample_polygon(const Eigen::MatrixXd &poly, Eigen::MatrixXd &pts, Eigen::MatrixXi &faces, Eigen::MatrixXi &edges) const
 		{
+			// area_param_ is relative to the element, which has any size here.
+			double polygon_area = 0;
+			for (int i = 0; i < poly.rows(); ++i)
+			{
+				const Eigen::RowVector2d a = poly.row(i) - poly.row(0), b = poly.row((i + 1) % poly.rows()) - poly.row(0);
+				polygon_area += (a(0) * b(1) - a(1) * b(0)) / 2;
+			}
+			const double max_area = area_param_ * std::abs(polygon_area);
 
 #ifdef POLYFEM_WITH_TRIANGLE
 			Eigen::MatrixXi E(poly.rows(), 2);
 			const Eigen::MatrixXd H(0, 2);
-			const std::string flags = "Qzqa" + std::to_string(area_param_ / 10.0);
+			// Triangle does not read exponents.
+			const std::string flags = fmt::format("Qzqa{:.30f}", max_area);
 
 			for (int i = 0; i < poly.rows(); ++i)
 				E.row(i) << i, (i + 1) % poly.rows();
@@ -595,9 +606,9 @@ namespace polyfem
 
 			igl::doublearea(poly, faces, area);
 
-			const double area_avg = area.array().sum() / poly.rows() / 2;
-
-			const int n_refs = area_avg / area_param_ * 40;
+			// every refinement divides the area by 4, the largest triangle must become small enough
+			const double largest_area = area.lpNorm<Eigen::Infinity>() / 2;
+			const int n_refs = std::clamp(std::ceil(std::log2(largest_area / max_area) / 2 - 1e-6), 0., 6.);
 
 			Eigen::MatrixXi new_faces;
 

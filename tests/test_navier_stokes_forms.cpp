@@ -1,14 +1,20 @@
+#include <polyfem/assembler/NavierStokes.hpp>
+#include <polyfem/assembler/Stokes.hpp>
+#include <polyfem/basis/LagrangeBasis2d.hpp>
+#include <polyfem/io/ResourceIO.hpp>
+#include <polyfem/mesh/Mesh.hpp>
+#include <polyfem/mesh/mesh2D/Mesh2D.hpp>
 #include <polyfem/solver/NLProblem.hpp>
-#include <polyfem/solver/forms/InertiaForm.hpp>
 #include <polyfem/solver/forms/NavierStokesForm.hpp>
 #include <polyfem/solver/forms/StackedForm.hpp>
-#include <polyfem/time_integrator/BDF.hpp>
 
 #include <polysolve/linear/Solver.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -103,23 +109,57 @@ TEST_CASE("residual problem value is squared residual norm", "[form][navier_stok
 	CHECK(problem.value(x) == Catch::Approx((x - target).squaredNorm()));
 }
 
-TEST_CASE("first-order inertia updates its lifted predictor", "[form][navier_stokes]")
+TEST_CASE("one Navier-Stokes form gives the Picard and the Newton operator at any velocity", "[form][navier_stokes]")
 {
-	time_integrator::BDF integrator(
-		1, time_integrator::ImplicitTimeIntegrator::DynamicOrder::First);
-	const Eigen::Vector2d previous(1, 2);
-	integrator.init(previous, Eigen::Vector2d::Zero(), Eigen::Vector2d::Zero(), 0.25);
+	const Eigen::MatrixXd vertices = (Eigen::MatrixXd(4, 2) << 0, 0, 1, 0, 1, 1, 0, 1).finished();
+	const Eigen::MatrixXi cells = (Eigen::MatrixXi(2, 3) << 0, 1, 2, 0, 2, 3).finished();
+	const auto mesh = mesh::Mesh::create(mesh::MeshData(vertices, cells));
+	std::vector<basis::ElementBases> bases;
+	std::vector<mesh::LocalBoundary> local_boundary;
+	std::map<int, basis::InterfaceData> poly_edge_to_data;
+	std::shared_ptr<mesh::MeshNodes> mesh_nodes;
+	const int n_bases = basis::LagrangeBasis2d::build_bases(
+		dynamic_cast<const mesh::Mesh2D &>(*mesh), "NavierStokes", -1, -1, 2, false, false, false, false, false,
+		bases, local_boundary, poly_edge_to_data, mesh_nodes);
 
-	const StiffnessMatrix mass = identity_matrix(2);
-	solver::InertiaForm inertia(mass, integrator);
-	inertia.set_x_tilde_updater([](
-									const double t, const Eigen::VectorXd &, Eigen::VectorXd &target) {
-		target(0) = t;
-	});
-	inertia.update_quantities(3, Eigen::Vector2d::Zero());
+	const json material = {{"viscosity", 0.1}, {"rho", 1.5}};
+	auto stokes = std::make_shared<assembler::StokesVelocity>();
+	assembler::NavierStokesVelocity navier_stokes;
+	stokes->set_size(2);
+	navier_stokes.set_size(2);
+	stokes->add_multimaterial(0, material, Units(), io::FileSystemIO("."));
+	navier_stokes.add_multimaterial(0, material, Units(), io::FileSystemIO("."));
+	assembler::AssemblyValsCache cache;
+	cache.init(false, bases, bases);
 
-	Eigen::VectorXd residual;
-	inertia.first_derivative(Eigen::Vector2d(5, 7), residual);
-	CHECK(residual.isApprox(Eigen::Vector2d(2, 5)));
-	CHECK(integrator.acceleration_scaling() == Catch::Approx(0.25));
+	const int n = 2 * n_bases;
+	solver::NavierStokesForm form(n_bases, bases, bases, stokes, navier_stokes, cache, 0, false);
+	const auto residual = [&](const Eigen::VectorXd &x) {
+		Eigen::VectorXd result;
+		form.first_derivative(x, result);
+		return result;
+	};
+
+	// The first assembly is that of the fluid at rest, where all entries of the convection are zero.
+	CHECK(residual(Eigen::VectorXd::Zero(n)).norm() == 0);
+	for (const int seed : {1, 2})
+	{
+		CAPTURE(seed);
+		const Eigen::VectorXd x = Eigen::VectorXd::NullaryExpr(n, [&](const Eigen::Index i) { return std::sin(seed + 3. * i); });
+
+		StiffnessMatrix newton;
+		form.set_project_to_psd(false);
+		form.second_derivative(x, newton);
+		// The residual is quadratic in the velocity, so central differences with a step of one are exact.
+		Eigen::MatrixXd expected(n, n);
+		for (int i = 0; i < n; ++i)
+			expected.col(i) = (residual(x + Eigen::VectorXd::Unit(n, i)) - residual(x - Eigen::VectorXd::Unit(n, i))) / 2;
+		CHECK((Eigen::MatrixXd(newton) - expected).norm() < 1e-12 * expected.norm());
+
+		StiffnessMatrix picard;
+		form.set_project_to_psd(true);
+		form.second_derivative(x, picard);
+		CHECK((picard * x - residual(x)).norm() < 1e-12 * residual(x).norm());
+		CHECK((Eigen::MatrixXd(picard) - expected).norm() > 1e-3 * expected.norm());
+	}
 }

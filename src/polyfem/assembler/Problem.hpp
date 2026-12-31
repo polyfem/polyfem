@@ -40,6 +40,12 @@ namespace polyfem
 				(void)element_id;
 				rhs(assembler, pts, t, val, fe_space_id);
 			}
+			/// Applies the density of the material to values of rhs. A load is a force per mass; the terms of an
+			/// exact solution that do not come from the inertia are forces per volume.
+			virtual void apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
+			{
+				val.array().colwise() *= density.array();
+			}
 			virtual bool is_rhs_zero(const int fe_space_id = -1) const = 0;
 			/// Whether volume loads may depend on time; unknown providers default to true.
 			/// Entries may differ by body/FE space; the mesh partition must stay fixed.
@@ -50,6 +56,8 @@ namespace polyfem
 			virtual void pressure_bc(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, const Eigen::MatrixXd &normals, const double t, Eigen::MatrixXd &val) const {}
 			virtual double pressure_cavity_bc(const int boundary_id, const double t) const { return 0; }
 
+			/// Whether the Neumann value of this boundary follows the normal.
+			virtual bool is_boundary_normal_aligned(const int boundary_id, const int fe_space_id = -1) const { return false; }
 			virtual bool is_boundary_pressure(const int boundary_id) const { return std::find(pressure_boundary_ids_.begin(), pressure_boundary_ids_.end(), boundary_id) != pressure_boundary_ids_.end(); }
 
 			virtual void dirichlet_nodal_value(const mesh::Mesh &mesh, const int node_id, const int tag, const RowVectorNd &pt, const double t, Eigen::MatrixXd &val, const int fe_space_id = -1) const {}
@@ -71,9 +79,14 @@ namespace polyfem
 			virtual void initial_solution(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &pts, Eigen::MatrixXd &val, const int fe_space_id = -1) const {}
 			virtual void initial_velocity(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &pts, Eigen::MatrixXd &val, const int fe_space_id = -1) const {}
 			virtual void initial_acceleration(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &pts, Eigen::MatrixXd &val, const int fe_space_id = -1) const {}
-			virtual void initial_density(const Eigen::MatrixXd &pts, Eigen::MatrixXd &val) const {}
 
 			virtual void set_parameters(const json &params, const io::ResourceIO &resources) {}
+
+			// Fails if a value for this FE space has fewer components than its solution.
+			virtual void check_components(const int size, const int fe_space_id) const {}
+
+			// Fails if the reference solution or its gradient has too few components for a mesh of this dimension.
+			virtual void check_reference(const int dim) const {}
 
 			virtual bool might_have_no_dirichlet() { return false; }
 			virtual bool is_dimension_dirichet(const int tag, const int dim, const int fe_space_id = -1) const { return true; }
@@ -132,8 +145,6 @@ namespace polyfem
 			std::vector<int> normal_aligned_neumann_boundary_ids_;
 			std::vector<int> pressure_boundary_ids_;
 			std::vector<int> pressure_cavity_ids_;
-
-			bool updated_dirichlet_node_ordering_ = false;
 
 			std::string name_;
 		};

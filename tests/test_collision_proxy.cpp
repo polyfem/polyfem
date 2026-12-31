@@ -9,6 +9,11 @@
 #include <polyfem/varforms/VarForm.hpp>
 #include <polyfem/utils/JSONUtils.hpp>
 
+#include <polyfem/basis/LagrangeBasis3d.hpp>
+#include <polyfem/mesh/MeshData.hpp>
+#include <polyfem/mesh/mesh3D/NCMesh3D.hpp>
+
+#include "SmallScene.hpp"
 #include "VarFormTestAccess.hpp"
 #include "TestTempPath.hpp"
 
@@ -208,21 +213,18 @@ TEST_CASE("build collision proxy", "[build_collision_proxy]")
 		*debug.bases, *debug.geometry_bases, *debug.total_local_boundary, debug.n_bases, debug.mesh->dimension(),
 		/*max_edge_length=*/0.1, proxy_vertices, proxy_faces, displacement_map_entries, tessellation);
 
-#if defined(WIN32) && defined(NDEBUG)
-	CHECK(proxy_vertices.rows() == 488);
-	CHECK(proxy_faces.rows() == 972);
-#else
-	if (tessellation == CollisionProxyTessellation::REGULAR)
-	{
-		CHECK(proxy_vertices.rows() == 1217);
-		CHECK(proxy_faces.rows() == 2430);
-		// REQUIRE(igl::writePLY("proxy-regular.ply", proxy_vertices, proxy_faces));
-	}
-#endif
 	Eigen::MatrixXd V;
 	Eigen::MatrixXi F, T;
 	build_mesh_matrices(debug, V, T);
 	igl::boundary_facets(T, F);
+	if (tessellation == CollisionProxyTessellation::REGULAR)
+	{
+		// Every face has a grid with the same number of segments per edge.
+		const int n_segments = std::ceil(polyfem::mesh::max_edge_length(V, F) / 0.1);
+		CHECK(proxy_faces.rows() == F.rows() * n_segments * n_segments);
+		CHECK(proxy_vertices.rows() == F.rows() * n_segments * n_segments / 2 + 2);
+		// REQUIRE(igl::writePLY("proxy-regular.ply", proxy_vertices, proxy_faces));
+	}
 	check_closed_surface_mesh(proxy_vertices, proxy_faces, /*euler=*/2, /*components=*/1);
 
 	Eigen::MatrixXd squished_V = V;
@@ -899,3 +901,117 @@ TEST_CASE("collision pairs select the bodies that collide", "[collision_proxy]")
 	std::error_code ec; // files a reader left open cannot be removed on Windows
 	fs::remove_all(dir, ec);
 }
+
+TEST_CASE("regular collision proxies respect the edge length and stay closed", "[build_collision_proxy]")
+{
+	using namespace polyfem::mesh;
+	// The sides are at binary fractions, which are in the middle of a cell of decimal grids.
+	const double size = GENERATE(3. / 64, 3e-4 / 64, 3e4 / 64);
+	const int n_segments = GENERATE(1, 3, 9);
+	CAPTURE(size, n_segments);
+
+	const polyfem::test::TempDirectory dir;
+	const auto grid = polyfem::test::grid_mesh(polyfem::test::Cell::Tet, 2, [&](const Eigen::Vector3d &p) { return Eigen::Vector3d(size * p); });
+	const auto state = get_state(dir.write("cube.msh", grid), 1);
+	const auto debug = polyfem::test::VarFormTestAccess::debug_data(*state->variational_formulation);
+
+	// The longest edges are the diagonals of the squares with side size / 2.
+	const double max_length = std::sqrt(2.) * size / 2 / (n_segments - 0.5);
+	Eigen::MatrixXd vertices;
+	Eigen::MatrixXi faces;
+	std::vector<Eigen::Triplet<double>> displacement_map;
+	build_collision_proxy(
+		*debug.bases, *debug.geometry_bases, *debug.total_local_boundary, debug.n_bases, 3,
+		max_length, vertices, faces, displacement_map, CollisionProxyTessellation::REGULAR);
+
+	CHECK(faces.rows() == 48 * n_segments * n_segments);
+	check_closed_surface_mesh(vertices, faces, /*euler=*/2, /*components=*/1);
+	CHECK(max_edge_length(vertices, faces) <= max_length * (1 + 1e-12));
+
+	Eigen::VectorXd double_area;
+	igl::doublearea(vertices, faces, double_area);
+	CHECK(double_area.sum() / 2 == Catch::Approx(6 * size * size));
+
+	// One row with the values of three bases per proxy vertex
+	Eigen::VectorXd sums = Eigen::VectorXd::Zero(vertices.rows());
+	for (const auto &entry : displacement_map)
+		sums(entry.row()) += entry.value();
+	CHECK((sums.array() - 1).abs().maxCoeff() < 1e-12);
+}
+
+TEST_CASE("collision proxies of meshes with hanging nodes follow the surface", "[build_collision_proxy][ncmesh]")
+{
+	using namespace polyfem::mesh;
+	const auto grid = polyfem::test::grid_mesh(polyfem::test::Cell::Tet, 1);
+	Eigen::MatrixXd V(grid.vertices.size(), 3);
+	Eigen::MatrixXi T(grid.cells.size(), 4);
+	for (int i = 0; i < V.rows(); ++i)
+		V.row(i) = grid.vertices[i];
+	for (int i = 0; i < T.rows(); ++i)
+		for (int j = 0; j < 4; ++j)
+			T(i, j) = grid.cells[i][j];
+	const auto mesh = Mesh::create(MeshData(V, T), /*non_conforming=*/true);
+	auto &nc_mesh = dynamic_cast<NCMesh3D &>(*mesh);
+	nc_mesh.refine_elements({0});
+	nc_mesh.prepare_mesh();
+
+	std::vector<polyfem::basis::ElementBases> bases, geom_bases;
+	std::vector<LocalBoundary> local_boundary;
+	std::map<int, polyfem::basis::InterfaceData> interfaces;
+	std::shared_ptr<MeshNodes> mesh_nodes;
+	polyfem::basis::LagrangeBasis3d::build_bases(
+		nc_mesh, "Laplacian", 2, 2, 1, 1, false, false, false, /*is_geom_bases=*/true, false, geom_bases, local_boundary, interfaces, mesh_nodes);
+	local_boundary.clear();
+	const int n_bases = polyfem::basis::LagrangeBasis3d::build_bases(
+		nc_mesh, "Laplacian", 2, 2, 1, 1, false, false, false, /*is_geom_bases=*/false, false, bases, local_boundary, interfaces, mesh_nodes);
+
+	Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(n_bases, 3);
+	int n_hanging = 0;
+	for (const auto &element : bases)
+		for (const auto &basis : element.bases)
+		{
+			n_hanging += basis.global().size() > 1;
+			for (const auto &global : basis.global())
+				nodes.row(global.index) = global.node;
+		}
+	REQUIRE(n_hanging > 0);
+
+	Eigen::MatrixXd vertices;
+	Eigen::MatrixXi faces;
+	std::vector<Eigen::Triplet<double>> displacement_map;
+	build_collision_proxy(bases, geom_bases, local_boundary, n_bases, 3, 0.5, vertices, faces, displacement_map);
+	Eigen::MatrixXd interpolated = Eigen::MatrixXd::Zero(vertices.rows(), 3);
+	for (const auto &entry : displacement_map)
+		interpolated.row(entry.row()) += entry.value() * nodes.row(entry.col());
+	CHECK((interpolated - vertices).cwiseAbs().maxCoeff() < 1e-12);
+
+	// The other function needs points inside the elements.
+	vertices = (vertices.array() * (1 - 1e-3) + 0.5e-3).matrix();
+	displacement_map.clear();
+	build_collision_proxy_displacement_map(bases, geom_bases, local_boundary, n_bases, 3, vertices, displacement_map);
+	interpolated.setZero();
+	for (const auto &entry : displacement_map)
+		interpolated.row(entry.row()) += entry.value() * nodes.row(entry.col());
+	CHECK((interpolated - vertices).cwiseAbs().maxCoeff() < 1e-10);
+}
+
+#ifdef POLYFEM_WITH_TRIANGLE
+TEST_CASE("irregular tessellation of small triangles", "[upsample_mesh]")
+{
+	const double size = GENERATE(1., 1e-2, 1e-5);
+	CAPTURE(size);
+	const Eigen::Vector3d a(0, 0, 0), b(size, 0, 0), c(0, 0.6 * size, 0.8 * size);
+	const double max_length = size / 5;
+
+	Eigen::MatrixXd V;
+	Eigen::MatrixXi F;
+	polyfem::mesh::irregular_triangle(a, b, c, max_length, V, F);
+
+	Eigen::VectorXd double_area;
+	igl::doublearea(V, F, double_area);
+	CHECK(double_area.sum() == Catch::Approx(size * size));
+	// Area of the equilateral triangle with the largest edge length
+	CHECK(double_area.maxCoeff() / 2 <= std::sqrt(3) / 4 * max_length * max_length * (1 + 1e-2));
+	CHECK(F.rows() >= 25);
+}
+#endif

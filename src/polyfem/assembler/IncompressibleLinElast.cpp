@@ -56,13 +56,28 @@ namespace polyfem::assembler
 	{
 		const auto &local_pts = data.local_pts;
 		const auto t = data.t;
-		output.energy = 0;
-		if (!output.needs_stress)
-			return true;
 		double lambda, mu;
 		params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
 		const MatrixNd strain = (displacement_grad + displacement_grad.transpose()) / 2;
-		output.native = 2 * mu * strain + lambda * strain.trace() * MatrixNd::Identity(size(), size());
+
+		// The pressure unknown replaces -lambda tr(strain), which is a large number times
+		// the discretization error of tr(strain) if nu is close to 0.5.
+		double pressure = 0;
+		if (data.pressure)
+		{
+			std::vector<AssemblyValues> values;
+			data.pressure_bs->evaluate_bases(local_pts.row(p), values);
+			for (size_t i = 0; i < values.size(); ++i)
+				for (const auto &g : data.pressure_bs->bases[i].global())
+					pressure += g.val * (*data.pressure)(g.index) * values[i].val(0);
+		}
+		else
+			pressure = -lambda * strain.trace();
+
+		if (output.needs_energy)
+			output.energy = mu * strain.squaredNorm() + pressure * pressure / (2 * lambda);
+		if (output.needs_stress)
+			output.native = 2 * mu * strain - pressure * MatrixNd::Identity(size(), size());
 		return true;
 	}
 

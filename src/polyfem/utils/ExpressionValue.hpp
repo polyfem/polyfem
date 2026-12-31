@@ -3,8 +3,11 @@
 #include <polyfem/Common.hpp>
 #include <polyfem/io/ResourceIO.hpp>
 #include <map>
+#include <memory>
 
 #include <units/units.hpp>
+
+struct te_expr;
 
 namespace polyfem
 {
@@ -53,7 +56,7 @@ namespace polyfem
 			/// formulas are conservative (e.g. "exp" contains 'x').
 			bool is_constant() const
 			{
-				return expr_.find_first_of("xyzt") == std::string::npos && mat_.size() == 0 && mat_expr_.empty()
+				return expr_.find_first_of("xyzt") == std::string::npos && mat_size() == 0 && mat_expr_.empty()
 					   && t_index_.empty() && !sfunc_ && !tfunc_;
 			}
 
@@ -71,27 +74,35 @@ namespace polyfem
 
 			bool is_zero() const
 			{
-				return expr_.empty() && mat_.size() == 0 && mat_expr_.empty() && !sfunc_ && !tfunc_ && fabs(value_) < 1e-10;
+				return expr_.empty() && mat_size() == 0 && mat_expr_.empty() && !sfunc_ && !tfunc_ && fabs(value_) < 1e-10;
 			}
 			bool is_mat() const
 			{
-				if (expr_.empty() && mat_.size() > 0)
+				if (expr_.empty() && mat_size() > 0)
 					return true;
 				return false;
 			}
 
-			const Eigen::MatrixXd &get_mat() const
+			/// A list of numbers or expressions, one for each index or time.
+			bool is_list() const { return is_mat() || !mat_expr_.empty(); }
+
+			/// A list of values without times, which needs the index of an element.
+			bool needs_index() const
 			{
-				assert(is_mat());
-				return mat_;
+				return is_list() && t_index_.empty();
 			}
 
+			/// The list of values, converted to the unit type.
+			Eigen::MatrixXd get_mat() const;
+
+			/// Replace the list of values. As in init, numbers without a unit have the unit type.
 			void set_mat(const Eigen::MatrixXd &mat)
 			{
 				assert(is_mat());
-				assert(mat_.rows() == mat.rows());
-				assert(mat_.cols() == mat.cols());
-				mat_ = mat;
+				assert(mat_->rows() == mat.rows());
+				assert(mat_->cols() == mat.cols());
+				mat_ = std::make_shared<Eigen::MatrixXd>(mat);
+				unit_ = units::precise_unit();
 			}
 
 			double get_val() const
@@ -100,15 +111,23 @@ namespace polyfem
 			}
 
 		private:
+			/// Position in the list of values, from the time table or the element index.
+			int list_index(const double t, const int index) const;
+			void check_time_table() const;
+			double to_unit_type(const double value) const;
+			Eigen::Index mat_size() const { return mat_ ? mat_->size() : 0; }
+
 			std::function<double(double x, double y, double z, double t, int index)> sfunc_;
 			std::function<Eigen::MatrixXd(double x, double y, double z, double t)> tfunc_;
 			int tfunc_coo_;
 
 			std::string expr_;
+			std::shared_ptr<const te_expr> compiled_expr_; ///< expr_ after parsing, set and cleared together with it
 			double value_;
-			Eigen::MatrixXd mat_;
+			std::shared_ptr<const Eigen::MatrixXd> mat_; ///< values by index or time, shared if read from the same file
 			std::vector<ExpressionValue> mat_expr_;
-			std::map<double, int> t_index_;
+			std::map<double, int> t_index_; ///< position in the list of values for every time
+			double t_tolerance_ = 0;
 			int index_ = -1;
 
 			units::precise_unit unit_type_;

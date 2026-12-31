@@ -12,10 +12,6 @@
 #include <SuiteSparseQR.hpp>
 #endif
 
-#ifdef POLYFEM_WITH_ARMADILLO
-#include <armadillo>
-#endif
-
 #include <igl/cat.h>
 #include <igl/Timer.h>
 
@@ -64,51 +60,7 @@ namespace polyfem::solver
 		}
 #endif
 
-#ifdef POLYFEM_WITH_ARMADILLO
-		arma::sp_mat fill_arma(const StiffnessMatrix &mat)
-		{
-			std::vector<unsigned long long> rowind_vect(mat.innerIndexPtr(), mat.innerIndexPtr() + mat.nonZeros());
-			std::vector<unsigned long long> colptr_vect(mat.outerIndexPtr(), mat.outerIndexPtr() + mat.outerSize() + 1);
-			std::vector<double> values_vect(mat.valuePtr(), mat.valuePtr() + mat.nonZeros());
-
-			arma::dvec values(values_vect.data(), values_vect.size(), false);
-			arma::uvec rowind(rowind_vect.data(), rowind_vect.size(), false);
-			arma::uvec colptr(colptr_vect.data(), colptr_vect.size(), false);
-
-			arma::sp_mat amat(rowind, colptr, values, mat.rows(), mat.cols(), false);
-
-			return amat;
-		}
-
-		StiffnessMatrix fill_eigen(const arma::sp_mat &mat)
-		{
-			// convert to eigen sparse
-			std::vector<long> outerIndexPtr(mat.row_indices, mat.row_indices + mat.n_nonzero);
-			std::vector<long> innerIndexPtr(mat.col_ptrs, mat.col_ptrs + mat.n_cols + 1);
-
-			const StiffnessMatrix out = Eigen::Map<const Eigen::SparseMatrix<double, Eigen::ColMajor, long>>(
-				mat.n_rows, mat.n_cols, mat.n_nonzero, innerIndexPtr.data(), outerIndexPtr.data(), mat.values);
-			return out;
-		}
-#endif
-
 	} // namespace
-	NLProblem::NLProblem(
-		const int full_size,
-		const std::vector<std::shared_ptr<Form>> &forms,
-		const std::vector<std::shared_ptr<AugmentedLagrangianForm>> &penalty_forms,
-		const std::shared_ptr<polysolve::linear::Solver> &solver,
-		const bool is_residual)
-		: FullNLProblem(forms, is_residual),
-		  full_size_(full_size),
-		  t_(0),
-		  penalty_forms_(penalty_forms),
-		  solver_(solver)
-	{
-		setup_constraints();
-		use_reduced_size();
-	}
-
 	NLProblem::NLProblem(
 		const int full_size,
 		const double t,
@@ -268,16 +220,17 @@ namespace polyfem::solver
 			Q2t_ = Q2_.transpose();
 
 			reduced_size_ = Q2_.cols();
-			if (reduced_size_ == 0)
-				return;
 			num_penalty_constraints_ = full_size_ - reduced_size_;
 
-			timer.start();
-			StiffnessMatrix Q2tQ2 = Q2t_ * Q2_;
-			solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
-			solver_->factorize(Q2tQ2);
-			timer.stop();
-			logger().debug("Factorization and computation of Q2tQ2 took: {}", timer.getElapsedTime());
+			if (reduced_size_ > 0)
+			{
+				timer.start();
+				StiffnessMatrix Q2tQ2 = Q2t_ * Q2_;
+				solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
+				solver_->factorize(Q2tQ2);
+				timer.stop();
+				logger().debug("Factorization and computation of Q2tQ2 took: {}", timer.getElapsedTime());
+			}
 
 			std::vector<std::shared_ptr<Form>> tmp;
 			tmp.insert(tmp.end(), penalty_forms_.begin(), penalty_forms_.end());
@@ -433,18 +386,18 @@ namespace polyfem::solver
 
 		timer.start();
 
-		// arma::sp_mat q2a = fill_arma(Q2_);
-		// arma::sp_mat q2tq2 = q2a.t() * q2a;
-		// const StiffnessMatrix Q2tQ2 = fill_eigen(q2tq2);
 		StiffnessMatrix Q2tQ2 = Q2t_ * Q2_;
 		timer.stop();
 		logger().debug("Getting Q2'*Q2, took: {}", timer.getElapsedTime());
 
-		timer.start();
-		solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
-		solver_->factorize(Q2tQ2);
-		timer.stop();
-		logger().debug("Factorization of Q2'*Q2 took: {}", timer.getElapsedTime());
+		if (reduced_size_ > 0)
+		{
+			timer.start();
+			solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
+			solver_->factorize(Q2tQ2);
+			timer.stop();
+			logger().debug("Factorization of Q2'*Q2 took: {}", timer.getElapsedTime());
+		}
 
 #ifndef NDEBUG
 		StiffnessMatrix test = R.bottomRows(reduced_size_);
@@ -683,19 +636,6 @@ namespace polyfem::solver
 
 		if (penalty_problem_ && full_size() == current_size())
 			penalty_problem_->post_step(data);
-
-		// TODO: add me back
-		static int nsolves = 0;
-		if (data.iter_num == 0)
-			nsolves++;
-		// if (state && state->args["output"]["advanced"]["save_nl_solve_sequence"])
-		// {
-		// 	const Eigen::MatrixXd displacements = utils::unflatten(reduced_to_full(data.x), state->mesh->dimension());
-		// 	io::OBJWriter::write(
-		// 		state->resolve_output_path(fmt::format("nonlinear_solve{:04d}_iter{:04d}.obj", nsolves, data.iter_num)),
-		// 		state->collision_mesh.displace_vertices(displacements),
-		// 		state->collision_mesh.edges(), state->collision_mesh.faces());
-		// }
 	}
 
 	NLProblem::TVector NLProblem::full_to_reduced(const TVector &full) const
@@ -707,6 +647,9 @@ namespace polyfem::solver
 		}
 
 		TVector reduced(reduced_size());
+		if (reduced_size() == 0)
+			return reduced;
+
 		const TVector k = full - Q1R1iTb_;
 		const TVector rhs = Q2t_ * k;
 		solver_->solve(rhs, reduced);
@@ -779,15 +722,8 @@ namespace polyfem::solver
 			penalty_forms_.front()->project_hessian(hessian);
 		else
 		{
-			// arma::sp_mat q2a = fill_arma(Q2_);
-			// arma::sp_mat ha = fill_arma(hessian);
-			// arma::sp_mat q2thq2 = q2a.t() * ha * q2a;
-			// hessian = fill_eigen(q2thq2);
 			hessian = Q2t_ * hessian * Q2_;
-			// remove numerical zeros
-			hessian.prune([](const Eigen::Index &row, const Eigen::Index &col, const Scalar &value) {
-				return std::abs(value) > 1e-10;
-			});
+			utils::prune_numerical_zeros(hessian);
 		}
 	}
 } // namespace polyfem::solver

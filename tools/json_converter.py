@@ -1,467 +1,379 @@
-import json
+"""Convert the input files of PolyFEM before June 2022 (version 1) to the current format."""
+
 import argparse
-import jsbeautifier
+import json
+import math
+import os
+
+LINE_SEARCHES = {"armijo": "Armijo", "armijo_alt": "Armijo",
+                 "bisection": "Backtracking", "backtracking": "Backtracking"}
+NONLINEAR_SOLVERS = {"newton": "Newton", "lbfgs": "L-BFGS", "l-bfgs": "L-BFGS"}
+TIME_INTEGRATORS = {"implict_euler": "ImplicitEuler", "implict_newmark": "ImplicitNewmark"}
+
+SELECTION_ENTRIES = ["id", "axis", "position", "relative", "normal", "point",
+                     "center", "radius", "box"]
 
 
 def copy_entry(key, f, t):
-    if (key in f):
-        t[key] = f[key]
+    rename_entry(key, f, key, t)
 
 
 def rename_entry(key, f, key2, t):
-    if (key in f):
+    if f.get(key) is not None:
         t[key2] = f[key]
 
 
-def remove_empty_dicts_from_list(li):
-    assert (type(li) == list)
-    for val in li:
-        if type(val) is dict:
-            remove_empty_dicts_from_dict(val)
-        elif type(val) == list:
-            remove_empty_dicts_from_list(val)
+def not_converted(key, f, reason):
+    if f.get(key):
+        print(f"Warning: {key} is not converted, {reason}")
 
 
-def remove_empty_dicts_from_dict(di):
-    for key, val in list(di.items()):
-        if type(val) is dict:
-            if len(val) == 0:
-                del di[key]
-            else:
-                remove_empty_dicts_from_dict(val)
-                if len(val) == 0:
-                    del di[key]
-        elif type(val) == list:
-            remove_empty_dicts_from_list(val)
-            if len(val) == 0:
-                del di[key]
+def merge_patch(target, patch):
+    """Apply a JSON merge patch (RFC 7396), like the old handling of default_params."""
+    for key, val in patch.items():
+        if val is None:
+            target.pop(key, None)
+        elif isinstance(val, dict) and isinstance(target.get(key), dict):
+            merge_patch(target[key], val)
+        else:
+            target[key] = val
+    return target
 
 
-def PolyFEM_convert(old):
-    j = {}
-    rename_entry("default_params", old, "common", j)
-    copy_entry("root_path", old, j)
-    copy_entry("authen_t1", old, j)
+def remove_empty(val):
+    """Remove the empty objects and lists that are entries of an object."""
+    if isinstance(val, dict):
+        for key in list(val):
+            remove_empty(val[key])
+            if isinstance(val[key], (dict, list)) and len(val[key]) == 0:
+                del val[key]
+    elif isinstance(val, list):
+        for entry in val:
+            remove_empty(entry)
 
-    # Meshes to Geometry
+
+def convert_selection(old):
+    n = {}
+    for entry in SELECTION_ENTRIES:
+        copy_entry(entry, old, n)
+    # A plane without a point was given by its distance from the origin
+    if "normal" in n and "point" not in n:
+        norm = math.sqrt(sum(x * x for x in n["normal"]))
+        n["point"] = [x / norm * old.get("offset", 0) for x in n["normal"]]
+    return n
+
+
+def convert_material(name, old):
+    n = {"type": name}
+    for key in ["id", "lambda", "mu", "k", "elasticity_tensor", "E", "nu", "rho",
+                "alphas", "mus", "Ds", "viscosity"]:
+        copy_entry(key, old, n)
+    rename_entry("young", old, "E", n)
+    rename_entry("poisson", old, "nu", n)
+    rename_entry("density", old, "rho", n)
+    return n
+
+
+def convert_geometry(old, j):
     j["geometry"] = []
-    if "meshes" in old:
-        for o in old["meshes"]:
-            n = {}
-            copy_entry("type", o, n)
-            copy_entry("mesh", o, n)
-            # n["is_obstacle"] = False
-            copy_entry("enabled", o, n)
-
-            # Transformation
-            n["transformation"] = {}
-            rename_entry("position", o, "translation", n["transformation"])
-            copy_entry("rotation", o, n["transformation"])
-            copy_entry("rotation_mode", o, n["transformation"])
-            copy_entry("scale", o, n["transformation"])
-            copy_entry("dimensions", o, n["transformation"])
-
-            rename_entry("body_id", o, "volume_selection", n)
-            rename_entry("boundary_id", o, "surface_selection", n)
-
-            copy_entry("n_refs", old, n)
-            n["advanced"] = {}
-            copy_entry("force_linear_geometry", old, n["advanced"])
-            copy_entry("refinement_location", old, n["advanced"])
-            copy_entry("normalize_mesh", old, n["advanced"])
-            copy_entry("min_component", old, n["advanced"])
-
-            j["geometry"].append(n)
-
-    if "mesh" in old:
+    is_single_mesh = bool(old.get("mesh"))
+    for o in [{"mesh": old["mesh"]}] if is_single_mesh else old.get("meshes") or []:
         n = {}
-        n["mesh"] = old["mesh"]
+        copy_entry("type", o, n)
+        copy_entry("mesh", o, n)
+        copy_entry("enabled", o, n)
+        n["transformation"] = convert_transformation(o)
+        rename_entry("body_id", o, "volume_selection", n)
+        rename_entry("boundary_id", o, "surface_selection", n)
+        copy_entry("n_refs", old, n)
+
+        n["advanced"] = {}
+        rename_entry("refinenemt_location", old, "refinement_location", n["advanced"])
+        copy_entry("refinement_location", old, n["advanced"])
+        if is_single_mesh:
+            n["advanced"]["normalize_mesh"] = old.get("normalize_mesh", True)
         j["geometry"].append(n)
 
-    # Obstacles to Geometry
-    if "obstacles" in old:
-        for i, o in enumerate(old["obstacles"]):
-            n = {}
-            copy_entry("type", o, n)
-            copy_entry("mesh", o, n)
-            n["is_obstacle"] = True
-            copy_entry("enabled", o, n)
+    if not is_single_mesh and j["geometry"] and old.get("normalize_mesh", True):
+        print("Warning: normalize_mesh is not converted, it was applied to the union of all meshes")
+    not_converted("force_linear_geometry", old, "it is not available anymore")
+    if old.get("min_component", -1) != -1:
+        not_converted("min_component", old, "it is not available anymore")
+    not_converted("bc_tag", old, "set surface_selection to a file with one line per boundary primitive: "
+                  "its id followed by its vertices")
 
-            # Transformation
-            n["transformation"] = {}
-            rename_entry("position", o, "translation", n["transformation"])
-            copy_entry("rotation", o, n["transformation"])
-            copy_entry("rotation_mode", o, n["transformation"])
-            copy_entry("scale", o, n["transformation"])
-            copy_entry("dimensions", o, n["transformation"])
-
-            copy_entry("n_refs", old, n)
-            n["advanced"] = {}
-            copy_entry("refinement_location", old, n["advanced"])
-
+    for i, o in enumerate(old.get("obstacles") or []):
+        n = {}
+        copy_entry("type", o, n)
+        copy_entry("mesh", o, n)
+        n["is_obstacle"] = True
+        copy_entry("enabled", o, n)
+        if n.get("type") == "plane":
+            n["point"] = o.get("position", [0, 0, 0])
+            n["normal"] = o.get("normal", [0, 1, 0])
+        elif n.get("type") == "ground":
+            n["height"] = o.get("height", 0)
+        else:
+            n["transformation"] = convert_transformation(o)
             if "displacement" in o:
-                if "boundary_conditions" not in j:
-                    j["boundary_conditions"] = {"obstacle_displacements": []}
                 n["surface_selection"] = 1000 + i
-                j["boundary_conditions"]["obstacle_displacements"].append({
+                j["boundary_conditions"].setdefault("obstacle_displacements", []).append({
                     "id": 1000 + i,
                     "value": o["displacement"]
                 })
+                not_converted("interpolation", o, "see boundary_conditions/obstacle_displacements")
+        j["geometry"].append(n)
 
-            j["geometry"].append(n)
+    # Body ids and boundary sidesets are global: add them to all meshes
+    for t in j["geometry"]:
+        if t.get("is_obstacle", False):
+            continue
+        if old.get("body_ids"):
+            t["volume_selection"] = [convert_selection(o) for o in old["body_ids"]]
+        if old.get("boundary_sidesets"):
+            t["surface_selection"] = [convert_selection(o) for o in old["boundary_sidesets"]]
+        elif is_single_mesh and not old.get("bc_tag"):
+            if old["mesh"].lower().endswith(".msh"):
+                print("Warning: if the mesh has no physical groups on its boundary, "
+                      "set surface_selection to {\"threshold\": -1}")
+            else:
+                t["surface_selection"] = {"threshold": old.get("boundary_id_threshold", -1)}
 
-    # Space
-    j["space"] = {}
-    copy_entry("discr_order", old, j["space"])
-    if "bodies_discr_order" in old:
-        j["space"]["discr_order"] = []
-        for order in old["bodies_discr_order"]:
-            j["space"]["discr_order"].append({
-                "id": order["body_id"],
-                "order": order["discr"]
-            })
-    copy_entry("pressure_discr_order", old, j["space"])
-    copy_entry("use_p_ref", old, j["space"])
 
-    j["space"]["advanced"] = {}
-    copy_entry("particle", old, j["space"]["advanced"])
-    copy_entry("discr_order_max", old, j["space"]["advanced"])
-    # copy_entry("serendipity", old, j["space"]["advanced"])
-    copy_entry("isoparametric", old, j["space"]["advanced"])
-    # copy_entry("use_spline", old, j["space"]["advanced"])
-    copy_entry("bc_method", old, j["space"]["advanced"])
-    copy_entry("n_boundary_samples", old, j["space"]["advanced"])
-    if "poly_bases" in old and "poly_basis_type" not in j["space"]:
-        j["space"]["poly_basis_type"] = {}
-        copy_entry("poly_bases", old, j["space"]["poly_basis_type"])
-    copy_entry("quadrature_order", old, j["space"]["advanced"])
-    copy_entry("integral_constraints", old, j["space"]["advanced"])
-    copy_entry("n_harmonic_samples", old, j["space"]["advanced"])
-    copy_entry("force_no_ref_for_harmonic", old, j["space"]["advanced"])
-    copy_entry("B", old, j["space"]["advanced"])
-    copy_entry("h1_formula", old, j["space"]["advanced"])
-    copy_entry("count_flipped_els", old, j["space"]["advanced"])
+def convert_transformation(o):
+    n = {}
+    rename_entry("position", o, "translation", n)
+    for key in ["rotation", "rotation_mode", "scale", "dimensions"]:
+        copy_entry(key, o, n)
+    return n
 
-    # Time
-    j["time"] = {}
-    copy_entry("t0", old, j["time"])
-    copy_entry("tend", old, j["time"])
-    copy_entry("dt", old, j["time"])
-    copy_entry("time_steps", old, j["time"])
-    rename_entry("time_integrator", old, "integrator", j["time"])
 
-    if "time_integrator_params" in old:
-        j["time"]["newmark"] = {}
-        j["time"]["BDF"] = {}
-        copy_entry("gamma", old["time_integrator_params"],
-                   j["time"]["newmark"])
-        copy_entry("beta", old["time_integrator_params"], j["time"]["newmark"])
-        rename_entry(
-            "num_steps", old["time_integrator_params"], "steps", j["time"]["BDF"])
+def convert_space(old, j):
+    space = j["space"] = {"advanced": {}}
+    copy_entry("discr_order", old, space)
+    if old.get("bodies_discr_order"):
+        space["discr_order"] = [{"id": o["body_id"], "order": o["discr"]} for o in old["bodies_discr_order"]]
+    if "pressure_discr_order" in old:
+        # The unknown has the space 0, the pressure the space 1
+        orders = space.get("discr_order", 1)
+        orders = orders if isinstance(orders, list) else [{"order": orders}]
+        space["discr_order"] = [{**o, "fe_space": 0} for o in orders] + [
+            {"fe_space": 1, "order": old["pressure_discr_order"]}]
+    copy_entry("use_p_ref", old, space)
+    rename_entry("poly_bases", old, "poly_basis_type", space)
+    if old.get("use_spline"):
+        space["basis_type"] = "Spline"
+    elif old.get("serendipity"):
+        space["basis_type"] = "Serendipity"
 
-    # Contact
+    rename_entry("iso_parametric", old, "isoparametric", space["advanced"])
+    for key in ["discr_order_max", "bc_method", "n_boundary_samples", "quadrature_order",
+                "integral_constraints", "n_harmonic_samples", "B", "h1_formula", "count_flipped_els"]:
+        copy_entry(key, old, space["advanced"])
+    not_converted("particle", old, "it is not available anymore")
+
+
+def convert_time(old, j, is_time_dependent):
+    """Convert the time stepping and return the time step."""
+    if not is_time_dependent:
+        return 1
+
+    time = j["time"] = {}
+    copy_entry("t0", old, time)
+    if old.get("dt", -1) > 0:
+        time["dt"] = old["dt"]
+    if old.get("tend", -1) > 0:
+        time["tend"] = old["tend"]
+    if len(time.keys() & {"dt", "tend"}) < 2:
+        time["time_steps"] = old.get("time_steps", 10)
+    if len(time.keys() & {"dt", "tend"}) == 0:
+        time["tend"] = 1
+
+    name = old.get("time_integrator", "ImplicitEuler")
+    integrator = {"type": TIME_INTEGRATORS.get(name, name)}
+    params = old.get("time_integrator_params", {})
+    if integrator["type"] == "ImplicitNewmark":
+        copy_entry("gamma", params, integrator)
+        copy_entry("beta", params, integrator)
+    elif integrator["type"] == "BDF":
+        rename_entry("num_steps", params, "steps", integrator)
+        rename_entry("BDF_order", old, "steps", integrator)
+    not_converted("damping_stiffness", params, "see solver/rayleigh_damping")
+    time["integrator"] = integrator if len(integrator) > 1 else integrator["type"]
+    rename_entry("ignore_inertia", old, "quasistatic", time)
+
+    return time["dt"] if "dt" in time else time["tend"] / time["time_steps"]
+
+
+def convert_solver(old, j, dt):
+    params = old.get("solver_params", {})
+    solver = j["solver"] = {"linear": {}, "nonlinear": {"line_search": {}, "advanced": {}},
+                            "augmented_lagrangian": {}, "contact": {"CCD": {}}, "advanced": {}}
+
+    rename_entry("solver_type", old, "solver", solver["linear"])
+    rename_entry("precond_type", old, "precond", solver["linear"])
+
+    nonlinear = solver["nonlinear"]
+    for key, names, t, key2 in [("nl_solver", NONLINEAR_SOLVERS, nonlinear, "solver"),
+                                ("line_search", LINE_SEARCHES, nonlinear["line_search"], "method")]:
+        if key in old:
+            if old[key].lower() in names:
+                t[key2] = names[old[key].lower()]
+            else:
+                print(f"Warning: {key} {old[key]} is not available anymore, the default is used")
+    rename_entry("nl_iterations", params, "max_iterations", nonlinear)
+
+    # The current tolerances are relative to these scales and include the time step,
+    # see convert_jsons_to_new_tols.py
+    if "gradNorm" in params or "fDelta" in params:
+        solver["advanced"]["characteristic_length"] = 1
+        solver["advanced"]["characteristic_force_density"] = 1
+        nonlinear["norm_type"] = "Euclidean"
+        nonlinear["rel_grad_norm_tol"] = 0
+    if "gradNorm" in params:
+        if not params.get("useGradNorm", True):
+            nonlinear["x_delta_tol"] = params["gradNorm"] * dt
+        elif params.get("relativeGradient", False):
+            nonlinear["rel_grad_norm_tol"] = params["gradNorm"]
+        else:
+            nonlinear["grad_norm_tol"] = params["gradNorm"] * dt
+    if "fDelta" in params:
+        nonlinear["advanced"]["f_delta_tol"] = params["fDelta"] * dt
+    copy_entry("use_grad_norm_tol", params, nonlinear["line_search"])
+
+    not_converted("force_al", old, "the augmented Lagrangian is used when it is needed")
+    rename_entry("al_weight", old, "initial_weight", solver["augmented_lagrangian"])
+    rename_entry("max_al_weight", old, "max_weight", solver["augmented_lagrangian"])
+
+    for key in ["friction_iterations", "friction_convergence_tol", "barrier_stiffness"]:
+        copy_entry(key, old, solver["contact"])
+    rename_entry("broad_phase_method", params, "broad_phase", solver["contact"]["CCD"])
+    rename_entry("ccd_tolerance", params, "tolerance", solver["contact"]["CCD"])
+    if "ccd_max_iterations" in params:
+        solver["contact"]["CCD"]["max_iterations"] = int(params["ccd_max_iterations"])
+
+    copy_entry("cache_size", old, solver["advanced"])
+    copy_entry("lump_mass_matrix", old, solver["advanced"])
+    # This term was only used in static problems
+    if "time" not in j:
+        rename_entry("lagged_damping_weight", old, "lagged_regularization_weight", solver["advanced"])
+
+
+def convert_output(old, j, is_time_dependent):
+    export = old.get("export", {})
+    output = j["output"] = {"paraview": {"options": {}}, "data": {}, "advanced": {}, "reference": {}}
+    paraview = output["paraview"]
+
+    rename_entry("output", old, "json", output)
+    if is_time_dependent and old.get("save_time_sequence", True):
+        paraview["file_name"] = export.get("time_sequence", "sim.pvd")
+    else:
+        rename_entry("paraview", export, "file_name", paraview)
+    for key in ["skip_frame", "vismesh_rel_area"]:
+        copy_entry(key, old, paraview)
+    for key in ["skip_frame", "high_order_mesh", "volume", "surface", "wireframe"]:
+        copy_entry(key, export, paraview)
+
+    rename_entry("material_params", export, "material", paraview["options"])
+    for key in ["body_ids", "contact_forces", "friction_forces", "velocity", "acceleration"]:
+        copy_entry(key, export, paraview["options"])
+
+    for key in ["solution", "full_mat", "stiffness_mat", "stress_mat", "mises", "nodes"]:
+        copy_entry(key, export, output["data"])
+    not_converted("solution_mat", export, "it is not available anymore, use solution")
+    for key in ["u_path", "v_path", "a_path"]:
+        not_converted(key, export, "use output/checkpoint to continue a simulation")
+        not_converted(key, old.get("import", {}), "use input/checkpoint to continue a simulation")
+
+    for key in ["compute_error", "curved_mesh_size", "save_solve_sequence_debug", "save_time_sequence"]:
+        copy_entry(key, old, output["advanced"])
+    for key in ["sol_on_grid", "sol_at_node", "vis_boundary_only", "spectrum"]:
+        copy_entry(key, export, output["advanced"])
+
+    rename_entry("exact", old.get("problem_params", {}), "solution", output["reference"])
+    rename_entry("exact_grad", old.get("problem_params", {}), "gradient", output["reference"])
+
+
+def PolyFEM_convert(old):
+    j = {"boundary_conditions": {}, "initial_conditions": {}}
+    copy_entry("root_path", old, j)
+
+    params = old.get("problem_params", {})
+    problem = old.get("problem")
+    is_generic = problem in [None, "GenericScalar", "GenericTensor"]
+    if problem is None:
+        print("Missing problem assuming generic")
+    if is_generic:
+        is_time_dependent = params.get("is_time_dependent", False)
+        for key in ["rhs", "dirichlet_boundary", "neumann_boundary", "pressure_boundary"]:
+            copy_entry(key, params, j["boundary_conditions"])
+        for key in ["solution", "velocity", "acceleration"]:
+            rename_entry("initial_" + key, params, key, j["initial_conditions"])
+    else:
+        is_time_dependent = any(key in old for key in ["tend", "dt", "time_steps"])
+        j["preset_problem"] = {**params, "type": problem}
+
+    convert_geometry(old, j)
+    convert_space(old, j)
+    dt = convert_time(old, j, is_time_dependent)
 
     j["contact"] = {}
     rename_entry("has_collision", old, "enabled", j["contact"])
-    copy_entry("dhat_percentage", old, j["contact"])
-    copy_entry("dhat", old, j["contact"])
-    copy_entry("epsv", old, j["contact"])
+    for key in ["dhat_percentage", "dhat", "epsv"]:
+        copy_entry(key, old, j["contact"])
     rename_entry("mu", old, "friction_coefficient", j["contact"])
     rename_entry("coeff_friction", old, "friction_coefficient", j["contact"])
-    copy_entry("collision_mesh", old, j["contact"])
 
-    # Solver
-
-    j["solver"] = {}
-    j["solver"]["linear"] = {}
-
-    rename_entry("solver_type", old, "solver", j["solver"]["linear"])
-    rename_entry("precond_type", old, "precond", j["solver"]["linear"])
-
-    j["solver"]["nonlinear"] = {}
-    j["solver"]["nonlinear"]["line_search"] = {}
-
-    rename_entry("nl_solver", old, "solver", j["solver"]["nonlinear"])
-    if "solver_params" in old:
-        rename_entry("fDelta", old["solver_params"],
-                     "f_delta", j["solver"]["nonlinear"])
-        rename_entry("gradNorm", old["solver_params"],
-                     "grad_norm" if old["solver_params"].get(
-                         "useGradNorm", False) else "x_delta",
-                     j["solver"]["nonlinear"])
-        rename_entry("nl_iterations", old["solver_params"],
-                     "max_iterations", j["solver"]["nonlinear"])
-        rename_entry("relativeGradient", old["solver_params"],
-                     "relative_gradient", j["solver"]["nonlinear"])
-        rename_entry("use_grad_norm_tol", old["solver_params"],
-                     "use_grad_norm_tol", j["solver"]["nonlinear"]["line_search"])
-
-    if "line_search" in old and old["line_search"] == "bisection":
-        old["line_search"] = "backtracking"
-    rename_entry("line_search", old, "method",
-                 j["solver"]["nonlinear"]['line_search'])
-
-    j["solver"]["augmented_lagrangian"] = {}
-    rename_entry("force_al", old, "force", j["solver"]["augmented_lagrangian"])
-    rename_entry("al_weight", old, "initial_weight",
-                 j["solver"]["augmented_lagrangian"])
-    rename_entry("max_al_weight", old, "max_weight",
-                 j["solver"]["augmented_lagrangian"])
-
-    j["solver"]["contact"] = {}
-
-    copy_entry("friction_iterations", old, j["solver"]["contact"])
-    copy_entry("friction_convergence_tol", old, j["solver"]["contact"])
-    copy_entry("barrier_stiffness", old, j["solver"]["contact"])
-    copy_entry("lagged_damping_weight", old, j["solver"]["contact"])
-
-    if "solver_params" in old:
-        j["solver"]["contact"]["CCD"] = {}
-        rename_entry("broad_phase_method",
-                     old["solver_params"], "broad_phase", j["solver"]["contact"]["CCD"])
-        rename_entry("ccd_tolerance", old["solver_params"],
-                     "tolerance", j["solver"]["contact"]["CCD"])
-        rename_entry("ccd_max_iterations",
-                     old["solver_params"], "max_iterations", j["solver"]["contact"]["CCD"])
-
-    copy_entry("ignore_inertia", old, j["solver"])
-
-    j["solver"]["advanced"] = {}
-
-    copy_entry("cache_size", old, j["solver"]["advanced"])
-    copy_entry("lump_mass_matrix", old, j["solver"]["advanced"])
-
-    if "problem" in old:
-        if old["problem"] == "GenericScalar" or old["problem"] == "GenericTensor":
-            if "problem_params" in old:
-                if "boundary_conditions" not in j:
-                    j["boundary_conditions"] = {}
-                copy_entry("rhs", old["problem_params"],
-                           j["boundary_conditions"])
-                copy_entry("dirichlet_boundary",
-                           old["problem_params"], j["boundary_conditions"])
-                copy_entry("neumann_boundary",
-                           old["problem_params"], j["boundary_conditions"])
-                copy_entry("pressure_boundary",
-                           old["problem_params"], j["boundary_conditions"])
-
-                j["initial_conditions"] = {}
-                rename_entry(
-                    "initial_solution", old["problem_params"], "solution", j["initial_conditions"])
-                rename_entry(
-                    "initial_velocity", old["problem_params"], "velocity", j["initial_conditions"])
-                rename_entry(
-                    "initial_acceleration", old["problem_params"], "acceleration", j["initial_conditions"])
-
-        else:
-            rename_entry("problem_params", old, "preset_problem", j)
-            j["preset_problem"]["type"] = old["problem"]
-    else:
-        print("Missing problem assuming generic")
-        if "problem_params" in old:
-            if "boundary_conditions" not in j:
-                j["boundary_conditions"] = {}
-            copy_entry("rhs", old["problem_params"],
-                       j["boundary_conditions"])
-            copy_entry("dirichlet_boundary",
-                       old["problem_params"], j["boundary_conditions"])
-            copy_entry("neumann_boundary",
-                       old["problem_params"], j["boundary_conditions"])
-            copy_entry("pressure_boundary",
-                       old["problem_params"], j["boundary_conditions"])
-
-            j["initial_conditions"] = {}
-            rename_entry(
-                "initial_solution", old["problem_params"], "solution", j["initial_conditions"])
-            rename_entry(
-                "initial_velocity", old["problem_params"], "velocity", j["initial_conditions"])
-            rename_entry(
-                "initial_acceleration", old["problem_params"], "acceleration", j["initial_conditions"])
+    convert_solver(old, j, dt)
 
     # Materials
-
-    material_name = "NeoHookean"
-    if "scalar_formulation" in old:
+    if "scalar_formulation" in old and problem != "GenericTensor":
         material_name = old["scalar_formulation"]
-    elif "tensor_formulation" in old:
+    elif "tensor_formulation" in old and problem != "GenericScalar":
         material_name = old["tensor_formulation"]
     else:
+        material_name = "Laplacian" if problem == "GenericScalar" else "LinearElasticity"
         print("Warning using default material name:", material_name)
+    if old.get("body_params"):
+        j["materials"] = [convert_material(material_name, o) for o in old["body_params"]]
+    else:
+        j["materials"] = convert_material(material_name, old.get("params", {}))
 
-    if "params" in old:
-        j["materials"] = {}
-        j["materials"]["type"] = material_name
-        copy_entry("lambda", old["params"], j["materials"])
-        copy_entry("mu", old["params"], j["materials"])
-        copy_entry("k", old["params"], j["materials"])
-        copy_entry("elasticity_tensor", old["params"], j["materials"])
-        copy_entry("E", old["params"], j["materials"])
-        copy_entry("nu", old["params"], j["materials"])
-        copy_entry("young", old["params"], j["materials"])
-        copy_entry("poisson", old["params"], j["materials"])
-        copy_entry("density", old["params"], j["materials"])
-        copy_entry("rho", old["params"], j["materials"])
-        copy_entry("alphas", old["params"], j["materials"])
-        copy_entry("mus", old["params"], j["materials"])
-        copy_entry("Ds", old["params"], j["materials"])
+    convert_output(old, j, is_time_dependent)
 
-    if "body_params" in old:
-        j["materials"] = []
-        for o in old["body_params"]:
-            n = {}
-            copy_entry("id", o, n)
-            copy_entry("E", o, n)
-            copy_entry("nu", o, n)
-            copy_entry("rho", o, n)
-            n["type"] = material_name
-            j["materials"].append(n)
-
-    # Output
-
-    j["output"] = {}
-
-    rename_entry("output", old, "json", j["output"])
-    j["output"]["paraview"] = {}
-    if "export" in old:
-        if "time_sequence" in old["export"]:
-            rename_entry("time_sequence",
-                         old["export"], "file_name", j["output"]["paraview"])
-        elif old.get("save_time_sequence", False):
-            j["output"]["paraview"]["file_name"] = "sim.pvd"
-        else:
-            rename_entry("paraview", old["export"],
-                         "file_name", j["output"]["paraview"])
-
-        j["output"]["data"] = {}
-        copy_entry("solution", old["export"], j["output"]["data"])
-        copy_entry("full_mat", old["export"], j["output"]["data"])
-        copy_entry("stiffness_mat", old["export"], j["output"]["data"])
-        copy_entry("solution_mat", old["export"], j["output"]["data"])
-        copy_entry("stress_mat", old["export"], j["output"]["data"])
-        copy_entry("u_path", old["export"], j["output"]["data"])
-        copy_entry("v_path", old["export"], j["output"]["data"])
-        copy_entry("a_path", old["export"], j["output"]["data"])
-        copy_entry("mises", old["export"], j["output"]["data"])
-
-        copy_entry("skip_frame", old["export"], j["output"]["paraview"])
-        copy_entry("high_order_mesh", old["export"], j["output"]["paraview"])
-        copy_entry("volume", old["export"], j["output"]["paraview"])
-        copy_entry("surface", old["export"], j["output"]["paraview"])
-        copy_entry("wireframe", old["export"], j["output"]["paraview"])
-
-        j["output"]["paraview"]["options"] = {}
-        rename_entry("material_params", old["export"], "material",
-                     j["output"]["paraview"]["options"])
-        copy_entry("body_ids", old["export"],
-                   j["output"]["paraview"]["options"])
-        copy_entry("contact_forces", old["export"],
-                   j["output"]["paraview"]["options"])
-        copy_entry("friction_forces", old["export"],
-                   j["output"]["paraview"]["options"])
-        copy_entry("velocity", old["export"],
-                   j["output"]["paraview"]["options"])
-        copy_entry("acceleration", old["export"],
-                   j["output"]["paraview"]["options"])
-
-    j["output"]["advanced"] = {}
-
-    copy_entry("compute_error", old, j["output"]["advanced"])
-    copy_entry("curved_mesh_size", old, j["output"]["advanced"])
-    copy_entry("save_solve_sequence_debug", old, j["output"]["advanced"])
-    copy_entry("save_time_sequence", old, j["output"]["advanced"])
-    copy_entry("save_nl_solve_sequence", old, j["output"]["advanced"])
-    copy_entry("vismesh_rel_area", old, j["output"]["paraview"])
-
-    if "export" in old:
-        copy_entry("sol_on_grid", old["export"], j["output"]["advanced"])
-        copy_entry("sol_at_node", old["export"], j["output"]["advanced"])
-        copy_entry("vis_boundary_only", old["export"], j["output"]["advanced"])
-        copy_entry("nodes", old["export"], j["output"]["advanced"])
-        copy_entry("spectrum", old["export"], j["output"]["advanced"])
-
-    # Reference
-    j["output"]["reference"] = {}
-
-    if "problem_params" in old:
-        rename_entry("exact", old["problem_params"],
-                     "solution", j["output"]["reference"])
-        rename_entry("exact_grad", old["problem_params"],
-                     "gradient", j["output"]["reference"])
-
-    if "import" in old:
-
-        j["input"] = {}
-        j["input"]["data"] = {}
-        copy_entry("u_path", old["import"], j["input"]["data"])
-        copy_entry("v_path", old["import"], j["input"]["data"])
-        copy_entry("a_path", old["import"], j["input"]["data"])
-
-    # Body_ids are global and are added to volume selections
-    selection_entries = ["id", "axis", 'position', 'relative',
-                         'normal', 'point', 'center', 'radius', 'box', 'offset']
-
-    if "body_ids" in old:
-        for t in j["geometry"]:
-            t["volume_selection"] = []
-
-        for o in old["body_ids"]:
-            n = {}
-            for entry in selection_entries:
-                copy_entry(entry, o, n)
-
-            for t in j["geometry"]:
-                t["volume_selection"].append(n)
-
-    # boundary_sidesets are global and are added to surface selections
-
-    if "boundary_sidesets" in old:
-        for t in j["geometry"]:
-            if "is_obstacle" in t and t["is_obstacle"]:
-                continue
-            t["surface_selection"] = []
-
-        for o in old["boundary_sidesets"]:
-            n = {}
-            for entry in selection_entries:
-                copy_entry(entry, o, n)
-
-            for t in j["geometry"]:
-                if "is_obstacle" in t and t["is_obstacle"]:
-                    continue
-                t["surface_selection"].append(n)
-
-    remove_empty_dicts_from_dict(j)
+    remove_empty(j)
 
     return j
 
 
+def load(path):
+    """Load an old file and add its default_params."""
+    with open(path, "r") as f:
+        j = json.load(f)
+    if j.get("default_params"):
+        root = j.get("root_path") or os.path.dirname(path)
+        try:
+            with open(os.path.join(root, j["default_params"]), "r") as f:
+                j = merge_patch(json.load(f), j)
+        except FileNotFoundError as e:
+            print("Warning: default_params is ignored,", e)
+    return j
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description='Convert JSON params v1 to v2')
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input_json', help='input version 1 JSON param')
-    parser.add_argument('output_json', help='output version 2 JSON param')
+    parser.add_argument('output_json', help='output JSON param in the current format')
     args = parser.parse_args()
 
-    # read old json
-    with open(args.input_json, 'r') as myfile:
-        data_old = myfile.read()
-    old = json.loads(data_old)
-
-    # convert
-    conv = PolyFEM_convert(old)
-
-    # save it to file
-    j = json.dumps(conv, ensure_ascii=False,
-                   indent=None, separators=(',', ':'))
-
-    j = jsbeautifier.beautify(j, opts={
-        "js": {
-            "allowed_file_extensions": ["json", "jsbeautifyrc"],
-            "brace_style": "collapse",
-            "indent_char": " ",
-            "indent_size": 4
-        }
-    })
+    conv = PolyFEM_convert(load(args.input_json))
+    try:
+        # Keeps short lists on one line
+        import jsbeautifier
+        conv = jsbeautifier.beautify(json.dumps(conv, ensure_ascii=False, separators=(',', ':')),
+                                     {"brace_style": "collapse", "indent_size": 4})
+    except ImportError:
+        conv = json.dumps(conv, ensure_ascii=False, indent=4)
 
     with open(args.output_json, 'w', encoding='utf-8') as f:
-        f.write(j)
+        f.write(conv + "\n")

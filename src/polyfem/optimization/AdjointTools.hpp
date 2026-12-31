@@ -123,6 +123,7 @@ namespace polyfem::solver
 			Eigen::VectorXd &one_form);
 		void dJ_dirichlet_transient_adjoint_term(
 			const varform::DifferentiableVarForm &varform,
+			const DiffCache &diff_cache,
 			const Eigen::MatrixXd &adjoint_nu,
 			const Eigen::MatrixXd &adjoint_p,
 			Eigen::VectorXd &one_form);
@@ -152,10 +153,11 @@ namespace polyfem::solver
 		Eigen::MatrixXd face_normal_gradient(
 			const Eigen::MatrixXd &V);
 
-		Eigen::MatrixXd edge_velocity_divergence(
-			const Eigen::MatrixXd &V);
-		Eigen::MatrixXd face_velocity_divergence(
-			const Eigen::MatrixXd &V);
+		/// Divergence on a surface of the velocities phi * e_d, for every dimension d. This is the
+		/// derivative of the surface measure, divided by the measure, when a node moves.
+		/// @param[in] grad gradient of the basis phi of the geometry
+		/// @param[in] normal normal of the surface, of any length
+		RowVectorNd surface_divergence(const RowVectorNd &grad, const RowVectorNd &normal);
 
 		void scaled_jacobian(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, Eigen::VectorXd &quality);
 	}; // namespace AdjointTools

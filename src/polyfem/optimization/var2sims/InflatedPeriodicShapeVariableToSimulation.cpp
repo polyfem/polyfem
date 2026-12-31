@@ -70,6 +70,9 @@ namespace polyfem::solver
 		work_directory_ = varforms_[0]->output_file_path(settings.at("work_directory"));
 
 		std::filesystem::create_directories(work_directory_);
+		// Keep the meshes of previous runs in the same directory.
+		while (std::filesystem::exists(std::filesystem::path(work_directory_) / std::to_string(generation_)))
+			++generation_;
 	}
 
 	bool InflatedPeriodicShapeVariableToSimulation::affects_varform(const varform::DifferentiableVarForm &target) const

@@ -37,6 +37,7 @@ namespace polyfem::varform
 
 	protected:
 		void reset() override;
+		void clear_solve_data() override;
 		void load_mesh(const mesh::Mesh &mesh, const json &args) override;
 		void build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args) override;
 		void assemble_rhs(const mesh::Mesh &mesh) override;
@@ -49,16 +50,13 @@ namespace polyfem::varform
 		VarFormBoundaryState boundary_;
 		assembler::AssemblyValsCache ass_vals_cache_;
 		assembler::AssemblyValsCache mass_ass_vals_cache_;
-		assembler::AssemblyValsCache pure_mass_ass_vals_cache_;
 		std::shared_ptr<assembler::RhsAssembler> rhs_assembler_;
 		StiffnessMatrix mass_;
-		StiffnessMatrix pure_mass_;
 		double avg_mass_ = 0;
 		Eigen::MatrixXd rhs_;
 
 		std::shared_ptr<assembler::Assembler> primary_assembler_ = nullptr;
 		std::shared_ptr<assembler::Mass> mass_assembler_ = nullptr;
-		std::shared_ptr<assembler::HRZMass> pure_mass_assembler_ = nullptr;
 		solver::SolveData solve_data_;
 
 		double t0 = 0;
@@ -67,7 +65,7 @@ namespace polyfem::varform
 
 		void prepare_initial_solution(Eigen::MatrixXd &solution) const;
 
-		void build_stiffness_mat(StiffnessMatrix &stiffness);
+		void build_stiffness_mat(StiffnessMatrix &stiffness, const double t = 0);
 
 		void solve_problem(
 			Eigen::MatrixXd &sol,

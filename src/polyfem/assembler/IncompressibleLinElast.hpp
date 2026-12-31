@@ -19,9 +19,9 @@ namespace polyfem::assembler
 
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 		void set_params(const LameParameters &params) { params_ = params; }
+		bool is_time_dependent() const override { return params_.is_time_dependent(); }
 
 		std::string name() const override { return "IncompressibleLinearElasticity"; }
-		bool allow_inversion() const override { return true; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 	protected:
@@ -58,6 +58,7 @@ namespace polyfem::assembler
 
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 		void set_params(const LameParameters &params) { params_ = params; }
+		bool is_time_dependent() const override { return params_.is_time_dependent(); }
 
 		std::string name() const override { return "IncompressibleLinearElasticityPressure"; }
 		std::map<std::string, ParamFunc> parameters() const override { return std::map<std::string, ParamFunc>(); }

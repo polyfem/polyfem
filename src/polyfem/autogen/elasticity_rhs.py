@@ -156,7 +156,7 @@ if __name__ == "__main__":
     dims = [2, 3]
     names = ["linear_elasticity", "hooke", "saint_venant", "neo_hookean"]
     cpp = "#include <polyfem/autogen/auto_elasticity_rhs.hpp>\n\n\n"
-    hpp = "#pragma once\n\n#include <polyfem/utils/ElasticityUtils.hpp>\n#include <polyfem/utils/AutodiffTypes.hpp>\n#include <Eigen/Dense>\n\n"
+    hpp = "#pragma once\n\n#include <polyfem/assembler/MatParams.hpp>\n#include <polyfem/utils/ElasticityUtils.hpp>\n#include <polyfem/utils/AutodiffTypes.hpp>\n#include <Eigen/Dense>\n\n"
     cpp = cpp + "namespace polyfem {\nnamespace autogen " + "{\n"
     hpp = hpp + "namespace polyfem {\nnamespace autogen " + "{\n"
 
@@ -222,7 +222,7 @@ if __name__ == "__main__":
 
             signature = "void " + name + "_" + str(dim) + "d_function(const AutodiffHessianPt &pt"
             if name == "hooke" or name == "saint_venant":
-                signature = signature + ", const ElasticityTensor &C"
+                signature = signature + ", const assembler::ElasticityTensor &C"
             elif name == "linear_elasticity" or name == "neo_hookean":
                 signature = signature + ", const double lambda, const double mu"
 

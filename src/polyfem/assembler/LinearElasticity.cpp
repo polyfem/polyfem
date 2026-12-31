@@ -140,8 +140,7 @@ namespace polyfem
 			Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res(size());
 
 			double lambda, mu;
-			// TODO!
-			params_.lambda_mu(0, 0, 0, pt(0).getValue(), pt(1).getValue(), size() == 2 ? 0. : pt(2).getValue(), 0, 0, lambda, mu);
+			params_.uniform(name(), lambda, mu);
 
 			if (size() == 2)
 				autogen::linear_elasticity_2d_function(pt, lambda, mu, res);
@@ -151,28 +150,6 @@ namespace polyfem
 				assert(false);
 
 			return res;
-		}
-
-		void LinearElasticity::compute_stiffness_value(const double t,
-													   const assembler::ElementAssemblyValues &vals,
-													   const Eigen::MatrixXd &local_pts,
-													   const Eigen::MatrixXd &displacement,
-													   Eigen::MatrixXd &tensor) const
-		{
-			tensor.resize(local_pts.rows(), size() * size() * size() * size());
-			assert(displacement.cols() == 1);
-
-			for (long p = 0; p < local_pts.rows(); ++p)
-			{
-				double lambda, mu;
-				params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
-
-				for (int i = 0, idx = 0; i < size(); i++)
-					for (int j = 0; j < size(); j++)
-						for (int k = 0; k < size(); k++)
-							for (int l = 0; l < size(); l++)
-								tensor(p, idx++) = mu * delta(i, k) * delta(j, l) + mu * delta(i, l) * delta(j, k) + lambda * delta(i, j) * delta(k, l);
-			}
 		}
 
 		bool LinearElasticity::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
@@ -200,8 +177,8 @@ namespace polyfem
 			// per body lame parameter dont work here!
 			params_.lambda_mu(0, 0, 0, 0, 0, 0, 0, 0, lambda, mu);
 
-			// convert to nu!
-			nu = lambda / (lambda * (dim - 1) + 2 * mu);
+			// The 2D formula is the plane strain one, which uses the nu of 3D.
+			nu = lambda / (2 * (lambda + mu));
 
 			if (dim == 2)
 			{

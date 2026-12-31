@@ -70,8 +70,6 @@ namespace polyfem
 			// Computes the matrix that evaluates the kernels + polynomial terms on the given sample points
 			void compute_kernels_matrix(const Eigen::MatrixXd &samples, Eigen::MatrixXd &A) const;
 
-			// Computes the constraint matrix C that we want to impose (C w = d)
-			void compute_constraints_matrix_2d_old(const int num_bases, const quadrature::Quadrature &quadr, Eigen::MatrixXd &C) const;
 			void compute_constraints_matrix_2d(const assembler::LinearAssembler &assembler, const int num_bases, const quadrature::Quadrature &quadr, Eigen::MatrixXd &C) const;
 
 			// Computes the constraint matrix C that we want to impose (C w = d)

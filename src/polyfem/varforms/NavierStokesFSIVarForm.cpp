@@ -78,9 +78,12 @@ namespace polyfem::varform
 			reader, "mesh_motion", mesh_displacement_space_,
 			dim, mesh_displacement_offset(), solution);
 		if (has_solid_)
+		{
 			reorder_checkpoint_block(
 				reader, "solid", solid_varform_->space_,
 				dim, solid_displacement_offset(), solution);
+			solid_varform_->output_index_offset_ = output_index_offset_;
+		}
 	}
 
 	namespace
@@ -111,7 +114,9 @@ namespace polyfem::varform
 					result.push_back(entry);
 					continue;
 				}
-				if (entry.contains("fe_space") && entry["fe_space"].get<int>() != fe_space_id)
+				// a negative ID stands for all spaces
+				const int id = entry.value("fe_space", -1);
+				if (id >= 0 && id != fe_space_id)
 					continue;
 				json filtered = entry;
 				filtered.erase("fe_space");
@@ -361,7 +366,7 @@ namespace polyfem::varform
 		solid_args_ = json();
 		solid_varform_ = nullptr;
 		interface_2d_.clear();
-		interface_3d_.clear();
+		solid_obstacle_ = mesh::Obstacle();
 		mesh_displacement_space_.reset();
 		mesh_displacement_boundary_.reset();
 		mesh_displacement_problem_ = nullptr;
@@ -549,10 +554,31 @@ namespace polyfem::varform
 		log_and_throw_error("Missing time integrator for FE space {}.", fe_space_id);
 	}
 
+	void NavierStokesFSIVarForm::set_args(const json &args)
+	{
+		FluidVarForm::set_args(args);
+		if (has_solid_)
+		{
+			solid_args_ = solid_varform_args();
+			solid_varform_->set_args(solid_args_);
+		}
+	}
+
+	void NavierStokesFSIVarForm::set_obstacle(mesh::Obstacle &&obstacle)
+	{
+		if (has_solid_)
+			solid_obstacle_ = std::move(obstacle);
+		else
+			FluidVarForm::set_obstacle(std::move(obstacle));
+	}
+
 	void NavierStokesFSIVarForm::load_mesh(const mesh::Mesh &mesh, const json &args)
 	{
 		if (has_solid_)
 		{
+			if (mesh.is_volume())
+				log_and_throw_error("Two-mesh NavierStokesFSI supports only 2D meshes.");
+
 			std::unique_ptr<mesh::Mesh> fluid_mesh, solid_mesh;
 			if (checkpoint_reader_)
 			{
@@ -582,25 +608,15 @@ namespace polyfem::varform
 					"Unable to find configured fluid/solid geometry IDs {}/{}.",
 					fluid_geometry_id_, solid_geometry_id_);
 
-			if (fluid_mesh->dimension() == 2)
-			{
-				interface_2d_ = mesh::compute_mesh_interface(
-					dynamic_cast<const mesh::Mesh2D &>(*fluid_mesh),
-					dynamic_cast<const mesh::Mesh2D &>(*solid_mesh));
-				if (interface_2d_.empty())
-					log_and_throw_error("Configured 2D fluid and solid geometries do not share an interface.");
-			}
-			else
-			{
-				interface_3d_ = mesh::compute_mesh_interface(
-					dynamic_cast<const mesh::Mesh3D &>(*fluid_mesh),
-					dynamic_cast<const mesh::Mesh3D &>(*solid_mesh));
-				if (interface_3d_.empty())
-					log_and_throw_error("Configured 3D fluid and solid geometries do not share an interface.");
-			}
+			interface_2d_ = mesh::compute_mesh_interface(
+				dynamic_cast<const mesh::Mesh2D &>(*fluid_mesh),
+				dynamic_cast<const mesh::Mesh2D &>(*solid_mesh));
+			if (interface_2d_.empty())
+				log_and_throw_error("Configured 2D fluid and solid geometries do not share an interface.");
 
 			mesh_ = std::move(fluid_mesh);
-			solid_varform_->set_mesh(std::move(solid_mesh));
+			solid_varform_->set_geometry({std::move(solid_mesh), std::move(solid_obstacle_)});
+			solid_obstacle_ = mesh::Obstacle();
 		}
 
 		FluidVarForm::load_mesh(*mesh_, args);
@@ -625,9 +641,10 @@ namespace polyfem::varform
 	{
 		FluidVarForm::build_basis(mesh, iso_parametric, args);
 		// The interface traction multiplier can exchange a constant normal
-		// traction with the fluid pressure. Keep an explicit physical-domain
-		// pressure reference in the coupled problem even when an outer boundary
-		// is marked Neumann.
+		// traction with the fluid pressure. To stabilize the pressure, its mean
+		// over the fluid is always zero in the coupled problem, also when an open
+		// boundary already determines the level. There the reported pressure is
+		// the one relative to its mean, not relative to the outside.
 		if (has_solid_)
 			use_avg_pressure = true;
 		Eigen::VectorXi orders, ordersq;
@@ -672,9 +689,7 @@ namespace polyfem::varform
 
 	void NavierStokesFSIVarForm::build_interface_operators()
 	{
-		assert(has_solid_ && solid_varform_ && mesh_);
-		if (mesh_->dimension() != 2)
-			log_and_throw_error("Two-mesh FSI interface coupling currently supports 2D meshes.");
+		assert(has_solid_ && solid_varform_ && mesh_ && mesh_->dimension() == 2);
 		const io::OutputSpace solid_output = solid_varform_->output_space();
 		assert(solid_output.mesh);
 		const auto &fluid_mesh = dynamic_cast<const mesh::Mesh2D &>(*mesh_);
@@ -735,6 +750,8 @@ namespace polyfem::varform
 		FluidVarForm::build_rhs_assembler();
 		if (mesh_displacement_space_.n_bases <= 0 || !mesh_)
 			return;
+		// The displacement in the Neumann conditions of the fluid is the one of the mesh.
+		rhs_assembler_->set_displacement_bases(mesh_displacement_space_.basis_list());
 		json solver_params = args["solver"]["linear"];
 		if (!solver_params.contains("Pardiso"))
 			solver_params["Pardiso"] = {};
@@ -882,13 +899,6 @@ namespace polyfem::varform
 		const int gorder = mesh_->orders().size() == 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders velocity_samples = n_boundary_samples(
 			space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gorder);
-		ale_form_->set_velocity_tilde_updater(
-			[this, velocity_samples](const double time, const Eigen::VectorXd &, Eigen::VectorXd &target) {
-				Eigen::MatrixXd projected = target;
-				const std::vector<mesh::LocalBoundary> empty_neumann;
-				rhs_assembler_->set_bc(boundary_.local_boundary, boundary_.boundary_nodes, velocity_samples, empty_neumann, projected, Eigen::MatrixXd(), time);
-				target = projected.col(0);
-			});
 
 		auxiliary_form_ = std::make_shared<solver::StackedForm>();
 		const auto velocity_block = auxiliary_form_->add_block(primary_ndof());
@@ -915,7 +925,9 @@ namespace polyfem::varform
 		fluid_neumann_form_ = std::make_shared<solver::BodyForm>(
 			primary_ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, velocity_samples, fluid_zero_rhs_, *rhs_assembler_,
-			mass_assembler_->density(), false, true);
+			mass_assembler_->density(), false, true, /*reassemble_rhs=*/false);
+		// The normals follow the displacement of the mesh, not the velocity.
+		fluid_neumann_form_->set_boundary_displacement(mesh_displacement);
 		fluid_neumann_form_->update_quantities(t, velocity);
 		auxiliary_form_->add(velocity_block, fluid_neumann_form_);
 
@@ -1024,8 +1036,6 @@ namespace polyfem::varform
 	{
 		const json nonlinear_params = residual_solver_params(args["solver"]["nonlinear"]);
 		const json al_params = residual_solver_params(args["solver"]["augmented_lagrangian"]["nonlinear"]);
-		std::shared_ptr<polysolve::nonlinear::Solver> nonlinear_solver = polysolve::nonlinear::Solver::create(
-			nonlinear_params, args["solver"]["linear"], units.characteristic_length(), logger());
 		solver::ALSolver al_solver(
 			fsi_al_forms_, args["solver"]["augmented_lagrangian"]["initial_weight"],
 			args["solver"]["augmented_lagrangian"]["scaling"],
@@ -1040,11 +1050,18 @@ namespace polyfem::varform
 			stats.solver_info.push_back({{"type", weight > 0 ? "al" : "rc"}, {"t", step}, {"info", al_solver.last_solver_info()}});
 			if (weight > 0)
 				stats.solver_info.back()["weight"] = weight;
+			if (al_solver.lagging_iteration() > 0)
+				stats.solver_info.back()["lag_i"] = al_solver.lagging_iteration();
 			save_subsolve(stats.solver_info.size(), step, sol);
 		};
+		if (fsi_problem_->uses_lagging())
+			fsi_problem_->init_lagging(sol);
 		if (!fsi_al_forms_.empty())
-			al_solver.solve_al(*fsi_problem_, sol, al_params, args["solver"]["linear"], units.characteristic_length(), nonlinear_solver);
-		al_solver.solve_reduced(*fsi_problem_, sol, nonlinear_params, args["solver"]["linear"], units.characteristic_length(), nonlinear_solver);
+			al_solver.solve_al(*fsi_problem_, sol, al_params, args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_reduced(*fsi_problem_, sol, nonlinear_params, args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_lagging(
+			*fsi_problem_, sol, nonlinear_params, args["solver"]["linear"], units.characteristic_length(),
+			args["solver"]["contact"]["friction_convergence_tol"].get<double>() * units.characteristic_length());
 	}
 
 	void NavierStokesFSIVarForm::solve_problem(
@@ -1052,8 +1069,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Navier-Stokes FSI does not support initial-condition overrides");
-		assert(!post_step && "Navier-Stokes FSI does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Navier-Stokes FSI does not support initial-condition overrides and post-step callbacks.");
 
 		igl::Timer timer;
 		timer.start();
@@ -1064,7 +1081,11 @@ namespace polyfem::varform
 		{
 			const double time = t0 + step * dt;
 			logger().info("{}/{} steps, dt={}s t={}s", step, time_steps, dt, time);
+			if (has_solid_)
+				solid_varform_->integrator_has_solution_ = false;
 			solve_nonlinear_step(step, sol);
+			// The exported forces of the solid need the forms and the integrator of this step.
+			save_fsi_timestep(time, step, sol);
 			time_integrator->update_quantities(sol.topRows(primary_ndof()));
 			mesh_displacement_time_integrator_->update_quantities(
 				sol.middleRows(mesh_displacement_offset(), mesh_displacement_ndof()));
@@ -1072,8 +1093,9 @@ namespace polyfem::varform
 				solid_varform_->advance_for_embedding(
 					sol.middleRows(solid_displacement_offset(), solid_displacement_ndof()));
 			update_transient_form_weights();
-			fsi_problem_->update_quantities(t0 + (step + 1) * dt, sol);
-			save_fsi_timestep(time, step, sol);
+			fluid_neumann_form_->set_boundary_displacement(sol.middleRows(mesh_displacement_offset(), mesh_displacement_ndof()));
+			if (step < time_steps) // prepare the next step
+				fsi_problem_->update_quantities(t0 + (step + 1) * dt, sol);
 			save_step_state(t0, dt, step, sol, time_integrator.get());
 			notify_time_step(step, time_steps, t0, dt);
 		}
@@ -1098,18 +1120,19 @@ namespace polyfem::varform
 			const std::string vtm_path = resolve_output_path(fmt::format(step_name + "{:d}.vtm", global_t));
 			const std::string pvd_path = resolve_output_path(args["output"]["paraview"]["file_name"]);
 			const int skip_frame = args["output"]["paraview"]["skip_frame"];
+			const double first_time = first_output_time(t0, dt);
 			output_writer_->enqueue([&] {
 				auto vtm = std::make_shared<paraviewo::VTMWriter>(time);
 				io::OutGeometryData::WriteJobs writes;
 				save_timestep_to_vtm(time, step, dt, solution, *vtm, "Fluid", &writes);
 				solid_varform_->save_timestep_for_embedding(time, step, dt,
 															solution.middleRows(solid_displacement_offset(), solid_displacement_ndof()), *vtm, "Solid", &writes);
-				return [this, vtm, writes = std::move(writes), global_t, step_name, vtm_path, pvd_path, skip_frame, t0 = t0, dt = dt] {
+				return [this, vtm, writes = std::move(writes), global_t, step_name, vtm_path, pvd_path, skip_frame, first_time, dt = dt] {
 					for (const auto &write : writes)
 						write();
 					vtm->save(vtm_path);
 					if (!pvd_path.empty())
-						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, t0, dt, skip_frame);
+						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, first_time, dt, skip_frame);
 				};
 			});
 			return;
@@ -1130,7 +1153,7 @@ namespace polyfem::varform
 		output_geometry_.save_pvd(
 			resolve_output_path(args["output"]["paraview"]["file_name"]),
 			[step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); },
-			global_t, t0, dt, args["output"]["paraview"]["skip_frame"].get<int>());
+			global_t, first_output_time(t0, dt), dt, args["output"]["paraview"]["skip_frame"].get<int>());
 	}
 
 	std::vector<io::OutputField> NavierStokesFSIVarForm::output_fields(

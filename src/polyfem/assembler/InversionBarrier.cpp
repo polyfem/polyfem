@@ -8,7 +8,8 @@ namespace polyfem::assembler
 {
 	namespace
 	{
-		// Zero for J >= JBarrierThreshold, smoothly diverges to +inf as J -> 0.
+		// Zero for J >= JBarrierThreshold, smoothly diverges to +inf as J -> 0,
+		// undefined (NaN, as the logarithm) for J <= 0.
 		// Scaled by mu at the call sites.
 		template <class T, int p = 3>
 		class barrier
@@ -21,6 +22,8 @@ namespace polyfem::assembler
 			{
 				if (J >= JBarrierThreshold)
 					return T(0.);
+				if (J <= 0)
+					return T(std::nan(""));
 				const T tmp1 = J / JBarrierThreshold - 1;
 				const T tmp2 = pow(tmp1, p);
 				return C * (1 / (tmp2 + 1) - 1);
@@ -30,6 +33,8 @@ namespace polyfem::assembler
 			{
 				if (J >= JBarrierThreshold)
 					return T(0);
+				if (J <= 0)
+					return T(std::nan(""));
 				const T tmp1 = J / JBarrierThreshold - 1;
 				const T tmp2 = pow(tmp1, p);
 				return C * (-1 / JBarrierThreshold) * p * tmp2 / tmp1 / pow(1 + tmp2, 2);
@@ -39,6 +44,8 @@ namespace polyfem::assembler
 			{
 				if (J >= JBarrierThreshold)
 					return T(0);
+				if (J <= 0)
+					return T(std::nan(""));
 				const T tmp1 = J / JBarrierThreshold - 1;
 				const T tmp2 = pow(tmp1, p);
 				return C * (1 / (JBarrierThreshold * JBarrierThreshold)) * p * tmp2 / pow(tmp1, 2) * ((1 - p) + (1 + p) * tmp2) / pow(1 + tmp2, 3);
@@ -116,11 +123,7 @@ namespace polyfem::assembler
 	Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1>
 	InversionBarrier::compute_rhs(const AutodiffHessianPt &pt) const
 	{
-		assert(pt.size() == size());
-		Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res;
-		assert(false);
-
-		return res;
+		log_and_throw_error("Exact solutions are not supported for {}", name());
 	}
 
 	bool InversionBarrier::compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
@@ -130,7 +133,7 @@ namespace polyfem::assembler
 		const auto t = data.t;
 		const auto &def_grad = output.deformation();
 		const double J = polyfem::utils::determinant(def_grad);
-		const double threshold = JBarrierThreshold_(local_pts.row(p), t, vals.element_id);
+		const double threshold = JBarrierThreshold_(vals.val.row(p), t, vals.element_id);
 		double lambda, mu;
 		params_.lambda_mu(local_pts.row(p), vals.val.row(p), t, vals.element_id, lambda, mu);
 		if (output.needs_energy)
@@ -172,7 +175,7 @@ namespace polyfem::assembler
 			const Eigen::MatrixXd def_grad = (local_disp.transpose() * grad) * jac_it + Eigen::MatrixXd::Identity(dim, dim);
 
 			const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
-			const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
+			const double JBarrierThreshold = JBarrierThreshold_(data.vals.val.row(p), data.t, data.vals.element_id);
 
 			double lambda, mu;
 			params_.lambda_mu(data.vals.quadrature.points.row(p), data.vals.val.row(p), data.t, data.vals.element_id, lambda, mu);
@@ -213,7 +216,7 @@ namespace polyfem::assembler
 			const Eigen::MatrixXd def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(dim, dim);
 
 			const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
-			const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
+			const double JBarrierThreshold = JBarrierThreshold_(data.vals.val.row(p), data.t, data.vals.element_id);
 
 			Eigen::MatrixXd delJ_delF, del2J_delF2;
 			jacobian_cofactor_derivatives(def_grad, dim, delJ_delF, del2J_delF2);
@@ -264,7 +267,7 @@ namespace polyfem::assembler
 				const Eigen::MatrixXd def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(dim, dim);
 
 				const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
-				const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
+				const double JBarrierThreshold = JBarrierThreshold_(data.vals.val.row(p), data.t, data.vals.element_id);
 
 				Eigen::MatrixXd delJ_delF, del2J_delF2;
 				jacobian_cofactor_derivatives(def_grad, dim, delJ_delF, del2J_delF2);

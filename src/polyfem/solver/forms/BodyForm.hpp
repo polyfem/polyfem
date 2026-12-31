@@ -8,6 +8,7 @@
 
 #include <polyfem/utils/Types.hpp>
 
+#include <optional>
 #include <vector>
 
 namespace polyfem::solver
@@ -21,6 +22,7 @@ namespace polyfem::solver
 		/// @brief Construct a new Body Form object
 		/// @param state Reference to the simulation state
 		/// @param rhs_assembler Reference to the right hand side assembler
+		/// @param reassemble_rhs Assemble the body force again if it depends on time; if false, rhs is always used as it is
 		BodyForm(const int ndof,
 				 const int n_pressure_bases,
 				 const std::vector<int> &boundary_nodes,
@@ -31,7 +33,8 @@ namespace polyfem::solver
 				 const assembler::RhsAssembler &rhs_assembler,
 				 const assembler::Density &density,
 				 const bool is_formulation_mixed,
-				 const bool is_time_dependent);
+				 const bool is_time_dependent,
+				 const bool reassemble_rhs = true);
 
 		std::string name() const override { return "body"; }
 
@@ -57,10 +60,18 @@ namespace polyfem::solver
 		/// @param x Solution at time t
 		void update_quantities(const double t, const Eigen::VectorXd &x) override;
 
+		/// @brief Set the displacement of the domain used for the normals of the Neumann boundary
+		/// @note Without this call, the solution passed to update_quantities is used, which is only right if it is a displacement.
+		/// @param displacement Displacement for the next calls of update_quantities, empty if the domain does not move
+		void set_boundary_displacement(const Eigen::VectorXd &displacement) { boundary_displacement_ = displacement; }
+
 		void hessian_wrt_u_prev(
 			const Eigen::VectorXd &u_prev,
 			const double t,
 			StiffnessMatrix &hessian) const;
+
+		/// @brief Displacement that the normals of the current load are evaluated at
+		const Eigen::MatrixXd &x_prev() const { return x_prev_; }
 
 	private:
 		double t_;       ///< Current time
@@ -68,6 +79,8 @@ namespace polyfem::solver
 		const int n_pressure_bases_;
 
 		Eigen::MatrixXd x_prev_; ///< Cached previous solution
+
+		std::optional<Eigen::VectorXd> boundary_displacement_; ///< Displacement of the domain, if it is not the solution
 
 		const std::vector<int> &boundary_nodes_;
 		const std::vector<mesh::LocalBoundary> &local_boundary_;
@@ -79,9 +92,10 @@ namespace polyfem::solver
 		const assembler::Density &density_;
 
 		bool is_formulation_mixed_; ///< True if the formulation is mixed
+		const bool reassemble_rhs_; ///< False if rhs_ is always used as it is
 
-		Eigen::MatrixXd current_rhs_; ///< Cached RHS for the current time
-		Eigen::MatrixXd energy_rhs_;  ///< Loads for the energy at t_, including lagged boundary normals
+		Eigen::MatrixXd current_rhs_; ///< Loads at t_ with the lagged boundary normals
+		bool is_load_zero_ = true;
 
 		/// @brief Update current_rhs
 		void update_current_rhs(const Eigen::VectorXd &x);

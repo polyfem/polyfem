@@ -9,6 +9,7 @@
 #include <polyfem/problem/ProblemFactory.hpp>
 #include <polyfem/refinement/APriori.hpp>
 
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/forms/lagrangian/BCLagrangianForm.hpp>
 #include <polyfem/solver/forms/lagrangian/MatrixLagrangianForm.hpp>
@@ -16,13 +17,10 @@
 
 #include <polyfem/time_integrator/BDF.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
-#include <polyfem/solver/forms/ElasticForm.hpp>
-#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
-
-#include <unsupported/Eigen/SparseExtra>
+#include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <polysolve/linear/FEMSolver.hpp>
 
@@ -30,16 +28,6 @@
 
 namespace polyfem::varform
 {
-	namespace
-	{
-		void write_matrix_market(const json &args, const StiffnessMatrix &stiffness)
-		{
-			const std::string full_mat_path = args["output"]["data"]["full_mat"];
-			if (!full_mat_path.empty())
-				Eigen::saveMarket(stiffness, full_mat_path);
-		}
-	} // namespace
-
 	void ScalarVarForm::serialize_checkpoint(
 		io::CheckpointWriter &writer,
 		const Eigen::MatrixXd &solution,
@@ -65,19 +53,23 @@ namespace polyfem::varform
 		boundary_.reset();
 		ass_vals_cache_.init_empty();
 		mass_ass_vals_cache_.init_empty(true);
-		pure_mass_ass_vals_cache_.init_empty(true);
 		rhs_assembler_ = nullptr;
 		mass_.resize(0, 0);
-		pure_mass_.resize(0, 0);
 		avg_mass_ = 0;
 		rhs_.resize(0, 0);
 		primary_assembler_ = nullptr;
 		mass_assembler_ = nullptr;
-		pure_mass_assembler_ = nullptr;
 		t0 = 0;
 		time_steps = 0;
 		dt = 0;
 		time_integrator = nullptr;
+		solve_data_ = solver::SolveData();
+	}
+
+	void ScalarVarForm::clear_solve_data()
+	{
+		time_integrator = nullptr;
+		rhs_assembler_ = nullptr;
 		solve_data_ = solver::SolveData();
 	}
 
@@ -98,7 +90,6 @@ namespace polyfem::varform
 		assert(primary_assembler_->is_linear());
 		assert(!primary_assembler_->is_tensor());
 		mass_assembler_ = std::make_shared<assembler::Mass>();
-		pure_mass_assembler_ = std::make_shared<assembler::HRZMass>();
 
 		if (!args.contains("preset_problem"))
 		{
@@ -132,7 +123,6 @@ namespace polyfem::varform
 	{
 		set_materials(*primary_assembler_, 1);
 		set_materials(*mass_assembler_, 1);
-		pure_mass_assembler_->set_size(mass_assembler_->size());
 
 		problem->init(mesh);
 	}
@@ -142,7 +132,6 @@ namespace polyfem::varform
 		assert(problem);
 		assert(primary_assembler_);
 		assert(mass_assembler_);
-		assert(pure_mass_assembler_);
 
 		Eigen::VectorXi space_disc_orders, space_disc_ordersq;
 		assign_discr_orders(args["space"], mesh, space_disc_orders, space_disc_ordersq);
@@ -153,7 +142,6 @@ namespace polyfem::varform
 				mesh,
 				args["space"]["advanced"]["B"],
 				args["space"]["advanced"]["h1_formula"],
-				args["space"]["discr_order"],
 				args["space"]["advanced"]["discr_order_max"],
 				stats,
 				space_disc_orders);
@@ -244,14 +232,12 @@ namespace polyfem::varform
 			logger().info("Building cache...");
 			ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases);
 			mass_ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases, true);
-			pure_mass_ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases, true);
 			logger().info(" took {}s", timer.getElapsedTime());
 		}
 		else
 		{
 			ass_vals_cache_.init_empty();
 			mass_ass_vals_cache_.init_empty(true);
-			pure_mass_ass_vals_cache_.init_empty(true);
 		}
 	}
 
@@ -318,7 +304,7 @@ namespace polyfem::varform
 		timer.start();
 		logger().info("Assembling mass mat...");
 
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density()), mass_, true);
 
 		assert(mass_.size() > 0);
 
@@ -422,7 +408,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (!args["time"].is_null())
 			tend = args["time"]["tend"];
 
@@ -462,39 +449,7 @@ namespace polyfem::varform
 			opts,
 			vis_mesh_path);
 
-		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
-		if (!solution_path.empty())
-		{
-			const int primary_ndof = std::min<int>(solution.rows(), space_.n_bases);
-			const Eigen::MatrixXd primary_solution = solution.topRows(primary_ndof);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, 1);
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
-
-		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
-		if (!nodes_path.empty())
-		{
-			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space_.n_bases, mesh_->dimension());
-			for (const basis::ElementBases &element_bases : space_.basis_list())
-				for (const basis::Basis &basis : element_bases.bases)
-					for (const auto &global : basis.global())
-						nodes.row(global.index) = global.node;
-			io::write_matrix(nodes_path, nodes);
-		}
+		export_nodal_data(space_, 1, solution, opts.reorder_output);
 
 		const std::string stress_path = resolve_output_path(args["output"]["data"]["stress_mat"]);
 		const std::string mises_path = resolve_output_path(args["output"]["data"]["mises"]);
@@ -588,21 +543,11 @@ namespace polyfem::varform
 		};
 
 		const auto &paraview_options = args["output"]["paraview"]["options"];
-		if (has_element_samples && problem->has_exact_sol() && sample.points.rows() == output_rows)
+		if (has_element_samples && problem->has_exact_sol())
 		{
-			Eigen::MatrixXd exact;
-			problem->exact(sample.points, sample.time, exact);
-			if (exact.rows() == output_rows)
-			{
-				if (options.export_field("exact"))
-					fields.push_back({"exact", exact, io::OutputField::Association::Point});
-				if (options.export_field("error"))
-				{
-					Eigen::MatrixXd values;
-					if (sample_dof_field(primary_solution, values))
-						fields.push_back({"error", (values - exact).rowwise().norm(), io::OutputField::Association::Point});
-				}
-			}
+			Eigen::MatrixXd values;
+			if (sample_dof_field(primary_solution, values))
+				internal::append_exact_solution(*problem, sample, options, values, fields);
 		}
 
 		if ((paraview_options["nodes"] || (!options.fields.empty() && options.export_field("nodes")))
@@ -614,18 +559,6 @@ namespace polyfem::varform
 			Eigen::MatrixXd values;
 			if (sample_dof_field(dof_ids, values))
 				fields.push_back({"nodes", values, io::OutputField::Association::Point});
-		}
-
-		if ((paraview_options["jacobian_validity"] || (!options.fields.empty() && options.export_field("validity")))
-			&& has_element_samples
-			&& mesh_->dimension() == 1
-			&& sample.primitive_ids.size() == 0)
-		{
-			const auto invalid_elements = utils::count_invalid(mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), primary_solution);
-			Eigen::MatrixXd validity = Eigen::MatrixXd::Zero(output_rows, 1);
-			for (int i = 0; i < sample.element_ids.size(); ++i)
-				validity(i) = std::find(invalid_elements.begin(), invalid_elements.end(), sample.element_ids(i)) != invalid_elements.end();
-			fields.push_back({"validity", validity, io::OutputField::Association::Point});
 		}
 
 		const bool export_solution_gradient =
@@ -686,7 +619,7 @@ namespace polyfem::varform
 		return fields;
 	}
 
-	void ScalarVarForm::build_stiffness_mat(StiffnessMatrix &stiffness)
+	void ScalarVarForm::build_stiffness_mat(StiffnessMatrix &stiffness, const double t)
 	{
 		igl::Timer timer;
 		timer.start();
@@ -694,7 +627,7 @@ namespace polyfem::varform
 		assert(primary_assembler_->is_linear());
 		assert(problem->is_scalar());
 
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, stiffness);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, t, stiffness);
 
 		timer.stop();
 		timings.assembling_stiffness_mat_time = timer.getElapsedTime();
@@ -705,7 +638,7 @@ namespace polyfem::varform
 		stats.mat_size = (long long)stiffness.rows() * (long long)stiffness.cols();
 		logger().info("sparsity: {}/{}", stats.nn_zero, stats.mat_size);
 
-		write_matrix_market(args, stiffness);
+		internal::write_matrix_market(resolve_output_path(args["output"]["data"]["full_mat"]), stiffness);
 	}
 
 	void ScalarVarForm::solve_linear_system(
@@ -727,7 +660,7 @@ namespace polyfem::varform
 			boundary_.boundary_nodes,
 			x,
 			space_.n_bases,
-			args["output"]["data"]["stiffness_mat"],
+			resolve_output_path(args["output"]["data"]["stiffness_mat"]),
 			compute_spectrum,
 			/*is_problem_mixed=*/false,
 			/*use_avg_pressure=*/false);
@@ -735,11 +668,7 @@ namespace polyfem::varform
 		sol = x;
 		solver->get_info(stats.solver_info);
 
-		const auto error = (A * x - b).norm();
-		if (error > 1e-4)
-			logger().error("Solver error: {}", error);
-		else
-			logger().debug("Solver error: {}", error);
+		internal::check_linear_solution(A, x, b, solver->name());
 	}
 
 	void ScalarVarForm::solve_linear_system_with_constraints(
@@ -842,17 +771,13 @@ namespace polyfem::varform
 		Eigen::VectorXd reduced_solution;
 		stats.spectrum = dirichlet_solve(
 			*solver, A, b, {}, reduced_solution, A.rows(),
-			args["output"]["data"]["stiffness_mat"],
+			resolve_output_path(args["output"]["data"]["stiffness_mat"]),
 			compute_spectrum,
 			/*is_problem_mixed=*/false, /*use_avg_pressure=*/false);
 		sol = constrained_problem.reduced_to_full(reduced_solution);
 		solver->get_info(stats.solver_info);
 
-		const double error = (A * reduced_solution - b).norm();
-		if (error > 1e-4)
-			logger().error("Solver error: {}", error);
-		else
-			logger().debug("Solver error: {}", error);
+		internal::check_linear_solution(A, reduced_solution, b, solver->name());
 	}
 
 	void ScalarVarForm::solve_static(Eigen::MatrixXd &sol, const ForwardStepCallback &post_step)
@@ -863,32 +788,26 @@ namespace polyfem::varform
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples,
-			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs_);
+			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs);
 
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
+		build_stiffness_mat(A, /*t=*/1);
 
-		Eigen::VectorXd b = rhs_;
+		Eigen::VectorXd b = rhs;
 		solve_linear_system_with_constraints(
 			solver, A, b, args["output"]["advanced"]["spectrum"],
 			boundary_samples, /*time=*/1, sol);
 
-		// Static scalar solves do not use solver forms, but the current adjoint
-		// implementation requires them through SolveData to compute force derivatives.
-		// TODO: Remove this hack
-		solve_data_.elastic_form = std::make_shared<solver::ElasticForm>(
-			space_.n_bases, *space_.bases, space_.geometry_basis_list(),
-			*primary_assembler_, ass_vals_cache_, 0, 0, mesh_->is_volume(),
-			args["solver"]["advanced"]["jacobian_threshold"],
-			args["solver"]["advanced"]["check_inversion"],
-			args["solver"]["advanced"]["conservative_max_iter"]);
+		// Static scalar solves do not use solver forms, but the derivatives of the loads need the body form.
 		solve_data_.body_form = std::make_shared<solver::BodyForm>(
 			space_.ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, boundary_samples, rhs_, *rhs_assembler_,
 			mass_assembler_->density(), false, false);
-		solve_data_.body_form->update_quantities(0, sol);
+		solve_data_.body_form->update_quantities(/*t=*/1, Eigen::VectorXd());
 		if (post_step)
 			post_step(0, sol);
 	}
@@ -898,7 +817,8 @@ namespace polyfem::varform
 		assert(problem->is_time_dependent());
 		assert(rhs_assembler_ != nullptr);
 
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		auto bdf = time_integrator::ImplicitTimeIntegrator::construct_bdf_integrator(
@@ -916,20 +836,22 @@ namespace polyfem::varform
 		Eigen::MatrixXd current_rhs = rhs_;
 
 		StiffnessMatrix stiffness;
-		build_stiffness_mat(stiffness);
+		build_stiffness_mat(stiffness, t0 + dt);
 
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders n_b_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 		for (int t = 1; t <= time_steps; ++t)
 		{
 			const double time = t0 + t * dt;
+			if (t > 1 && primary_assembler_->is_time_dependent())
+				build_stiffness_mat(stiffness, time);
 
 			rhs_assembler_->compute_energy_grad(
 				boundary_.local_boundary, boundary_.boundary_nodes, mass_assembler_->density(), n_b_samples,
 				boundary_.local_neumann_boundary, rhs_, time, current_rhs);
 
 			rhs_assembler_->set_bc(
-				boundary_.local_boundary, boundary_.boundary_nodes, n_b_samples, boundary_.local_neumann_boundary, current_rhs, sol, time);
+				boundary_.local_boundary, boundary_.boundary_nodes, n_b_samples, boundary_.local_neumann_boundary, current_rhs, Eigen::MatrixXd(), time);
 
 			StiffnessMatrix A = mass_ / bdf->beta_dt() + stiffness;
 			Eigen::VectorXd b = (mass_ * bdf->weighted_sum_x_prevs()) / bdf->beta_dt();

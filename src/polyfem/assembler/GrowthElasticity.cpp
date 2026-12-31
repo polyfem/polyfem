@@ -13,7 +13,11 @@
 
 #include <cmath>
 #include <fstream>
+#include <map>
+#include <memory>
+#include <set>
 #include <sstream>
+#include <utility>
 
 namespace polyfem::assembler
 {
@@ -233,7 +237,21 @@ namespace polyfem::assembler
 						"GrowthElasticity requires elastic_material of type 'MaterialSum', got '{}'.",
 						em.value("type", ""));
 
-				for (const json &child_in : em.at("models"))
+				if (index == 0)
+				{
+					iso_.clear();
+					fiber_.clear();
+					vol_.clear();
+					normals_.clear();
+					normal_growths_.clear();
+					normal_files_.clear();
+					growth_files_.clear();
+				}
+
+				if (!em.contains("models") || !em["models"].is_array() || em["models"].empty())
+					log_and_throw_error("GrowthElasticity needs a list with at least one material in the \"models\" of elastic_material.");
+				std::set<std::string> types;
+				for (const json &child_in : em["models"])
 				{
 					json child = child_in;
 					// forward parent identifiers, exactly as ThermoElasticity does
@@ -243,6 +261,8 @@ namespace polyfem::assembler
 						child[MATERIAL_ELEMENT_INDEX] = params[MATERIAL_ELEMENT_INDEX];
 
 					const std::string type = child.value("type", "");
+					if (!types.insert(type).second)
+						log_and_throw_error("GrowthElasticity elastic_material has more than one {}, every type can be used once.", type);
 					if (type == "IsochoricNeoHookean")
 						add_child(iso_, index, child, units, resources);
 					else if (type == "HGODispersion")
@@ -255,22 +275,28 @@ namespace polyfem::assembler
 							"HGODispersion, VolumePenalty; got '{}'.",
 							type);
 				}
+				// The models are shared by all bodies.
+				if (index == 0)
+					types_ = types;
+				else if (types != types_)
+					log_and_throw_error("All bodies with GrowthElasticity must have the same types of models in elastic_material, but {} differs from the previous ones.", em["models"].dump());
 
 				// ---- reference wall normal n0 (required): per-element data or constant
 				if (!params.contains("normal_direction"))
 					log_and_throw_error("GrowthElasticity requires normal_direction.");
 				const json &nd = params["normal_direction"];
+				Normal &normal = resize_to(normals_, index);
 				if (nd.is_array())
 				{
-					constant_n0_ = Eigen::Vector3d(
-									   nd[0].get<double>(), nd[1].get<double>(), nd[2].get<double>())
-									   .normalized();
+					normal.per_element.reset();
+					normal.constant = Eigen::Vector3d(
+										  nd[0].get<double>(), nd[1].get<double>(), nd[2].get<double>())
+										  .normalized();
 				}
 				else if (nd.is_object() && nd.value("type", "") == "per_element_file")
 				{
-					normals_ = read_growth_cell_array(
-						resources, nd.at("path").get<std::string>(), nd.value("field", "N0"), 3);
-					normals_.rowwise().normalize();
+					normal.per_element = read_cached(
+						normal_files_, resources, nd.at("path").get<std::string>(), nd.value("field", "N0"), 3);
 				}
 				else
 				{
@@ -281,14 +307,16 @@ namespace polyfem::assembler
 
 				// ---- prescribed normal growth vn (optional; default 1 = pure
 				// in-plane row; the candidate amended map supplies it per element)
+				NormalGrowth &growth = resize_to(normal_growths_, index);
+				growth = NormalGrowth();
 				if (params.contains("normal_growth"))
 				{
 					const json &ng = params["normal_growth"];
 					if (ng.is_number())
-						constant_vn_ = ng.get<double>();
+						growth.constant = ng.get<double>();
 					else if (ng.is_object() && ng.value("type", "") == "per_element_file")
-						vn_ = read_growth_cell_array(
-							resources, ng.at("path").get<std::string>(), ng.value("field", "VN"), 1);
+						growth.per_element = read_cached(
+							growth_files_, resources, ng.at("path").get<std::string>(), ng.value("field", "VN"), 1);
 					else
 						log_and_throw_error(
 							"GrowthElasticity normal_growth must be a number "
@@ -486,28 +514,32 @@ namespace polyfem::assembler
 
 			Eigen::Vector3d n0(const int el_id) const
 			{
-				if (normals_.rows() > 0)
+				const Normal &normal = normals_.size() == 1 ? normals_[0] : normals_.at(el_id);
+				if (normal.per_element)
 				{
-					if (el_id < 0 || el_id >= normals_.rows())
+					const Eigen::MatrixXd &values = *normal.per_element;
+					if (el_id < 0 || el_id >= values.rows())
 						log_and_throw_error(
 							"GrowthElasticity: element {} out of range of normal_direction data ({} rows).",
-							el_id, normals_.rows());
-					return normals_.row(el_id).transpose();
+							el_id, values.rows());
+					return values.row(el_id).transpose();
 				}
-				return constant_n0_;
+				return normal.constant;
 			}
 
 			double vn(const int el_id) const
 			{
-				if (vn_.rows() > 0)
+				const NormalGrowth &growth = normal_growths_.size() == 1 ? normal_growths_[0] : normal_growths_.at(el_id);
+				if (growth.per_element)
 				{
-					if (el_id < 0 || el_id >= vn_.rows())
+					const Eigen::MatrixXd &values = *growth.per_element;
+					if (el_id < 0 || el_id >= values.rows())
 						log_and_throw_error(
 							"GrowthElasticity: element {} out of range of normal_growth data ({} rows).",
-							el_id, vn_.rows());
-					return vn_(el_id, 0);
+							el_id, values.rows());
+					return values(el_id, 0);
 				}
-				return constant_vn_;
+				return growth.constant;
 			}
 
 			int size_ = -1;
@@ -517,11 +549,49 @@ namespace polyfem::assembler
 			std::vector<std::unique_ptr<IsochoricNeoHookean>> iso_;
 			std::vector<std::unique_ptr<HGODispersion>> fiber_;
 			std::vector<std::unique_ptr<VolumePenalty>> vol_;
+			std::set<std::string> types_; ///< types of the models above
 
-			Eigen::MatrixXd normals_;                    // per-element n0, or:
-			Eigen::Vector3d constant_n0_{0.0, 0.0, 1.0}; // constant fallback (tests)
-			Eigen::MatrixXd vn_;                         // per-element vn, or:
-			double constant_vn_ = 1.0;                   // default: pure in-plane row
+			using CellArray = std::shared_ptr<const Eigen::MatrixXd>;
+			using CellArrayFiles = std::map<std::pair<std::string, std::string>, CellArray>;
+
+			struct Normal
+			{
+				CellArray per_element; // rows are bound by the global element id, or:
+				Eigen::Vector3d constant{0.0, 0.0, 1.0};
+			};
+			struct NormalGrowth
+			{
+				CellArray per_element; // rows are bound by the global element id, or:
+				double constant = 1.0; // default: pure in-plane row
+			};
+
+			template <typename Entry>
+			static Entry &resize_to(std::vector<Entry> &entries, const int index)
+			{
+				if (index >= int(entries.size()))
+					entries.resize(index + 1);
+				return entries[index];
+			}
+
+			// Every element of a body names the same file: read it once.
+			static CellArray read_cached(
+				CellArrayFiles &files, const io::ResourceIO &resources, const std::string &path, const std::string &field, const int ncomp)
+			{
+				CellArray &file = files[{resources.canonical_path(path), field}];
+				if (!file)
+				{
+					auto values = std::make_shared<Eigen::MatrixXd>(read_growth_cell_array(resources, path, field, ncomp));
+					if (ncomp == 3)
+						values->rowwise().normalize();
+					file = std::move(values);
+				}
+				return file;
+			}
+
+			// One entry per element, or a single one for a uniform material.
+			std::vector<Normal> normals_;
+			std::vector<NormalGrowth> normal_growths_;
+			CellArrayFiles normal_files_, growth_files_;
 		};
 	} // namespace detail
 

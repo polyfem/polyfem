@@ -28,11 +28,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <new>
 #include <type_traits>
 
 using namespace polyfem;
@@ -300,6 +303,50 @@ TEST_CASE("mixed assembly preserves cached values across quadrature changes", "[
 		require_approx_matrix(phi_cache.cached_values(0).quadrature.points, phi_before.quadrature.points, 0);
 		require_approx_matrix(phi_cache.cached_values(0).basis_values[0].val, phi_before.basis_values[0].val, 0);
 	}
+}
+
+TEST_CASE("mixed nonlinear assembly can reuse the pattern when zeros appear and disappear", "[assembler][cache]")
+{
+	utils::NThread::get().set_num_threads(2);
+	// The gradient of the only basis is along x: the temperature acts on the y component only after a shear.
+	ElementBases element = make_synthetic_element_bases(2, 1);
+	element.has_parameterization = false;
+	element.set_quadrature([](quadrature::Quadrature &quadrature) { quadrature::TriQuadrature().get_quadrature(2, quadrature); });
+	element.set_bases_func([](const Eigen::MatrixXd &points, std::vector<AssemblyValues> &values) {
+		values[0].val = (1 + points.col(0).array()).matrix();
+	});
+	element.set_grads_func([](const Eigen::MatrixXd &points, std::vector<AssemblyValues> &values) {
+		values[0].grad.setZero(points.rows(), 2);
+		values[0].grad.col(0).setOnes();
+	});
+	const std::vector<ElementBases> bases{element};
+	AssemblyValsCache cache;
+	cache.init_empty();
+
+	ThermoElasticity assembler;
+	assembler.set_size(2);
+	assembler.add_multimaterial(0, json{{"alpha", 0.01}, {"T0", 0.0}, {"elastic_material", {{"type", "NeoHookean"}, {"E", 100.0}, {"nu", 0.3}}}},
+								Units(), test_resources());
+	const MixedNLAssembler::SolutionSplitter split = [](const Eigen::MatrixXd &x, Eigen::MatrixXd &phi, Eigen::MatrixXd &psi) {
+		phi = x.topRows(2);
+		psi = x.bottomRows(1);
+	};
+	const auto hessian = [&](const Eigen::Vector3d &x, SparseMatrixCache &matrix_cache) {
+		StiffnessMatrix result;
+		assembler.assemble_hessian(false, 1, 1, false, bases, bases, bases, cache, cache, 0, 0, x, Eigen::MatrixXd(), split, matrix_cache, result);
+		return Eigen::MatrixXd(result);
+	};
+
+	const Eigen::Vector3d rest(0, 0, 0), deformed(0.1, 0.2, 0.5);
+	SparseMatrixCache reused;
+	for (const Eigen::Vector3d &x : {rest, deformed, rest})
+	{
+		SparseMatrixCache fresh;
+		require_approx_matrix(hessian(x, reused), hessian(x, fresh), 1e-12);
+	}
+	SparseMatrixCache fresh;
+	CHECK(hessian(rest, reused)(1, 2) == 0);
+	CHECK(std::abs(hessian(deformed, fresh)(1, 2)) > 1e-3);
 }
 
 TEST_CASE("cached nonlinear assembly handles mixed global mappings", "[assembler][cache]")
@@ -1568,6 +1615,44 @@ TEST_CASE("ALE Navier-Stokes local Jacobian blocks", "[assembler][navier_stokes]
 	REQUIRE((full - picard).norm() > 1e-10);
 }
 
+TEST_CASE("the viscous stress of ALE Navier-Stokes is the viscosity times the velocity gradient", "[assembler][navier_stokes][ale]")
+{
+	constexpr int dim = 2;
+	constexpr int n_bases = 3;
+	const double viscosity = 0.7;
+
+	// Linear basis functions on the triangle (0, 0), (1, 0), (0, 1)
+	SyntheticNonlinearElement fixture = make_synthetic_nonlinear_element(dim, n_bases);
+	Eigen::Matrix<double, n_bases, dim> gradients;
+	gradients << -1, -1, 1, 0, 0, 1;
+	for (int i = 0; i < n_bases; ++i)
+		fixture.vals.basis_values[i].grad = fixture.vals.basis_values[i].grad_t_m = gradients.row(i);
+
+	// The rigid rotation v = (-y, x): the symmetric gradient is zero, the gradient is not.
+	Eigen::Matrix2d grad_v;
+	grad_v << 0, -1, 1, 0;
+	Eigen::VectorXd rotation(n_bases * dim);
+	rotation << 0, 0, 0, 1, -1, 0;
+
+	NavierStokesFSIVelocity assembler;
+	assembler.set_size(dim);
+	assembler.add_multimaterial(0, {{"viscosity", viscosity}, {"rho", 1.0}}, Units(), test_resources());
+
+	const Eigen::VectorXd pressure = Eigen::VectorXd::Zero(n_bases);
+	const Eigen::VectorXd zero = Eigen::VectorXd::Zero(n_bases * dim);
+	// The mesh moves with the fluid, so that there is no convection.
+	const NavierStokesFSIAssemblerData data(
+		{std::cref(fixture.vals), std::cref(fixture.vals), std::cref(fixture.vals)},
+		{std::cref(rotation), std::cref(pressure), std::cref(zero)},
+		{std::cref(zero), std::cref(pressure), std::cref(zero)},
+		0, 1, fixture.da, zero, rotation, 0, 1, false, false);
+
+	Eigen::VectorXd expected(n_bases * dim);
+	for (int i = 0; i < n_bases; ++i)
+		expected.segment(i * dim, dim) = fixture.da(0) * viscosity * grad_v * gradients.row(i).transpose();
+	require_approx_vector(assembler.assemble_gradient(data).head(n_bases * dim), expected, 1e-12);
+}
+
 TEST_CASE("ALE identity mapping reproduces Navier-Stokes", "[assembler][navier_stokes][ale]")
 {
 	constexpr int dim = 2;
@@ -1680,22 +1765,6 @@ TEST_CASE("generic elastic stress product operations", "[assembler][elasticity]"
 	assembler.compute_stress_grad_multiply_mat(opt_data, stress, expected_stress_result_stress, expected_stress_result);
 	require_approx_matrix(expected_stress_result_stress, stress, 1e-12);
 	require_approx_matrix(stress_result, expected_stress_result, 1e-12);
-
-	const Eigen::RowVector3d row_vect(1, 2, 3);
-	Eigen::MatrixXd row_stress;
-	Eigen::MatrixXd row_result;
-	assembler.compute_stress_grad_multiply_vect(opt_data, row_vect, row_stress, row_result);
-	REQUIRE(row_result.rows() == 9);
-	REQUIRE(row_result.cols() == 3);
-	require_approx_matrix(row_stress, stress, 1e-12);
-
-	const Eigen::Vector3d col_vect(1, -1, 2);
-	Eigen::MatrixXd col_stress;
-	Eigen::MatrixXd col_result;
-	assembler.compute_stress_grad_multiply_vect(opt_data, col_vect, col_stress, col_result);
-	REQUIRE(col_result.rows() == 9);
-	REQUIRE(col_result.cols() == 3);
-	require_approx_matrix(col_stress, stress, 1e-12);
 }
 
 TEST_CASE("elasticity utilities conversions stresses and dispatch", "[assembler][elasticity]")
@@ -1889,7 +1958,7 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 	{
 		ElasticityTensor tensor;
 		tensor.resize(2);
-		tensor.set_from_lambda_mu(2, 3, "", test_resources());
+		tensor.set_from_lambda_mu(2, 3);
 		REQUIRE(tensor(0, 0) == Catch::Approx(8));
 		REQUIRE(tensor(1, 0) == Catch::Approx(2));
 		REQUIRE(tensor(2, 2) == Catch::Approx(3));
@@ -1897,7 +1966,7 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 		const std::array<double, 3> strain = {{1, 2, 3}};
 		REQUIRE(tensor.compute_stress<3>(strain, 0) == Catch::Approx(12));
 
-		tensor.set_from_entries({10, 2, 0, 20, 0, 5}, "", test_resources());
+		tensor.set_from_entries({10, 2, 0, 20, 0, 5});
 		REQUIRE(tensor(0, 0) == Catch::Approx(10));
 		REQUIRE(tensor(0, 1) == Catch::Approx(2));
 		REQUIRE(tensor(2, 2) == Catch::Approx(5));
@@ -1909,12 +1978,12 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 		tensor.unrotate_stiffness();
 		REQUIRE(tensor(0, 0) == Catch::Approx(10));
 
-		tensor.set_from_young_poisson(100, 0.25, "", test_resources());
+		tensor.set_from_young_poisson(100, 0.25);
 		REQUIRE(tensor(0, 0) == Catch::Approx(100.0 / (1 - 0.25 * 0.25)));
 
 		ElasticityTensor tensor3d;
 		tensor3d.resize(3);
-		tensor3d.set_from_lambda_mu(2, 3, "", test_resources());
+		tensor3d.set_from_lambda_mu(2, 3);
 		REQUIRE(tensor3d(0, 0) == Catch::Approx(8));
 		REQUIRE(tensor3d(0, 2) == Catch::Approx(2));
 		REQUIRE(tensor3d(5, 5) == Catch::Approx(3));
@@ -1925,13 +1994,13 @@ TEST_CASE("material parameter helpers", "[assembler][mat_params]")
 		FiberDirection identity;
 		identity.resize(3);
 		identity.add_multimaterial(0, json::array(), "", test_resources());
-		REQUIRE_FALSE(identity.has_rotation());
+		REQUIRE_FALSE(identity.has_rotation(0));
 		REQUIRE(identity(0, 0, 0, 0, 0, 0, 0, 0).isApprox(Eigen::Matrix3d::Identity()));
 
 		FiberDirection fibers;
 		fibers.resize(3);
 		fibers.add_multimaterial(0, json::array({0, 1, 0, 1, 0, 0, 0, 0, 1}), "", test_resources());
-		REQUIRE(fibers.has_rotation());
+		REQUIRE(fibers.has_rotation(0));
 		const auto direction = fibers(0, 0, 0, 0, 0, 0, 0, 0);
 		REQUIRE(direction(0, 1) == Catch::Approx(1));
 		REQUIRE(direction(1, 0) == Catch::Approx(1));
@@ -2174,12 +2243,14 @@ TEST_CASE("assembler material dispatch", "[assembler]")
 	const json materials = json::array({{{"id", json::array({7, 9})}, {"value", 70}},
 										{{"id", 8}, {"value", 80}}});
 	const io::FileSystemIO material_resources("/materials");
-	assembler.set_materials({7, 8, 9, 10}, materials, units, material_resources);
+	assembler.set_materials({7, 8, 9}, materials, units, material_resources);
 	REQUIRE(assembler.indices == std::vector<int>{0, 1, 2});
 	REQUIRE(assembler.materials[0]["value"] == 70);
 	REQUIRE(assembler.materials[1]["value"] == 80);
 	REQUIRE(assembler.materials[2]["value"] == 70);
 	REQUIRE(assembler.resource_roots == std::vector<std::string>(3, material_resources.describe("")));
+
+	REQUIRE_THROWS_WITH(assembler.set_materials({7, 11, 8, 10, 11}, materials, units, material_resources), Catch::Matchers::ContainsSubstring("10, 11"));
 }
 
 TEST_CASE("per-body material arrays use body-local element indices", "[assembler]")
@@ -2383,4 +2454,18 @@ TEST_CASE("amips_power_multi_element", "[assembler]")
 	REQUIRE(e0 != Catch::Approx(1.0).margin(1e-8));
 
 	REQUIRE(e2 == Catch::Approx(e1 * e1).margin(1e-12));
+}
+
+TEST_CASE("element values have defined members before compute", "[assembler]")
+{
+	// Unused memory is not zero in general: fill it to make missing initializers visible.
+	alignas(ElementAssemblyValues) unsigned char memory[sizeof(ElementAssemblyValues)];
+	std::memset(memory, 0x5a, sizeof(memory));
+
+	ElementAssemblyValues *values = new (memory) ElementAssemblyValues;
+	CHECK_FALSE(values->is_volume_);
+	CHECK(values->element_id == -1);
+	const ElementAssemblyValues copy = *values;
+	CHECK(copy.element_id == -1);
+	values->~ElementAssemblyValues();
 }

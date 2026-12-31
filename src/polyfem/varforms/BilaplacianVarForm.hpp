@@ -60,39 +60,43 @@ namespace polyfem::varform
 
 		void build_rhs_assembler() override
 		{
-			rhs_assembler_ = build_rhs_assembler(space_.n_bases, space_.basis_list(), mass_ass_vals_cache_, solution_space_id_);
+			rhs_assembler_ = build_rhs_assembler(space_, boundary_, mass_ass_vals_cache_, solution_space_id_);
+			auxiliary_rhs_assembler_ = build_rhs_assembler(pressure_space_, pressure_boundary_, auxiliary_mass_ass_vals_cache_, auxiliary_space_id_);
 		}
 
 		std::shared_ptr<assembler::RhsAssembler> build_rhs_assembler(
-			const int n_bases,
-			const std::vector<basis::ElementBases> &bases,
+			const FESpace &space,
+			const VarFormBoundaryState &boundary,
 			const assembler::AssemblyValsCache &ass_vals_cache,
 			const int fe_space_id);
+
+		/// Load of the Neumann data, the normal derivative of the solution: the right-hand side of the
+		/// auxiliary equation int(w psi) + int(grad u . grad psi) = int_boundary(du/dn psi)
+		Eigen::MatrixXd assemble_neumann(const double t) const;
 
 		FESpace space_;
 		FESpace pressure_space_;
 		int solution_space_id_ = -1;
 		int auxiliary_space_id_ = -1;
 
-		VarFormBoundaryState boundary_;
-		VarFormBoundaryState pressure_boundary_;
+		VarFormBoundaryState boundary_;          ///< Dirichlet conditions and nodal loads of the solution
+		VarFormBoundaryState pressure_boundary_; ///< Neumann conditions of the solution, which load the auxiliary space
 
 		assembler::AssemblyValsCache ass_vals_cache_;
 		assembler::AssemblyValsCache pressure_ass_vals_cache_;
 		assembler::AssemblyValsCache mass_ass_vals_cache_;
-		assembler::AssemblyValsCache pure_mass_ass_vals_cache_;
+		assembler::AssemblyValsCache auxiliary_mass_ass_vals_cache_; ///< for the matrix of the auxiliary space
 
 		std::shared_ptr<assembler::RhsAssembler> rhs_assembler_;
+		std::shared_ptr<assembler::RhsAssembler> auxiliary_rhs_assembler_;
 
 		StiffnessMatrix mass_;
-		StiffnessMatrix pure_mass_;
 
 		double avg_mass_ = 0;
 		Eigen::MatrixXd rhs_;
 
 		std::shared_ptr<assembler::Assembler> primary_assembler_ = nullptr;
 		std::shared_ptr<assembler::Mass> mass_assembler_ = nullptr;
-		std::shared_ptr<assembler::HRZMass> pure_mass_assembler_ = nullptr;
 		std::shared_ptr<assembler::MixedAssembler> mixed_assembler_ = nullptr;
 		std::shared_ptr<assembler::Assembler> pressure_assembler_ = nullptr;
 

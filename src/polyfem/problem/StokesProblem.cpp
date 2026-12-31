@@ -1,5 +1,6 @@
 #include "StokesProblem.hpp"
 
+#include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/utils/StringUtils.hpp>
 
 namespace polyfem
@@ -105,31 +106,6 @@ namespace polyfem
 					const double r2 = sqrt((pts(i, 0) - 0.16) * (pts(i, 0) - 0.16) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2) + (pts(i, 2) - 0.2) * (pts(i, 2) - 0.2));
 
 					val(i, 0) = 0.05 * bump(r1 * 70) - 0.05 * bump(r2 * 70);
-				}
-			}
-		}
-
-		void TwoSpheres::initial_density(const Eigen::MatrixXd &pts, Eigen::MatrixXd &val) const
-		{
-			val = Eigen::MatrixXd::Zero(pts.rows(), 1);
-			for (int i = 0; i < pts.rows(); ++i)
-			{
-				const double x = pts(i, 0);
-				const double y = pts(i, 1);
-
-				if (pts.cols() == 2)
-				{
-					const double r1 = sqrt((pts(i, 0) - 0.04) * (pts(i, 0) - 0.04) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2));
-					const double r2 = sqrt((pts(i, 0) - 0.16) * (pts(i, 0) - 0.16) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2));
-
-					val(i, 0) = bump(r1 * 70) + bump(r2 * 70);
-				}
-				else
-				{
-					const double r1 = sqrt((pts(i, 0) - 0.04) * (pts(i, 0) - 0.04) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2) + (pts(i, 2) - 0.2) * (pts(i, 2) - 0.2));
-					const double r2 = sqrt((pts(i, 0) - 0.16) * (pts(i, 0) - 0.16) + (pts(i, 1) - 0.2) * (pts(i, 1) - 0.2) + (pts(i, 2) - 0.2) * (pts(i, 2) - 0.2));
-
-					val(i, 0) = bump(r1 * 70) + bump(r2 * 70);
 				}
 			}
 		}
@@ -300,30 +276,26 @@ namespace polyfem
 				flow_dir_ = params["direction"];
 			}
 
-			boundary_ids_.clear();
+			boundary_ids_ = {7}; // default obstacle
 
 			if (params.find("obstacle") != params.end())
 			{
-				const auto obstacle = params["obstacle"];
-				if (obstacle.is_array())
+				boundary_ids_.clear();
+				for (const json &tmp : utils::json_as_array(params["obstacle"]))
 				{
-					for (size_t k = 0; k < obstacle.size(); ++k)
+					if (tmp.is_string())
 					{
-						const auto tmp = obstacle[k];
-						if (tmp.is_string())
-						{
-							const std::string tmps = tmp;
-							const auto endings = StringUtils::split(tmps, ":");
-							assert(endings.size() == 2);
-							const int start = atoi(endings[0].c_str());
-							const int end = atoi(endings[1].c_str());
+						const std::string tmps = tmp;
+						const auto endings = StringUtils::split(tmps, ":");
+						assert(endings.size() == 2);
+						const int start = atoi(endings[0].c_str());
+						const int end = atoi(endings[1].c_str());
 
-							for (int i = start; i <= end; ++i)
-								boundary_ids_.push_back(i);
-						}
-						else
-							boundary_ids_.push_back(tmp);
+						for (int i = start; i <= end; ++i)
+							boundary_ids_.push_back(i);
 					}
+					else
+						boundary_ids_.push_back(tmp);
 				}
 			}
 
@@ -436,7 +408,8 @@ namespace polyfem
 
 		void Kovnaszy::exact_grad(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
 		{
-			val.resize(pts.rows(), pts.cols() * pts.cols());
+			const int dim = pts.cols();
+			val.setZero(pts.rows(), dim * dim);
 			const double a = 0.5 / viscosity_ - sqrt(0.25 / viscosity_ / viscosity_ + 4 * M_PI * M_PI);
 			for (int i = 0; i < pts.rows(); ++i)
 			{
@@ -445,8 +418,8 @@ namespace polyfem
 
 				val(i, 0) = -a * exp(a * x) * cos(2 * M_PI * y);
 				val(i, 1) = 2 * M_PI * exp(a * x) * sin(2 * M_PI * y);
-				val(i, 2) = a * a * exp(a * x) * sin(2 * M_PI * y) / (2 * M_PI);
-				val(i, 3) = a * exp(a * x) * cos(2 * M_PI * y);
+				val(i, dim) = a * a * exp(a * x) * sin(2 * M_PI * y) / (2 * M_PI);
+				val(i, dim + 1) = a * exp(a * x) * cos(2 * M_PI * y);
 			}
 		}
 
@@ -616,26 +589,21 @@ namespace polyfem
 			{
 				boundary_ids_.clear();
 
-				const auto no_slip = params["no_slip"];
-				if (no_slip.is_array())
+				for (const json &tmp : utils::json_as_array(params["no_slip"]))
 				{
-					for (size_t k = 0; k < no_slip.size(); ++k)
+					if (tmp.is_string())
 					{
-						const auto tmp = no_slip[k];
-						if (tmp.is_string())
-						{
-							const std::string tmps = tmp;
-							const auto endings = StringUtils::split(tmps, ":");
-							assert(endings.size() == 2);
-							const int start = atoi(endings[0].c_str());
-							const int end = atoi(endings[1].c_str());
+						const std::string tmps = tmp;
+						const auto endings = StringUtils::split(tmps, ":");
+						assert(endings.size() == 2);
+						const int start = atoi(endings[0].c_str());
+						const int end = atoi(endings[1].c_str());
 
-							for (int i = start; i <= end; ++i)
-								boundary_ids_.push_back(i);
-						}
-						else
-							boundary_ids_.push_back(tmp);
+						for (int i = start; i <= end; ++i)
+							boundary_ids_.push_back(i);
 					}
+					else
+						boundary_ids_.push_back(tmp);
 				}
 			}
 
@@ -702,8 +670,27 @@ namespace polyfem
 
 		void StokesLawProblem::exact_grad(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
 		{
-			val.resize(pts.rows(), pts.cols() * pts.cols());
-			val.setZero();
+			const int dim = pts.cols();
+			val.setZero(pts.rows(), dim * dim);
+			if (dim == 2)
+				return;
+
+			for (int i = 0; i < pts.rows(); ++i)
+			{
+				const Eigen::RowVector3d p = pts.row(i);
+				const double s = p.sum();
+				const double norm = p.norm();
+				for (int m = 0; m < dim; ++m)
+				{
+					for (int n = 0; n < dim; ++n)
+					{
+						const double delta = m == n ? 1 : 0;
+						val(i, m * dim + n) =
+							pow(radius, 3) / 4 * (3 * (p(m) + p(n) + delta * s) / pow(norm, 5) - 15 * s * p(m) * p(n) / pow(norm, 7))
+							- 3 * radius / 4 * ((p(m) - p(n) + delta * s) / pow(norm, 3) - 3 * s * p(m) * p(n) / pow(norm, 5));
+					}
+				}
+			}
 		}
 
 		void StokesLawProblem::rhs(const assembler::Assembler &assembler, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int) const
@@ -1182,7 +1169,7 @@ namespace polyfem
 		}
 
 		TransientStokeProblemExact::TransientStokeProblemExact(const std::string &name)
-			: Problem(name), func_(0), viscosity_(1)
+			: Problem(name), viscosity_(1)
 		{
 		}
 
@@ -1196,11 +1183,6 @@ namespace polyfem
 			if (params.count("viscosity"))
 			{
 				viscosity_ = params["viscosity"];
-			}
-
-			if (params.find("func") != params.end())
-			{
-				func_ = params["func"];
 			}
 		}
 
@@ -1238,16 +1220,23 @@ namespace polyfem
 		{
 			val.resize(pts.rows(), pts.cols() * pts.cols());
 
-			// for (int i = 0; i < pts.rows(); ++i)
-			// {
-			// 	const double x = pts(i, 0);
-			// 	const double y = pts(i, 1);
+			for (int i = 0; i < pts.rows(); ++i)
+			{
+				const double x = pts(i, 0);
+				const double y = pts(i, 1);
 
-			// 	val(i, 0) = -sin(x) * sin(y) * time_scaling;
-			// 	val(i, 1) = cos(x) * cos(y) * time_scaling;
-			// 	val(i, 2) = -cos(x) * cos(y) * time_scaling;
-			// 	val(i, 3) = sin(x) * sin(y) * time_scaling;
-			// }
+				if (pts.cols() == 2)
+				{
+					val.row(i) << x + y, x, -y, -x - y;
+				}
+				else
+				{
+					const double z = pts(i, 2);
+					val.row(i) << 2 * x, 0, 0,
+						0, 2 * y, 0,
+						-2 * z, -2 * z, -2 * (x + y);
+				}
+			}
 		}
 
 		void TransientStokeProblemExact::rhs(const assembler::Assembler &assembler, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int) const
@@ -1272,6 +1261,23 @@ namespace polyfem
 				}
 			}
 			val *= -1;
+		}
+
+		void TransientStokeProblemExact::apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
+		{
+			// rhs contains the acceleration and the convection for density 1
+			Eigen::MatrixXd velocity, gradient;
+			exact(pts, t, velocity);
+			exact_grad(pts, t, gradient);
+
+			const int dim = pts.cols();
+			for (int i = 0; i < pts.rows(); ++i)
+				for (int d = 0; d < dim; ++d)
+				{
+					const double acceleration = dim == 3 ? 0 : (d == 0 ? -1 : 1);
+					const double convection = gradient.block(i, d * dim, 1, dim).cwiseProduct(velocity.row(i)).sum();
+					val(i, d) += (1 - density(i)) * (acceleration + convection);
+				}
 		}
 
 		void TransientStokeProblemExact::dirichlet_bc(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int) const

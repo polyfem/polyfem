@@ -138,7 +138,6 @@ namespace polyfem
 			}
 
 		private:
-			bool initialized_ = false;
 			bool all_dimensions_dirichlet_ = true;
 			double rhs_;
 			double scaling_;

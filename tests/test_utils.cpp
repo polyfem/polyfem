@@ -1,4 +1,5 @@
 ////////////////////////////////////////////////////////////////////////////////
+#include <polyfem/Units.hpp>
 #include <polyfem/utils/InterpolatedFunction.hpp>
 #include <polyfem/utils/RBFInterpolation.hpp>
 #include <polyfem/utils/Bessel.hpp>
@@ -11,11 +12,13 @@
 #include <polyfem/io/ResourceIO.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/JSONUtils.hpp>
+#include <polyfem/utils/MaybeParallelFor.hpp>
 
 #include <Eigen/Dense>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <fstream>
 ////////////////////////////////////////////////////////////////////////////////
@@ -118,7 +121,6 @@ TEST_CASE("interpolated_fun_2d", "[utils]")
 
 TEST_CASE("rbf_interpolate", "[utils]")
 {
-#ifndef POLYFEM_OPENCL
 	Eigen::MatrixXd in_pts(10, 3);
 	in_pts.col(0) << 0.73142708, 0.15639157, 0.06799852, 0.61980247, 0.70461343, 0.96155237, 0.18068249, 0.09782913, 0.36740639, 0.26763186;
 	in_pts.col(1) << 0.94896831, 0.37164925, 0.86693048, 0.87339727, 0.18393119, 0.19822407, 0.54455402, 0.98657281, 0.541773, 0.19644425;
@@ -144,7 +146,6 @@ TEST_CASE("rbf_interpolate", "[utils]")
 
 	for (int i = 0; i < 20; ++i)
 		REQUIRE(actual(i) == Catch::Approx(expected(i)).margin(1e-10));
-#endif
 }
 
 TEST_CASE("bessel", "[utils]")
@@ -219,6 +220,44 @@ TEST_CASE("expression", "[utils]")
 #endif
 }
 
+TEST_CASE("an expression can be evaluated by many threads and through copies", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	utils::ExpressionValue expr;
+	expr.init(json("if(x-0.5, max(x, y)*z, min(x, z)) + rotate_2D_x(x, y, t) + deg2rad(t)^2 + pi"), resources);
+	expr.set_unit_type("");
+	const auto expected = [](const double x, const double y, const double z, const double t) {
+		const double pi = 3.14159265358979323846;
+		return (x >= 0.5 ? std::max(x, y) * z : std::min(x, z)) + x * std::cos(t) - y * std::sin(t) + std::pow(t * pi / 180, 2) + pi;
+	};
+
+	utils::ExpressionValue copy = expr;
+	utils::ExpressionValue changed = expr;
+	changed.init(json("y+1"), resources);
+	changed.set_unit_type("");
+
+	const int n_threads = utils::NThread::get().num_threads();
+	utils::NThread::get().set_num_threads(8);
+	const int n = 2000;
+	Eigen::VectorXd error(n), error_copy(n), error_changed(n);
+	utils::maybe_parallel_for(n, [&](int i) {
+		const double x = std::sin(1. * i), y = std::sin(2. * i), z = std::sin(3. * i), t = i * 0.01;
+		error(i) = expr(x, y, z, t) - expected(x, y, z, t);
+		error_changed(i) = changed(x, y, z, t) - (y + 1);
+		error_copy(i) = copy(y, x, z, t) - expected(y, x, z, t);
+	});
+	utils::NThread::get().set_num_threads(n_threads);
+	CHECK(error.lpNorm<Eigen::Infinity>() < 1e-13);
+	CHECK(error_copy.lpNorm<Eigen::Infinity>() < 1e-13);
+	CHECK(error_changed.lpNorm<Eigen::Infinity>() < 1e-15);
+
+	// The copy keeps the old expression after a change of the original.
+	expr.init(json(2.5), resources);
+	CHECK(expr(1, 2, 3, 4) == 2.5);
+	CHECK(copy(1, 2, 3, 0) == Catch::Approx(expected(1, 2, 3, 0)));
+	CHECK_THROWS(expr.init(json("x+"), resources));
+}
+
 TEST_CASE("expression constant classification", "[utils][constant_inputs]")
 {
 	const io::FileSystemIO resources(".");
@@ -266,6 +305,183 @@ TEST_CASE("expression constant classification", "[utils][constant_inputs]")
 	CHECK(value.is_time_dependent());
 	CHECK(value(0, 0, 0, 0) == 3);
 	CHECK(value(0, 0, 0, 1) == 3);
+}
+
+TEST_CASE("pressures have the unit of a stress", "[utils]")
+{
+	Units units;
+	CHECK(Units::convert(1, "Pa", units.pressure()) == Catch::Approx(1));
+	CHECK_THROWS(Units::convert(1, "N/m", units.pressure()));
+
+	// 1 Pa = 1 kg/(m s^2) = 1e-3 kg/(mm s^2)
+	units.init({{"length", "mm"}, {"mass", "kg"}, {"time", "s"}, {"temperature", ""}, {"characteristic_length", 1}});
+	CHECK(Units::convert(1, "Pa", units.pressure()) == Catch::Approx(1e-3));
+}
+
+TEST_CASE("lists of values need an index or a time table", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	utils::ExpressionValue value;
+	value.init(json::array({5, 6}), resources);
+	CHECK(value(0, 0, 0, 0, 1) == 6);
+	CHECK_THROWS(value(0, 0, 0, 0));
+	CHECK_THROWS(value(0, 0, 0, 0, 2));
+	value.set_index(0);
+	CHECK(value(0, 0, 0, 0) == 5);
+
+	value.init(json::array({"x", "2*x"}), resources);
+	CHECK_THROWS(value(3, 0, 0, 0));
+}
+
+TEST_CASE("time tables", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	utils::ExpressionValue value;
+
+	SECTION("steps below a millisecond")
+	{
+		const double dt = 1e-4;
+		value.init(json::array({0, 1, 2}), resources);
+		value.set_t(json::array({0, 1e-4, 2e-4}));
+		for (int i = 0; i < 3; ++i)
+			CHECK(value(0, 0, 0, i * dt) == i);
+	}
+
+	SECTION("times rounded to three digits")
+	{
+		value.init(json::array({"0", "1+x", "2+x", "3+x"}), resources);
+		value.set_t(json::array({0, 0.033, 0.067, 0.1}));
+		for (int i = 1; i <= 3; ++i)
+			CHECK(value(0.5, 0, 0, i / 30.) == i + 0.5);
+
+		// The distances of the rounded times are 1 and 2 ms.
+		json values = json::array(), times = json::array();
+		for (int i = 0; i <= 12; ++i)
+		{
+			values.push_back(i);
+			times.push_back(std::round(1000 * i / 600.) / 1000);
+		}
+		utils::ExpressionValue milliseconds;
+		milliseconds.init(values, resources);
+		milliseconds.set_t(times);
+		for (int i = 0; i <= 12; ++i)
+			CHECK(milliseconds(0, 0, 0, i / 600.) == i);
+	}
+
+	SECTION("a time that is not in the table")
+	{
+		value.init(json::array({3, 1, 2}), resources);
+		value.set_t(json::array({0.1, 0.2, 0.3}));
+		CHECK_THROWS(value(0, 0, 0, 0));
+		CHECK_THROWS(value(0, 0, 0, 0.15));
+		// The solvers also evaluate the step after the last one.
+		CHECK(value(0, 0, 0, 0.4) == 2);
+	}
+
+	SECTION("wrong number of times")
+	{
+		value.init(json::array({0, 1, 2}), resources);
+		CHECK_THROWS(value.set_t(json::array({0, 0.1})));
+		// A time that appears twice has no unique value.
+		CHECK_THROWS(value.set_t(json::array({0, 0.1, 0.1})));
+	}
+
+	SECTION("constants and formulas do not need a table")
+	{
+		value.init(json(7), resources);
+		value.set_t(json::array({0, 0.1}));
+		CHECK(value(0, 0, 0, 0.05) == 7);
+		value.init(std::string("x+t"), resources);
+		value.set_t(json::array({0, 0.1}));
+		CHECK(value(1, 0, 0, 0.05) == Catch::Approx(1.05));
+	}
+
+	SECTION("units")
+	{
+		value.init({{"value", json::array({1, 2})}, {"unit", "kPa"}}, resources);
+		value.set_unit_type("Pa");
+		value.set_t(json::array({0, 0.1}));
+		CHECK(value(0, 0, 0, 0) == Catch::Approx(1000));
+		CHECK(value(0, 0, 0, 0.1) == Catch::Approx(2000));
+		// The unit does not stay for the next input.
+		value.init(json::array({1, 2}), resources);
+		value.set_t(json::array({0, 0.1}));
+		CHECK(value(0, 0, 0, 0.1) == 2);
+		value.init({{"value", 3}, {"unit", "kPa"}}, resources);
+		CHECK(value(0, 0, 0, 0) == Catch::Approx(3000));
+		value.init(3.);
+		CHECK(value(0, 0, 0, 0) == 3);
+	}
+
+	SECTION("a new value has no table")
+	{
+		const auto init_table = [&]() {
+			value.init(json::array({5, 6, 7}), resources);
+			value.set_t(json::array({0.1, 0.2, 0.3}));
+			REQUIRE(value.is_time_dependent());
+		};
+		init_table();
+		value.init(3.);
+		CHECK(value.is_constant());
+		CHECK_FALSE(value.is_time_dependent());
+		CHECK(value(0, 0, 0, 0.2) == 3);
+
+		init_table();
+		value.init(std::string("1+x"), resources);
+		CHECK_FALSE(value.is_time_dependent());
+		CHECK(value(1, 0, 0, 0.2) == 2);
+
+		init_table();
+		value.init(json::array({8, 9}), resources);
+		CHECK_FALSE(value.is_time_dependent());
+		CHECK(value(0, 0, 0, 0.1, 1) == 9);
+		value.set_t(json::array({0.2, 0.4}));
+		CHECK(value(0, 0, 0, 0.2) == 8);
+		CHECK(value(0, 0, 0, 0.4) == 9);
+		CHECK_THROWS(value(0, 0, 0, 0.1));
+
+		init_table();
+		value.clear();
+		CHECK(value.is_constant());
+		CHECK_FALSE(value.is_time_dependent());
+	}
+}
+
+TEST_CASE("a sign before a power belongs to the whole power", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	const auto [expression, expected] = GENERATE(table<std::string, double>({
+		{"-t^2", -4},
+		{"(-t)^2", 4},
+		{"-t^2*y", -20},
+		{"y*-t^2", -20},
+		{"y - t^2", 1},
+		{"y - -t^2", 9},
+		{"--t^2", 4},
+		{"- t ^ 2", -4},
+		{"+t^2", 4},
+		{"12/-t^2*x", -9},
+		{"7%-t^2", 3},
+		{"-(t+1)^2", -9},
+		{"-(-t^2+1)^2", -9},
+		{"min(-t^2, 1)", -4},
+		{"max(1, -t^2)", 1},
+		{"-min(t, 5)^2", -4},
+		{"-2^2", -4},
+		{"5e-1*t^2", 2},
+		{"5e-1-t^2", -3.5},
+		{"-5e+1+t^2", -46},
+		// A sign in the exponent, and the order of several powers.
+		{"t^-1", 0.5},
+		{"-t^-1", -0.5},
+		{"t^2^3", 64},
+		{"-t^2^3", -64},
+	}));
+	CAPTURE(expression);
+	utils::ExpressionValue value;
+	value.init(expression, resources);
+	CHECK(value(3, 5, 7, 2) == Catch::Approx(expected));
+	CHECK(value.is_constant() == (expression == "-2^2"));
 }
 
 TEST_CASE("mshreader", "[utils]")
@@ -420,8 +636,6 @@ TEST_CASE("matrix utils reorder and scatter block data", "[utils][matrix]")
 	scalar_scatter_expected(1, 0) = 5;
 	require_sparse_equal(Aout, scalar_scatter_expected);
 	REQUIRE(bout.isApprox(b_scalar));
-
-	REQUIRE_THROWS(scatter_matrix_col(4, 2, A, b, {1, 0}, Aout, bout));
 
 	scatter_matrix(4, 2, {2, 2}, {0, 0, 1}, {0, 1, 1}, {1, 2, 0}, b, {1, 0}, Aout, bout);
 	Eigen::MatrixXd sparse_scatter_expected = Eigen::MatrixXd::Zero(4, 4);

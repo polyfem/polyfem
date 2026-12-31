@@ -2,6 +2,8 @@
 
 #include <polyfem/utils/Logger.hpp>
 
+#include <limits>
+
 namespace polyfem::solver
 {
 	ALSolver::ALSolver(
@@ -35,7 +37,7 @@ namespace polyfem::solver
 		// --------------------------------------------------------------------
 
 		double al_weight = initial_al_weight;
-		int al_steps = 0;
+		int steps_with_same_weight = 0;
 
 		double initial_error = 0;
 		for (const auto &f : alagr_forms)
@@ -43,6 +45,7 @@ namespace polyfem::solver
 
 		nl_problem.use_reduced_size();
 		nl_problem.line_search_begin(sol, tmp_sol);
+		nl_problem.solution_changed(tmp_sol); // the check below evaluates the energy at tmp_sol
 
 		for (auto &f : alagr_forms)
 			f->set_initial_weight(al_weight);
@@ -84,6 +87,7 @@ namespace polyfem::solver
 					log_and_throw_error("Failed to solve with AL; f(x) is nan or inf");
 				if (err_msg.find("Reached iteration limit") != std::string::npos)
 					log_and_throw_error("Reached iteration limit in AL");
+				logger().warn("The nonlinear solve with AL weight {} failed: {}", al_weight, err_msg);
 			}
 			record_solver_info(nl_solver);
 
@@ -106,15 +110,31 @@ namespace polyfem::solver
 			nl_problem.use_reduced_size();
 			tmp_sol = nl_problem.full_to_reduced(sol);
 			nl_problem.line_search_begin(sol, tmp_sol);
+			nl_problem.solution_changed(tmp_sol);
 
-			if (eta < eta_tol && al_weight < max_al_weight)
-				al_weight *= scaling;
-
+			// The new multipliers are the forces of the penalty that was solved, so they need its weight.
 			for (auto &f : alagr_forms)
 				f->update_lagrangian(sol, al_weight);
 
+			const double solved_al_weight = al_weight;
+			if (eta < eta_tol && al_weight < max_al_weight)
+			{
+				al_weight *= scaling;
+				for (auto &f : alagr_forms)
+					f->set_initial_weight(al_weight);
+			}
+
 			post_subsolve(al_weight);
-			++al_steps;
+
+			steps_with_same_weight = al_weight > solved_al_weight ? 0 : steps_with_same_weight + 1;
+			if (steps_with_same_weight >= max_steps_with_same_weight)
+			{
+				nl_problem.line_search_end();
+				log_and_throw_error(
+					"The prescribed values cannot be applied after {} augmented Lagrangian solves with weight {} (constraint error {}). "
+					"Check that they do not invert elements or cause intersections, or increase solver/augmented_lagrangian/max_weight.",
+					steps_with_same_weight, al_weight, std::sqrt(current_error));
+			}
 		}
 		nl_problem.line_search_end();
 	}
@@ -130,12 +150,22 @@ namespace polyfem::solver
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
 		nl_problem.use_reduced_size();
 		nl_problem.line_search_begin(sol, tmp_sol);
+		nl_problem.solution_changed(tmp_sol);
 
 		if (!std::isfinite(nl_problem.value(tmp_sol))
 			|| !nl_problem.is_step_valid(sol, tmp_sol)
 			|| !nl_problem.is_step_collision_free(sol, tmp_sol))
 			log_and_throw_error("Failed to apply constraints conditions; solve with augmented lagrangian first!");
 		nl_problem.line_search_end();
+
+		if (nl_problem.reduced_size() == 0)
+		{
+			// Everything is prescribed, there is nothing to solve.
+			sol = nl_problem.reduced_to_full(tmp_sol);
+			record_solver_info(nullptr);
+			post_subsolve(0);
+			return;
+		}
 		// --------------------------------------------------------------------
 		// Perform one final solve with the DBC projected out
 
@@ -162,6 +192,68 @@ namespace polyfem::solver
 
 		record_solver_info(nl_solver);
 		post_subsolve(0);
+	}
+
+	void ALSolver::solve_lagging(NLProblem &nl_problem, Eigen::MatrixXd &sol,
+								 const json &nl_solver_params,
+								 const json &linear_solver,
+								 const double characteristic_length,
+								 const double lagging_tol)
+	{
+		nl_problem.use_reduced_size();
+		Eigen::VectorXd x = nl_problem.full_to_reduced(sol);
+		iterate_lagging(nl_problem, x, lagging_tol, [&](const int lag_i) {
+			lagging_iteration_ = lag_i;
+			solve_reduced(nl_problem, sol, nl_solver_params, linear_solver, characteristic_length);
+			x = nl_problem.full_to_reduced(sol);
+		});
+		lagging_iteration_ = 0;
+	}
+
+	void ALSolver::iterate_lagging(FullNLProblem &nl_problem, Eigen::VectorXd &x,
+								   const double lagging_tol,
+								   const std::function<void(const int)> &solve)
+	{
+		if (!nl_problem.uses_lagging())
+			return;
+
+		Eigen::VectorXd x_prev;
+		for (int lag_i = 1;; ++lag_i)
+		{
+			nl_problem.update_lagging(x, lag_i);
+
+			Eigen::VectorXd grad;
+			nl_problem.gradient(x, grad);
+			const double delta_x_norm = x_prev.size() == x.size() ? (x_prev - x).lpNorm<Eigen::Infinity>() : std::numeric_limits<double>::infinity();
+			logger().debug("Lagging convergence grad_norm={:g} tol={:g} (||Δx||={:g})", grad.norm(), lagging_tol, delta_x_norm);
+			if (grad.norm() <= lagging_tol)
+			{
+				logger().info(
+					"Lagging converged in {:d} iteration(s) (grad_norm={:g} tol={:g})",
+					lag_i, grad.norm(), lagging_tol);
+				return;
+			}
+
+			if (delta_x_norm <= 1e-12)
+			{
+				logger().warn(
+					"Lagging produced tiny update between iterations {:d} and {:d} (grad_norm={:g} grad_tol={:g} ||Δx||={:g} Δx_tol={:g}); stopping early",
+					lag_i - 1, lag_i, grad.norm(), lagging_tol, delta_x_norm, 1e-12);
+				return;
+			}
+
+			if (lag_i >= nl_problem.max_lagging_iterations())
+			{
+				logger().warn(
+					"Lagging failed to converge with {:d} iteration(s) (grad_norm={:g} tol={:g})",
+					lag_i, grad.norm(), lagging_tol);
+				return;
+			}
+
+			logger().info("Lagging iteration {:d}:", lag_i + 1);
+			x_prev = x;
+			solve(lag_i);
+		}
 	}
 
 	void ALSolver::record_solver_info(const std::shared_ptr<polysolve::nonlinear::Solver> &nl_solver)

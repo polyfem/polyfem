@@ -1,6 +1,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include <polyfem/State.hpp>
+#include "SmallScene.hpp"
 #include "VarFormTestAccess.hpp"
 
 #include <polyfem/assembler/Mass.hpp>
@@ -193,6 +194,113 @@ namespace
 
 		return std::make_shared<ElasticFormFixture>(in_args);
 	}
+
+	constexpr double CONTACT_DHAT = 0.1;
+
+	/// Two coarse bodies on top of each other at a distance between 0.4 and 0.8 dhat, so contact and
+	/// friction are active. The upper body is turned a little: no facing edges are parallel.
+	std::shared_ptr<ElasticFormFixture> get_contact_fixture(const int dim)
+	{
+		const auto place_on_top = [dim](const Eigen::Vector3d &p) -> Eigen::Vector3d {
+			constexpr double tilt = 0.03;
+			Eigen::Vector3d q;
+			if (dim == 2)
+				q = Eigen::AngleAxisd(tilt, Eigen::Vector3d::UnitZ()) * p + Eigen::Vector3d(0.3, 1.0, 0.0);
+			else
+				q = Eigen::AngleAxisd(tilt, Eigen::Vector3d::UnitX()) * (Eigen::AngleAxisd(0.3, Eigen::Vector3d::UnitZ()) * p)
+					+ Eigen::Vector3d(0.3, 0.2, 1.0);
+			q[dim - 1] += 0.4 * CONTACT_DHAT;
+			return q;
+		};
+
+		const test::Cell cell = dim == 2 ? test::Cell::Triangle : test::Cell::Tet;
+		const int n = dim == 2 ? 2 : 1;
+		const test::TempDirectory directory;
+		json args;
+		args["geometry"] = {{{"mesh", directory.write("bottom.msh", test::grid_mesh(cell, n))}},
+							{{"mesh", directory.write("top.msh", test::grid_mesh(cell, n, place_on_top))}}};
+		args["materials"] = {{"type", "NeoHookean"}, {"E", 20000}, {"nu", 0.3}, {"rho", 1000}};
+		args["time"] = {{"dt", 0.001}, {"tend", 1.0}};
+		args["contact"] = {{"enabled", true}, {"dhat", CONTACT_DHAT}};
+		args["output"]["log"]["level"] = "warning";
+		return std::make_shared<ElasticFormFixture>(args);
+	}
+
+	/// Compares the derivatives with central differences. The entries of the Hessian of a contact form
+	/// differ by many orders of magnitude, so the errors are measured in the norm.
+	/// @param zero_hessian_length  if positive, the Hessian can be zero: its error is compared with the
+	///                             gradient divided by this length
+	void check_contact_derivatives(
+		Form &form, const Eigen::VectorXd &x, const double step, const double zero_hessian_length = 0)
+	{
+		constexpr double tol = 1e-5;
+
+		// Like the nonlinear solver, update the collisions at every new point.
+		const auto value = [&form](const Eigen::VectorXd &y) -> double {
+			form.solution_changed(y);
+			return form.value(y);
+		};
+		const auto gradient = [&form](const Eigen::VectorXd &y) -> Eigen::VectorXd {
+			form.solution_changed(y);
+			Eigen::VectorXd grad;
+			form.first_derivative(y, grad);
+			return grad;
+		};
+
+		const Eigen::VectorXd grad = gradient(x);
+		StiffnessMatrix hess;
+		form.second_derivative(x, hess);
+		// Without active contacts everything is zero and the comparison means nothing.
+		REQUIRE(grad.norm() > 0);
+		double hess_norm = hess.norm();
+		if (zero_hessian_length > 0)
+			hess_norm = std::max(hess_norm, grad.norm() / zero_hessian_length);
+		else
+			REQUIRE(hess_norm > 0);
+
+		Eigen::VectorXd fgrad;
+		fd::finite_gradient(x, value, fgrad, fd::AccuracyOrder::SECOND, step);
+		CHECK((grad - fgrad).norm() <= tol * grad.norm());
+
+		Eigen::MatrixXd fhess;
+		fd::finite_jacobian(x, gradient, fhess, fd::AccuracyOrder::SECOND, step);
+		CHECK((Eigen::MatrixXd(hess) - fhess).norm() <= tol * hess_norm);
+	}
+
+	void test_contact_form(ContactForm &form, const ElasticFormFixture &fixture)
+	{
+		const int ndof = fixture.data.space.ndof();
+		form.init(Eigen::VectorXd::Zero(ndof));
+		// Not at x = 0: the right angles of the grid put closest points exactly at the end of an edge,
+		// where the second derivative jumps.
+		for (int trial = 0; trial < 5; ++trial)
+		{
+			CAPTURE(trial);
+			check_contact_derivatives(form, Eigen::VectorXd::Random(ndof) / 100, /*step=*/1e-7);
+		}
+	}
+
+	void test_friction_form(FrictionForm &form, const ElasticFormFixture &fixture)
+	{
+		const int ndof = fixture.data.space.ndof();
+		form.init_lagging(Eigen::VectorXd::Random(ndof) / 100);
+		if (form.mu() == 0)
+		{
+			CHECK(form.value(Eigen::VectorXd::Random(ndof) / 100) == 0);
+			return;
+		}
+		// Tangential velocities below and above epsv: static and dynamic friction.
+		for (const double velocity : {0.1 * form.epsv(), 10 * form.epsv()})
+			for (int trial = 0; trial < 3; ++trial)
+			{
+				CAPTURE(velocity, trial);
+				const double scale = velocity / form.dv_dx();
+				// In 2D there is one tangential direction, so the force of dynamic friction is constant.
+				const bool constant_force = !fixture.data.mesh.is_volume() && velocity > form.epsv();
+				check_contact_derivatives(
+					form, scale * Eigen::VectorXd::Random(ndof), /*step=*/1e-4 * scale, constant_force ? scale : 0);
+			}
+	}
 } // namespace
 
 template <typename Form>
@@ -328,7 +436,7 @@ TEST_CASE("cached body energy matches quadrature", "[form][body_form][energy]")
 	args["output"]["log"]["quiet"] = true;
 	args["output"]["log"]["level"] = "error";
 	if (transient)
-		args["time"] = {{"dt", 0.1}, {"tend", 1.0}};
+		args["time"] = {{"dt", 0.1}, {"tend", 1.0}, {"quasistatic", time_dependent_volume}}; // no inertia with a changing density
 	json rhs = json::array(), traction = json::array();
 	for (int d = 0; d < dim; ++d)
 	{
@@ -402,6 +510,10 @@ TEST_CASE("cached body energy matches quadrature", "[form][body_form][energy]")
 			const double reference = data.rhs_assembler->compute_energy(x, previous,
 																		data.boundary.local_neumann_boundary, data.mass_assembler.density(), data.boundary_samples, t);
 			CHECK(std::abs(form.value(x) - reference) <= 1e-11 * std::max(1.0, std::abs(reference)));
+			// The energy is linear.
+			Eigen::VectorXd gradient;
+			form.first_derivative(x, gradient);
+			CHECK(std::abs(gradient.dot(x) - reference) <= 1e-11 * std::max(1.0, std::abs(reference)));
 		}
 	}
 }
@@ -437,9 +549,9 @@ TEST_CASE("cached body energy excludes obstacle and pressure entries", "[form][b
 TEST_CASE("barrier contact form derivatives", "[form][form_derivatives][contact_form]")
 {
 	const int dim = GENERATE(2, 3);
-	const auto fixture = get_fixture(dim);
+	const auto fixture = get_contact_fixture(dim);
 
-	const double dhat = 1e-3;
+	const double dhat = CONTACT_DHAT;
 	const bool use_adaptive_barrier_stiffness = true; // GENERATE(true, false);
 	const bool use_convergent_formulation = GENERATE(true, false);
 	const double barrier_stiffness = 1e7;
@@ -456,15 +568,15 @@ TEST_CASE("barrier contact form derivatives", "[form][form_derivatives][contact_
 		ccd_tolerance, ccd_max_iterations, /*dhat_epsilon_scale=*/1e-7);
 	form.set_barrier_stiffness(barrier_stiffness);
 
-	test_form(form, *fixture);
+	test_contact_form(form, *fixture);
 }
 
 TEST_CASE("ESP contact form derivatives", "[form][form_derivatives][contact_form]")
 {
 	const int dim = GENERATE(2, 3);
-	const auto fixture = get_fixture(dim);
+	const auto fixture = get_contact_fixture(dim);
 
-	const double dhat = 1e-3;
+	const double dhat = CONTACT_DHAT;
 	const double barrier_stiffness = 1e7;
 	const bool is_time_dependent = GENERATE(true, false);
 	const bool use_adaptive_barrier_stiffness = false;
@@ -488,15 +600,17 @@ TEST_CASE("ESP contact form derivatives", "[form][form_derivatives][contact_form
 		ccd_tolerance, ccd_max_iterations, /*dhat_epsilon_scale=*/1e-7);
 	form.set_barrier_stiffness(barrier_stiffness);
 
-	test_form(form, *fixture);
+	CAPTURE(dim, quadrature_order, area_weights, is_time_dependent);
+
+	test_contact_form(form, *fixture);
 }
 
 TEST_CASE("smooth contact form derivatives", "[form][form_derivatives][contact_form]")
 {
 	const int dim = GENERATE(2, 3);
-	const auto fixture = get_fixture(dim);
+	const auto fixture = get_contact_fixture(dim);
 
-	const double dhat = 1e-3;
+	const double dhat = CONTACT_DHAT;
 	const double alpha = 0.2;
 	const double r = 1;
 	const double barrier_stiffness = 1e7;
@@ -513,7 +627,7 @@ TEST_CASE("smooth contact form derivatives", "[form][form_derivatives][contact_f
 		use_adaptive_barrier_stiffness, is_time_dependent, false, broad_phase_method,
 		ccd_tolerance, ccd_max_iterations, /*dhat_epsilon_scale=*/1e-7);
 
-	test_form(form, *fixture);
+	test_contact_form(form, *fixture);
 }
 
 TEST_CASE("elastic form derivatives", "[form][form_derivatives][elastic_form]")
@@ -588,9 +702,9 @@ namespace
 		const int dim,
 		const bool use_convergent_formulation)
 	{
-		const auto fixture = get_fixture(dim);
+		const auto fixture = get_contact_fixture(dim);
 		const double epsv = 1e-3;
-		const double dhat = 1e-3;
+		const double dhat = CONTACT_DHAT;
 		const double barrier_stiffness = 1e7;
 		const ipc::BroadPhaseMethod broad_phase_method = ipc::BroadPhaseMethod::HASH_GRID;
 
@@ -611,12 +725,21 @@ namespace
 					ccd_tolerance, ccd_max_iterations, /*dhat_epsilon_scale=*/1e-7);
 				contact_form.set_barrier_stiffness(barrier_stiffness);
 
+				// Without a time integrator the velocity is the displacement.
+				std::shared_ptr<ImplicitEuler> time_integrator;
+				if (is_time_dependent)
+				{
+					const Eigen::VectorXd zero = Eigen::VectorXd::Zero(fixture->data.space.ndof());
+					time_integrator = std::make_shared<ImplicitEuler>();
+					time_integrator->init(zero, zero, zero, /*dt=*/0.01);
+				}
+
 				FrictionForm form(
-					fixture->collision_mesh, nullptr, epsv, mu,
+					fixture->collision_mesh, time_integrator, epsv, mu,
 					broad_phase_method, contact_form,
 					/*n_lagging_iters=*/-1);
 
-				test_form(form, *fixture, 1e-8, 1e-4, 3);
+				test_friction_form(form, *fixture);
 			}
 	}
 } // namespace
@@ -624,10 +747,10 @@ namespace
 TEST_CASE("smooth contact friction form derivatives", "[form][form_derivatives][friction_form]")
 {
 	const int dim = GENERATE(2, 3);
-	const auto fixture = get_fixture(dim);
+	const auto fixture = get_contact_fixture(dim);
 	const double epsv = 1e-3;
 	const double mu = GENERATE(0.0, 0.01, 0.1, 1.0);
-	const double dhat = 1e-3;
+	const double dhat = CONTACT_DHAT;
 	const bool is_time_dependent = GENERATE(true, false);
 	const ipc::BroadPhaseMethod broad_phase_method = ipc::BroadPhaseMethod::HASH_GRID;
 	const bool use_adaptive_barrier_stiffness = false;
@@ -645,16 +768,16 @@ TEST_CASE("smooth contact friction form derivatives", "[form][form_derivatives][
 		fixture->collision_mesh, nullptr, epsv, mu, broad_phase_method, contact_form,
 		/*n_lagging_iters=*/-1);
 
-	test_form(form, *fixture);
+	test_friction_form(form, *fixture);
 }
 
 TEST_CASE("high-order contact friction form derivatives", "[form][form_derivatives][friction_form]")
 {
 	const int dim = GENERATE(2, 3);
-	const auto fixture = get_fixture(dim);
+	const auto fixture = get_contact_fixture(dim);
 	const double epsv = 1e-3;
 	const double mu = GENERATE(0.0, 0.01, 0.1, 1.0);
-	const double dhat = 1e-3;
+	const double dhat = CONTACT_DHAT;
 	const bool is_time_dependent = GENERATE(true, false);
 	const ipc::BroadPhaseMethod broad_phase_method = ipc::BroadPhaseMethod::HASH_GRID;
 	const bool use_adaptive_barrier_stiffness = false;
@@ -671,7 +794,7 @@ TEST_CASE("high-order contact friction form derivatives", "[form][form_derivativ
 		fixture->collision_mesh, nullptr, epsv, mu, broad_phase_method, contact_form,
 		/*n_lagging_iters=*/-1);
 
-	test_form(form, *fixture);
+	test_friction_form(form, *fixture);
 }
 
 TEST_CASE("friction form derivatives 2d convergent", "[form][form_derivatives][friction_form]")

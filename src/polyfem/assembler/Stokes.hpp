@@ -29,6 +29,7 @@ namespace polyfem::assembler
 
 		bool is_fluid() const override { return true; }
 		bool is_tensor() const override { return true; }
+		bool is_time_dependent() const override { return viscosity_.is_time_dependent(); }
 
 	private:
 		GenericMatParam viscosity_;

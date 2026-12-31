@@ -10,6 +10,8 @@ namespace polyfem::varform
 {
 	class OperatorSplittingVarForm : public VarForm
 	{
+		friend class polyfem::test::VarFormTestAccess;
+
 	public:
 		using VarForm::VarForm;
 		std::string name() const override { return "OperatorSplitting"; }
@@ -44,15 +46,22 @@ namespace polyfem::varform
 		int pressure_block_size() const;
 		int stacked_ndof() const;
 
+		/// Throws for discretizations that the pointwise steps of the solver cannot handle
+		void check_discretization(const mesh::Mesh &mesh) const;
+		/// Density of the fluid, which has to be constant
+		double constant_density() const;
+
 		void prepare_initial_solution(Eigen::MatrixXd &sol) const;
 		void split_solution(const Eigen::MatrixXd &stacked, Eigen::MatrixXd &primary, Eigen::MatrixXd &pressure) const;
 		void stack_solution(const Eigen::MatrixXd &primary, const Eigen::MatrixXd &pressure, Eigen::MatrixXd &stacked) const;
 
 		FESpace space_;
 		FESpace pressure_space_;
+		int velocity_space_id_ = -1;
+		int pressure_space_id_ = -1;
 
 		VarFormBoundaryState boundary_;
-		VarFormBoundaryState pressure_boundary_;
+		VarFormBoundaryState pressure_boundary_; ///< boundary_nodes are the nodes of the open boundary, where the pressure is zero
 
 		assembler::AssemblyValsCache ass_vals_cache_;
 		assembler::AssemblyValsCache pressure_ass_vals_cache_;

@@ -34,6 +34,8 @@ namespace polyfem::io
 		virtual std::unique_ptr<std::istream> open(const std::string &path, bool binary) const = 0;
 		virtual std::string read_string(const std::string &path) const;
 		virtual Eigen::MatrixXd read_matrix(const std::string &path) const = 0;
+		/// Same as read_matrix, but the resource is read only once as long as a previous result is in use.
+		std::shared_ptr<const Eigen::MatrixXd> read_shared_matrix(const std::string &path) const;
 		virtual Eigen::MatrixXi read_int_matrix(const std::string &path) const = 0;
 		virtual std::vector<double> read_double_vector(const std::string &path) const = 0;
 		virtual std::vector<int> read_int_vector(const std::string &path) const = 0;

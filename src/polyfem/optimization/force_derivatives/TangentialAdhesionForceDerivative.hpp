@@ -12,7 +12,7 @@ namespace polyfem::solver
 		static void force_shape_derivative(
 			TangentialAdhesionForm &form,
 			const Eigen::MatrixXd &prev_solution,
-			const Eigen::MatrixXd &solution,
+			const Eigen::MatrixXd &velocity,
 			const Eigen::MatrixXd &adjoint,
 			const ipc::TangentialCollisions &tangential_constraints_set,
 			Eigen::VectorXd &term);

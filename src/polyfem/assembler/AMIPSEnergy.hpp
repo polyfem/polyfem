@@ -26,8 +26,6 @@ namespace polyfem::assembler
 		std::string name() const override { return "AMIPS"; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
-		bool allow_inversion() const override { return false; }
-
 		bool real_def_grad(const RowVectorNd &p, const double t, const int el_id) const override { return use_rest_pose(p, t, el_id); }
 
 		template <typename T>

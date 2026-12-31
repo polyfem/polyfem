@@ -72,9 +72,9 @@ namespace polyfem
 			assert(dirichlet_[p_id] == is_dirichlet);
 
 			const auto &vals = data_[p_id];
-			assert(uv.size() == vals.size());
+			assert(uv.size() >= vals.size());
 
-			return (uv.array() * vals.transpose().array()).sum();
+			return uv.row(0).head(vals.size()).dot(vals);
 		}
 
 		NodeProblem::NodeProblem(const std::string &name)
@@ -126,9 +126,9 @@ namespace polyfem
 			{
 				const int p_id = global_ids(i);
 				const int id = mesh.get_boundary_id(p_id);
-				for (size_t b = 0; b < boundary_ids_.size(); ++b)
+				for (size_t b = 0; b < neumann_boundary_ids_.size(); ++b)
 				{
-					if (id == boundary_ids_[b])
+					if (id == neumann_boundary_ids_[b])
 					{
 						val(i) = values_.neumann_interpolate(p_id, uv.row(i));
 						break;

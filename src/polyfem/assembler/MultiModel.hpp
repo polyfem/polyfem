@@ -28,11 +28,9 @@ namespace polyfem::assembler
 		// inialize material parameter
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 
-		// initialized multi models
-		inline void init_multimodels(const std::vector<std::string> &mats) { multi_material_models_ = mats; }
+		void set_use_robust_jacobian() override;
 
 		std::string name() const override { return "MultiModels"; }
-		bool allow_inversion() const override { return true; }
 		std::map<std::string, ParamFunc> parameters() const override;
 		void compute_output_values(const OutputData &data,
 								   std::vector<NamedMatrix> *scalar, std::vector<NamedMatrix> *tensor) const override;
@@ -45,7 +43,7 @@ namespace polyfem::assembler
 								  const std::function<Eigen::MatrixXd(const Eigen::MatrixXd &)> &fun) const override;
 
 	private:
-		std::vector<std::string> multi_material_models_;
+		std::vector<std::string> multi_material_models_; ///< type of the material of every element
 
 		AllElasticMaterials all_elastic_materials_;
 	};

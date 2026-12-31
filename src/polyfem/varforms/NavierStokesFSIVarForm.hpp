@@ -1,6 +1,7 @@
 #pragma once
 
 #include <polyfem/mesh/MeshUtils.hpp>
+#include <polyfem/mesh/Obstacle.hpp>
 #include <polyfem/varforms/FluidVarForm.hpp>
 
 namespace polyfem::solver
@@ -23,6 +24,7 @@ namespace polyfem::varform
 		using FluidVarForm::FluidVarForm;
 		std::string name() const override { return "NavierStokesFSI"; }
 		void init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path) override;
+		void set_args(const json &args) override;
 		void serialize_checkpoint(io::CheckpointWriter &writer, const Eigen::MatrixXd &solution, const io::CheckpointMetadata &metadata) const override;
 		void deserialize_checkpoint(const io::CheckpointReader &reader, Eigen::MatrixXd &solution) override;
 		std::vector<io::OutputField> output_fields(
@@ -36,6 +38,7 @@ namespace polyfem::varform
 			const io::OutputSpace &, double, double) const override { return {}; }
 
 		void reset() override;
+		void set_obstacle(mesh::Obstacle &&obstacle) override;
 		void load_mesh(const mesh::Mesh &mesh, const json &args) override;
 		void build_basis(mesh::Mesh &mesh, bool iso_parametric, const json &args) override;
 		void assemble_rhs(const mesh::Mesh &mesh) override;
@@ -79,7 +82,7 @@ namespace polyfem::varform
 		json solid_args_;
 		std::shared_ptr<NonlinearElasticTransientVarForm> solid_varform_;
 		std::vector<std::pair<mesh::Navigation::Index, mesh::Navigation::Index>> interface_2d_;
-		std::vector<std::pair<mesh::Navigation3D::Index, mesh::Navigation3D::Index>> interface_3d_;
+		mesh::Obstacle solid_obstacle_; ///< obstacle for the solid until its mesh is known
 		FESpace mesh_displacement_space_;
 		VarFormBoundaryState mesh_displacement_boundary_;
 		std::shared_ptr<assembler::Problem> mesh_displacement_problem_;

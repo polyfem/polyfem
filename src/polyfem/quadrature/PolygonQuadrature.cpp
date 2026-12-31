@@ -2,11 +2,6 @@
 #include "TriQuadrature.hpp"
 
 #include <igl/predicates/ear_clipping.h>
-#include <igl/write_triangle_mesh.h>
-
-#ifdef POLYFEM_WITH_TRIANGLE
-#include <igl/triangle/triangulate.h>
-#endif
 
 #include <vector>
 #include <cassert>
@@ -67,30 +62,7 @@ namespace polyfem
 			TriQuadrature tri_quadr;
 			tri_quadr.get_quadrature(order, tri_quadr_pts);
 
-#ifdef POLYFEM_WITH_TRIANGLE
-			Eigen::MatrixXi E(poly.rows(), 2);
-			const Eigen::MatrixXd H(0, 2);
-			const std::string flags = "Qzqa0.01";
-
-			for (int i = 0; i < poly.rows(); ++i)
-				E.row(i) << i, (i + 1) % poly.rows();
-
-			Eigen::MatrixXi tris;
-			Eigen::MatrixXd pts;
-
-			igl::triangle::triangulate(poly, E, H, flags, pts, tris);
-			assign_quadrature(tri_quadr_pts, tris, pts, quadr);
-
-			Eigen::MatrixXd asd(pts.rows(), 3);
-			asd.col(0) = pts.col(0);
-			asd.col(1) = pts.col(1);
-			asd.col(2).setZero();
-			igl::write_triangle_mesh("quad.obj", asd, tris);
-
-#else
 			const int n_vertices = poly.rows();
-			double area = 0;
-			Eigen::Matrix2d tmp;
 
 			Eigen::MatrixXi tris(n_vertices, 3);
 			Eigen::MatrixXd pts(n_vertices + 1, 2);
@@ -101,14 +73,7 @@ namespace polyfem
 				const int ep = (e + 1) % n_vertices;
 				tris.row(e) << e, ep, n_vertices;
 				pts.row(e) = poly.row(e);
-
-				tmp.row(0) = poly.row(e);
-				tmp.row(1) = poly.row(ep);
-
-				area += tmp.determinant();
 			}
-
-			area = fabs(area);
 
 			assign_quadrature(tri_quadr_pts, tris, pts, quadr);
 
@@ -122,7 +87,6 @@ namespace polyfem
 
 				assign_quadrature(tri_quadr_pts, tris, poly, quadr);
 			}
-#endif
 
 			assert(quadr.weights.minCoeff() >= 0);
 		}

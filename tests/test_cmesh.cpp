@@ -722,12 +722,32 @@ TEST_CASE("mesh utilities surfaces edges and orientation", "[mesh_test][mesh_uti
 
 TEST_CASE("append_2d", "[mesh_test]")
 {
-	const std::string path = POLYFEM_DATA_DIR;
 	const io::FileSystemIO resources(POLYFEM_DATA_DIR);
 	auto m1 = MeshLoader(resources).load_fem("contact/meshes/2D/arch/largeArch.01.obj");
+	const auto first = MeshLoader(resources).load_fem("contact/meshes/2D/arch/largeArch.01.obj");
 	const auto m2 = MeshLoader(resources).load_fem("contact/meshes/2D/arch/largeArch.02.obj");
+	REQUIRE(m2->n_elements() > 0);
 
 	m1->append(m2);
+
+	REQUIRE(m1->n_vertices() == first->n_vertices() + m2->n_vertices());
+	REQUIRE(m1->n_elements() == first->n_elements() + m2->n_elements());
+	CHECK(m1->n_edges() == first->n_edges() + m2->n_edges());
+	for (int v = 0; v < m1->n_vertices(); ++v)
+	{
+		const RowVectorNd expected = v < first->n_vertices() ? first->point(v) : m2->point(v - first->n_vertices());
+		REQUIRE((m1->point(v) - expected).norm() == 0);
+	}
+	for (int e = 0; e < m1->n_elements(); ++e)
+	{
+		std::vector<int> expected;
+		if (e < first->n_elements())
+			expected = first->element_vertices(e);
+		else
+			for (const int v : m2->element_vertices(e - first->n_elements()))
+				expected.push_back(v + first->n_vertices());
+		REQUIRE(m1->element_vertices(e) == expected);
+	}
 }
 
 TEST_CASE("cmesh 2d selections and geometry queries", "[mesh_test]")

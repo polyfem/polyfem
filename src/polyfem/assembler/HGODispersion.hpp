@@ -52,9 +52,9 @@ namespace polyfem::assembler
 			// (unloaded state I1 = d, I4 = 1 => E4 = 0). Replaces the C0 hard
 			// tension-only cutoff so the energy (and its autodiff gradient and
 			// Hessian) is C-infinity.
-			const T chi = 1.0 / (1.0 + exp(-k_chi_ * E4));
+			const T chi = 1.0 / (1.0 + exp(-k_chi_(p, t, el_id) * E4));
 
-			return (k1 / (2.0 * k2)) * chi * (exp(k2 * E4 * E4) - 1.0);
+			return (k1 / 2.0) * chi * this->template scaled_exponential<T>(k2, E4 * E4);
 		}
 
 	private:
@@ -85,6 +85,6 @@ namespace polyfem::assembler
 		GenericMatParam k1_;    // fiber stiffness  (manuscript a_f)
 		GenericMatParam k2_;    // exp. stiffening  (manuscript b_f)
 		GenericMatParam kappa_; // fiber dispersion kappa (in [0, 1/d]); absent => 0
-		double k_chi_ = 100.0;  // logistic smoothness k_X; manuscript fixes 100
+		GenericMatParam k_chi_; // logistic smoothness k_X; absent => 100 (manuscript)
 	};
 } // namespace polyfem::assembler

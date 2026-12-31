@@ -1,0 +1,22 @@
+[
+    {
+        "pointer": "/",
+        "type": "object",
+        "required": [
+            "value",
+            "unit"
+        ],
+        "doc": "Number with unit"
+    },
+    {
+        "pointer": "/value",
+        "type": "float",
+        "min": 0,
+        "doc": "The number"
+    },
+    {
+        "pointer": "/unit",
+        "type": "string",
+        "doc": "The unit of the number"
+    }
+]

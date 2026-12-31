@@ -44,7 +44,7 @@ namespace polyfem::varform
 		int stacked_ndof() const;
 		void prepare_initial_solution(Eigen::MatrixXd &sol) const;
 		void split_solution(const Eigen::MatrixXd &stacked, Eigen::MatrixXd &primary, Eigen::MatrixXd &pressure) const;
-		void build_stiffness_mat(StiffnessMatrix &stiffness);
+		void build_stiffness_mat(StiffnessMatrix &stiffness, const double t = 0);
 		void solve_linear_system(
 			const std::unique_ptr<polysolve::linear::Solver> &solver,
 			StiffnessMatrix &A,
@@ -55,6 +55,8 @@ namespace polyfem::varform
 		void solve_transient_linear(Eigen::MatrixXd &sol);
 
 		void build_rhs_assembler() override;
+
+		void compute_stress_at_quadrature_points(const Eigen::MatrixXd &solution, const double t, Eigen::MatrixXd &stress, Eigen::VectorXd &von_mises) const override;
 
 		FESpace pressure_space_;
 		int displacement_space_id_ = -1;

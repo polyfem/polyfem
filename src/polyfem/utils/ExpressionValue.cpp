@@ -8,6 +8,9 @@
 #include <igl/PI.h>
 
 #include <tinyexpr.h>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #ifdef POLYFEM_WITH_PYTHON
@@ -92,6 +95,9 @@ namespace polyfem
 #else
 						guard_ = new py::scoped_interpreter();
 #endif
+						// Creating the interpreter leaves its lock with this thread. Release it: every
+						// use below acquires it again, and other threads evaluate expressions as well.
+						PyEval_SaveThread();
 					}
 				}
 
@@ -231,6 +237,59 @@ namespace polyfem
 			return a < b ? 1.0 : 0.0;
 		}
 
+		/// Coordinates and time of the evaluation that runs on this thread. A compiled expression reads
+		/// them from here, so all threads and all copies of an ExpressionValue can share it.
+		static thread_local struct
+		{
+			double x, y, z, t;
+		} arguments;
+		static double argument_x() { return arguments.x; }
+		static double argument_y() { return arguments.y; }
+		static double argument_z() { return arguments.z; }
+		static double argument_t() { return arguments.t; }
+
+		/// tinyexpr applies a sign before the power, -x^2 is (-x)^2. Here the signs become factors, which are applied after it.
+		static std::string signs_after_powers(const std::string &expr)
+		{
+			if (expr.find('^') == std::string::npos)
+				return expr;
+
+			std::string result;
+			char previous = '('; // the last operator, or 0 after a number or a name
+			for (size_t i = 0; i < expr.size();)
+			{
+				const char c = expr[i];
+				size_t length = 1;
+				if (std::isdigit((unsigned char)c) || c == '.')
+				{
+					char *end;
+					std::strtod(expr.c_str() + i, &end); // its exponent can have a sign
+					length = std::max<size_t>(1, end - (expr.c_str() + i));
+					previous = 0;
+				}
+				else if (std::isalpha((unsigned char)c))
+				{
+					while (i + length < expr.size() && (std::isalnum((unsigned char)expr[i + length]) || expr[i + length] == '_'))
+						++length;
+					previous = 0;
+				}
+				else if ((c == '-' || c == '+') && previous != 0 && std::string("(,+-*/%").find(previous) != std::string::npos)
+				{
+					// A remainder does not depend on the sign of the divisor.
+					if (c == '-' && previous != '%')
+						result += previous == '/' ? "-1/" : "-1*";
+					++i;
+					continue;
+				}
+				else if (!std::isspace((unsigned char)c) && !(previous == '^' && (c == '-' || c == '+')))
+					previous = c;
+
+				result.append(expr, i, length);
+				i += length;
+			}
+			return result;
+		}
+
 		ExpressionValue::ExpressionValue()
 		{
 			clear();
@@ -239,12 +298,16 @@ namespace polyfem
 		void ExpressionValue::clear()
 		{
 			expr_ = "";
-			mat_.resize(0, 0);
+			mat_ = nullptr;
 			mat_expr_ = {};
 			sfunc_ = nullptr;
 			tfunc_ = nullptr;
 			value_ = 0;
+			t_index_.clear();
+			t_tolerance_ = 0;
 			index_ = -1;
+			compiled_expr_ = nullptr;
+			unit_ = units::precise_unit();
 		}
 
 		void ExpressionValue::init(const double val)
@@ -258,7 +321,7 @@ namespace polyfem
 		{
 			clear();
 
-			mat_ = val;
+			mat_ = std::make_shared<Eigen::MatrixXd>(val);
 		}
 
 		void ExpressionValue::init(const std::string &expr, const io::ResourceIO &resources)
@@ -270,27 +333,29 @@ namespace polyfem
 				return;
 			}
 
+			std::string file_error; // why an existing file of this name is not a matrix
 			try
 			{
 				if (resources.exists(expr) && !resources.is_group(expr))
 				{
-					mat_ = resources.read_matrix(expr);
+					file_error = "unknown error";
+					mat_ = resources.read_shared_matrix(expr);
 					return;
 				}
 			}
-			catch (const std::exception &)
+			catch (const std::exception &e)
 			{
+				if (!file_error.empty())
+					file_error = e.what();
 			}
 
-			expr_ = expr;
+			expr_ = signs_after_powers(expr);
 
-			double x = 0, y = 0, z = 0, t = 0;
-
-			std::vector<te_variable> vars = {
-				{"x", &x, TE_VARIABLE},
-				{"y", &y, TE_VARIABLE},
-				{"z", &z, TE_VARIABLE},
-				{"t", &t, TE_VARIABLE},
+			const std::vector<te_variable> vars = {
+				{"x", (const void *)argument_x, TE_FUNCTION0},
+				{"y", (const void *)argument_y, TE_FUNCTION0},
+				{"z", (const void *)argument_z, TE_FUNCTION0},
+				{"t", (const void *)argument_t, TE_FUNCTION0},
 				{"min", (const void *)min, TE_FUNCTION2},
 				{"max", (const void *)max, TE_FUNCTION2},
 				{"smoothstep", (const void *)smoothstep, TE_FUNCTION1},
@@ -305,14 +370,15 @@ namespace polyfem
 			};
 
 			int err;
-			te_expr *tmp = te_compile(expr.c_str(), vars.data(), vars.size(), &err);
-			if (!tmp)
+			compiled_expr_.reset(te_compile(expr_.c_str(), vars.data(), vars.size(), &err), te_free);
+			if (!compiled_expr_ && !file_error.empty())
+				log_and_throw_error("Unable to read a matrix from the file '{}': {}", expr, file_error);
+			if (!compiled_expr_)
 			{
 				logger().error("Unable to parse: {}", expr);
 				logger().error("Error near character {}.", err);
 				log_and_throw_error("Invalid expression '{}'.", expr);
 			}
-			te_free(tmp);
 		}
 
 		void ExpressionValue::init(const json &vals, const io::ResourceIO &resources)
@@ -331,14 +397,15 @@ namespace polyfem
 			{
 				if (vals.empty() || vals[0].is_number())
 				{
-					mat_.resize(vals.size(), 1);
+					auto mat = std::make_shared<Eigen::MatrixXd>(vals.size(), 1);
 
-					for (int i = 0; i < mat_.size(); ++i)
+					for (int i = 0; i < mat->size(); ++i)
 					{
 						if (!vals[i].is_number())
 							log_and_throw_error("Expression arrays must contain either only numbers or only expressions.");
-						mat_(i) = vals[i].get<double>();
+						(*mat)(i) = vals[i].get<double>();
 					}
+					mat_ = mat;
 				}
 				else
 				{
@@ -355,9 +422,7 @@ namespace polyfem
 					}
 				}
 
-				if (t_index_.size() > 0)
-					if (mat_.size() != t_index_.size() && mat_expr_.size() != t_index_.size())
-						logger().error("Specifying varying dirichlet over time, however 'time_reference' does not match dirichlet boundary conditions.");
+				check_time_table();
 			}
 			else if (vals.is_object())
 			{
@@ -445,14 +510,49 @@ namespace polyfem
 		{
 			if (t.is_array())
 			{
+				t_index_.clear();
 				for (int i = 0; i < t.size(); ++i)
-				{
-					t_index_[std::round(t[i].get<double>() * 1000.) / 1000.] = i;
-				}
+					t_index_[t[i].get<double>()] = i;
 
-				if (mat_.size() != t_index_.size() && mat_expr_.size() != t_index_.size())
-					logger().error("Specifying varying dirichlet over time, however 'time_reference' does not match dirichlet boundary conditions.");
+				double distance = 1; // smallest distance between two times
+				for (auto it = t_index_.begin(); it != t_index_.end() && std::next(it) != t_index_.end(); ++it)
+					distance = std::min(distance, std::next(it)->first - it->first);
+				// The tables may be rounded to three digits, closer times need more digits.
+				constexpr double ROUNDING = 1e-3;
+				constexpr double EPS = 1e-9;
+				t_tolerance_ = distance > (1 - EPS) * ROUNDING ? (1 + EPS) * 0.5 * ROUNDING : 0.25 * distance;
+
+				check_time_table();
 			}
+		}
+
+		void ExpressionValue::check_time_table() const
+		{
+			const size_t n_values = mat_size() + mat_expr_.size();
+			if (n_values > 0 && !t_index_.empty() && t_index_.size() != n_values)
+				log_and_throw_error("'time_reference' has {} different times for {} values.", t_index_.size(), n_values);
+		}
+
+		int ExpressionValue::list_index(const double t, const int index) const
+		{
+			const int n_values = mat_size() + mat_expr_.size();
+			int i = index_ >= 0 ? index_ : index;
+			if (!t_index_.empty())
+			{
+				auto nearest = t_index_.lower_bound(t);
+				if (nearest == t_index_.end() || (nearest != t_index_.begin() && t - std::prev(nearest)->first < nearest->first - t))
+					--nearest;
+				// After the last time the last value stays, the solvers also prepare the step after the end.
+				if (std::abs(nearest->first - t) > t_tolerance_ && t < t_index_.rbegin()->first)
+					log_and_throw_error("The time {} is not in 'time_reference'.", t);
+				i = nearest->second;
+			}
+			else if (i < 0)
+				log_and_throw_error("A list or a file with {} values cannot be used here without 'time_reference', use a single value or an expression.", n_values);
+
+			if (i >= n_values)
+				log_and_throw_error("The value {} is requested from a list or a file with {} values.", i, n_values);
+			return i;
 		}
 
 		double ExpressionValue::operator()(double x, double y, double z, double t, int index) const
@@ -460,25 +560,10 @@ namespace polyfem
 			double result;
 			if (expr_.empty())
 			{
-				if (t_index_.size() > 0)
-				{
-					t = std::round(t * 1000.) / 1000.;
-					if (t_index_.count(t) != 0)
-					{
-						if (mat_.size() > 0)
-							return mat_(t_index_.at(t));
-						else if (mat_expr_.size() > 0)
-							return mat_expr_[t_index_.at(t)](x, y, z, t, index);
-					}
-					else
-					{
-						logger().error("Cannot find dirichlet condition for time step {}.", t);
-						return 0;
-					}
-				}
-
-				if (mat_.size() > 0)
-					result = mat_(index_ >= 0 ? index_ : index);
+				if (mat_size() > 0)
+					result = (*mat_)(list_index(t, index));
+				else if (!mat_expr_.empty())
+					result = mat_expr_[list_index(t, index)](x, y, z, t, index);
 				else if (sfunc_)
 					result = sfunc_(x, y, z, t, index);
 				else if (tfunc_)
@@ -488,46 +573,27 @@ namespace polyfem
 			}
 			else
 			{
-
-				std::vector<te_variable> vars = {
-					{"x", &x, TE_VARIABLE},
-					{"y", &y, TE_VARIABLE},
-					{"z", &z, TE_VARIABLE},
-					{"t", &t, TE_VARIABLE},
-					{"min", (const void *)min, TE_FUNCTION2},
-					{"max", (const void *)max, TE_FUNCTION2},
-					{"smoothstep", (const void *)smoothstep, TE_FUNCTION1},
-					{"half_smoothstep", (const void *)half_smoothstep, TE_FUNCTION1},
-					{"deg2rad", (const void *)deg2rad, TE_FUNCTION1},
-					{"rotate_2D_x", (const void *)rotate_2D_x, TE_FUNCTION3},
-					{"rotate_2D_y", (const void *)rotate_2D_y, TE_FUNCTION3},
-					{"if", (const void *)iflargerthanzerothenelse, TE_FUNCTION3},
-					{"compare", (const void *)compare, TE_FUNCTION2},
-					{"smooth_abs", (const void *)smooth_abs, TE_FUNCTION2},
-					{"sign", (const void *)sign, TE_FUNCTION1},
-				};
-
-				int err;
-				te_expr *tmp = te_compile(expr_.c_str(), vars.data(), vars.size(), &err);
-				if (!tmp)
-				{
-					logger().error("Unable to parse: {}", expr_);
-					logger().error("Error near character {}.", err);
-					log_and_throw_error("Invalid expression '{}'.", expr_);
-				}
-				result = te_eval(tmp);
-				te_free(tmp);
+				arguments = {x, y, z, t};
+				result = te_eval(compiled_expr_.get());
 			}
 
-			if (!unit_.base_units().empty())
-			{
-				if (!unit_.is_convertible(unit_type_))
-					log_and_throw_error(fmt::format("Cannot convert {} to {}", units::to_string(unit_), units::to_string(unit_type_)));
+			return to_unit_type(result);
+		}
 
-				result = units::convert(result, unit_, unit_type_);
-			}
+		double ExpressionValue::to_unit_type(const double value) const
+		{
+			if (unit_.base_units().empty())
+				return value;
+			if (!unit_.is_convertible(unit_type_))
+				log_and_throw_error(fmt::format("Cannot convert {} to {}", units::to_string(unit_), units::to_string(unit_type_)));
 
-			return result;
+			return units::convert(value, unit_, unit_type_);
+		}
+
+		Eigen::MatrixXd ExpressionValue::get_mat() const
+		{
+			assert(is_mat());
+			return mat_->unaryExpr([this](const double value) { return to_unit_type(value); });
 		}
 	} // namespace utils
 } // namespace polyfem

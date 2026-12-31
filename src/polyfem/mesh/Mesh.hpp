@@ -9,6 +9,7 @@
 
 #include <Eigen/Dense>
 
+#include <array>
 #include <memory>
 
 namespace polyfem

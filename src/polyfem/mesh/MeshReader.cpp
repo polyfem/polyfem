@@ -5,6 +5,7 @@
 #include <polyfem/mesh/MeshUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
 
+#include <igl/readMESH.h>
 #include <igl/read_triangle_mesh.h>
 
 #include <algorithm>
@@ -131,6 +132,25 @@ namespace polyfem::mesh
 				if (!used[i])
 					surface.points[point++] = i;
 		}
+
+		/// Sets the surface to the boundary of the tets that index surface.vertices.
+		/// @param keep_volume keep the tets and all the vertices, also the interior ones
+		void set_tet_surface(const Eigen::MatrixXi &tets, const bool keep_volume, const std::string &description, SurfaceMeshData &surface)
+		{
+			if (keep_volume)
+			{
+				// Interior vertices belong to the tets, so they are not codimensional
+				// points: skip finalize_surface.
+				surface.tets = tets;
+				find_triangle_surface_from_tets(tets, surface.faces);
+				return;
+			}
+
+			Eigen::MatrixXd surface_vertices;
+			extract_triangle_surface_from_tets(surface.vertices, tets, surface_vertices, surface.faces);
+			surface.vertices = std::move(surface_vertices);
+			finalize_surface(surface, description);
+		}
 	} // namespace
 
 	MeshData MeshReader::read_msh(const std::filesystem::path &path)
@@ -142,10 +162,23 @@ namespace polyfem::mesh
 		std::vector<int> body_ids;
 		std::vector<std::vector<int>> boundary_elements;
 		std::vector<int> boundary_ids;
+		int cell_dimension;
 		if (!io::MshReader::load(
 				path.string(), vertices, cells, higher_order_connectivity, weights,
-				body_ids, boundary_elements, boundary_ids))
+				body_ids, boundary_elements, boundary_ids, &cell_dimension))
 			log_and_throw_error("Unable to decode MSH mesh {}.", path.string());
+
+		if (cell_dimension == 2 && vertices.cols() == 3)
+		{
+			std::vector<int> used_vertices;
+			for (const auto &element : higher_order_connectivity)
+				used_vertices.insert(used_vertices.end(), element.begin(), element.end());
+			if (!is_planar(vertices(used_vertices, Eigen::all)))
+				log_and_throw_error(
+					"{} is a surface in 3D. It can be an obstacle, but a simulated mesh needs volume elements or has to lie in a plane parallel to z = 0.",
+					path.string());
+			vertices = vertices.leftCols(2).eval();
+		}
 
 		MeshData data(std::move(vertices), std::move(cells));
 		data.body_ids = std::move(body_ids);
@@ -157,6 +190,20 @@ namespace polyfem::mesh
 			data.higher_order_nodes = data.vertices;
 			data.higher_order_connectivity = std::move(higher_order_connectivity);
 			data.higher_order_weights = std::move(weights);
+		}
+		else
+		{
+			for (int e = 0; e < higher_order_connectivity.size(); ++e)
+			{
+				const int n_corners = (data.elements.row(e).array() >= 0).count();
+				if (higher_order_connectivity[e].size() > n_corners)
+				{
+					logger().warn(
+						"{} contains curved elements, which are supported only in meshes with nothing but triangles or tetrahedra; using straight elements.",
+						path.string());
+					break;
+				}
+			}
 		}
 		return data;
 	}
@@ -317,35 +364,24 @@ namespace polyfem::mesh
 	{
 		SurfaceMeshData result;
 		Eigen::MatrixXi cells;
-		std::vector<std::vector<int>> elements;
+		std::vector<std::vector<int>> elements, boundary_elements;
 		std::vector<std::vector<double>> weights;
-		std::vector<int> body_ids;
-		if (!io::MshReader::load(path.string(), result.vertices, cells, elements, weights, body_ids))
+		std::vector<int> body_ids, boundary_ids;
+		int cell_dimension;
+		if (!io::MshReader::load(
+				path.string(), result.vertices, cells, elements, weights,
+				body_ids, boundary_elements, boundary_ids, &cell_dimension))
 			log_and_throw_error("Unable to decode MSH surface {}.", path.string());
 
-		if (cells.cols() == 1)
-			result.points = cells;
-		else if (cells.cols() == 2)
-			result.edges = cells;
-		else if (cells.cols() == 3)
-			result.faces = cells;
-		else if (cells.cols() == 4 && result.vertices.cols() == 3 && keep_volume)
+		if (cell_dimension == 3 && cells.cols() == 4)
 		{
-			// Interior vertices belong to the tets, so they are not codimensional
-			// points: skip finalize_surface.
-			result.tets = cells;
-			find_triangle_surface_from_tets(cells, result.faces);
+			set_tet_surface(cells, keep_volume, path.string(), result);
 			return result;
 		}
-		else if (cells.cols() == 4 && result.vertices.cols() == 3)
-		{
-			Eigen::MatrixXd surface_vertices;
-			extract_triangle_surface_from_tets(
-				result.vertices, cells, surface_vertices, result.faces);
-			result.vertices = std::move(surface_vertices);
-		}
-		else
+
+		if (cell_dimension != 2 || cells.cols() != 3)
 			log_and_throw_error("Unsupported MSH surface cell type in {}.", path.string());
+		result.faces = cells;
 
 		finalize_surface(result, path.string());
 		return result;
@@ -356,6 +392,24 @@ namespace polyfem::mesh
 		SurfaceMeshData result;
 		if (!io::OBJReader::read(path.string(), result.vertices, result.edges, result.faces))
 			log_and_throw_error("Unable to decode OBJ surface {}.", path.string());
+		finalize_surface(result, path.string());
+		return result;
+	}
+
+	SurfaceMeshData MeshReader::read_medit_surface(const std::filesystem::path &path, const bool keep_volume)
+	{
+		SurfaceMeshData result;
+		Eigen::MatrixXi tets, triangles;
+		if (!igl::readMESH(path.string(), result.vertices, tets, triangles))
+			log_and_throw_error("Unable to decode MEDIT surface {}.", path.string());
+
+		if (tets.rows() > 0)
+		{
+			set_tet_surface(tets, keep_volume, path.string(), result);
+			return result;
+		}
+
+		result.faces = triangles;
 		finalize_surface(result, path.string());
 		return result;
 	}

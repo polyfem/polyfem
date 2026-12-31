@@ -69,6 +69,8 @@ namespace polyfem::varform
 		bool is_pressure_enabled() const;
 		bool has_constraints() const;
 		bool is_problem_linear() const;
+		/// Time of the solution of a step: static problems are solved at t = 1, static homogenization at t = 0.
+		double solution_time(const int step) const;
 
 		void build_stiffness_matrix(StiffnessMatrix &stiffness) const;
 		std::vector<int> primitive_to_node() const;
@@ -76,8 +78,15 @@ namespace polyfem::varform
 		void get_elements(Eigen::MatrixXi &elements) const;
 		QuadratureOrders n_boundary_samples() const;
 
+		/// Number that every change of the mesh, the parameters or the settings increases,
+		/// except changes that are made through the references of get_args() and get_problem().
+		int revision() const { return revision_; }
+
 		void set_vertex_positions(const Eigen::MatrixXd &vertices);
 		virtual void replace_mesh(const std::string &path);
+		/// @brief Let an entry of "geometry" read a mesh that was written from the vertices of this problem.
+		/// They already contain the unit, the transformation and the refinement of the entry, which are reset.
+		static void set_generated_mesh(json &geometry, const std::string &path);
 		virtual void set_lame_parameters(const Eigen::VectorXd &lambda, const Eigen::VectorXd &mu);
 		virtual void set_friction_coefficient(double coefficient);
 		virtual void set_damping_coefficients(double psi, double phi);
@@ -90,5 +99,7 @@ namespace polyfem::varform
 		virtual void invalidate_after_geometry_update() = 0;
 		virtual void invalidate_after_parameter_update() = 0;
 		virtual QuadratureOrders boundary_samples(int discr_order, int discr_orderq, int geometry_discr_order) const = 0;
+
+		int revision_ = 0;
 	};
 } // namespace polyfem::varform

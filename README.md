@@ -26,7 +26,7 @@ Ninja is optional, but recommended for consistent cross-platform build commands.
 
 To build without Ninja, omit `-G Ninja`; CMake will select a generator available on the system.
 
-On Linux, `zenity` is required for the file dialog window to work. On macOS and Windows, the native windows are used directly.
+The graphical application `polyfem_app` is built only with `-DPOLYFEM_WITH_APP=ON`. On Linux, it needs `zenity` for the file dialog; on macOS and Windows, the native dialogs are used.
 
 On macOS, the current CMake setup does not work with SuiteSparse installed via MacPorts. Please either use Homebrew or disable SPQR with `-DPOLYSOLVE_WITH_SPQR=OFF`.
 
@@ -41,9 +41,11 @@ The formula for higher-order bases can be regenerated at CMake time using extern
 Usage
 -----
 
-The main executable, `./PolyFEM_bin`, can be called with a GUI or through a command-line interface. Simply run:
+The main executable, `PolyFEM_bin`, is a command-line program. It needs one input: a JSON file (`--json`), a YAML file (`--yaml`), an HDF5 file (`--hdf5`), or a checkpoint (`--checkpoint`). For example, run:
 
-    ./PolyFEM_bin
+    ./PolyFEM_bin --json simulation.json --output_dir results
+
+and use `--help` for all the options. The graphical application `polyfem_app` (see above) opens JSON and HDF5 files.
 
 A more detailed documentation can be found on the [website](https://polyfem.github.io/).
 

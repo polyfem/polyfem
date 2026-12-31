@@ -152,14 +152,6 @@ namespace polyfem::assembler
 				compute_tensor_value(data, *tensor);
 		}
 
-		// computes tensor, assembler is the name of the formulation
-		virtual void compute_stiffness_value(
-			const double t,
-			const assembler::ElementAssemblyValues &vals,
-			const Eigen::MatrixXd &local_pts,
-			const Eigen::MatrixXd &displacement,
-			Eigen::MatrixXd &tensor) const { log_and_throw_error("Not implemented!"); }
-
 		virtual void compute_dstress_dmu_dlambda(
 			const OptAssemblerData &data,
 			Eigen::MatrixXd &dstress_dmu,
@@ -181,12 +173,6 @@ namespace polyfem::assembler
 			compute_stress_grad_multiply_mat(data, stress, unused, result);
 		}
 
-		virtual void compute_stress_grad_multiply_vect(
-			const OptAssemblerData &data,
-			const Eigen::MatrixXd &vect,
-			Eigen::MatrixXd &stress,
-			Eigen::MatrixXd &result) const { log_and_throw_error("Not implemented!"); }
-
 		virtual void compute_stress_grad(
 			const OptAssemblerData &data,
 			const Eigen::MatrixXd &prev_grad_u_i,
@@ -203,6 +189,8 @@ namespace polyfem::assembler
 		virtual Eigen::Matrix<AutodiffScalarGrad, Eigen::Dynamic, 1, 0, 3, 1> kernel(const int dim, const AutodiffGradPt &rvect, const AutodiffScalarGrad &r) const { log_and_throw_error("Kernel not supported by {}!", name()); }
 
 		void set_materials(const std::vector<int> &body_ids, const json &body_params, const Units &units, const io::ResourceIO &resources);
+		/// Set the material of an element, or of all elements if only index 0 is given.
+		/// The index 0 comes first and removes the materials that were set before.
 		virtual void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) {}
 
 		virtual void update_lame_params(const Eigen::MatrixXd &lambdas, const Eigen::MatrixXd &mus)
@@ -211,6 +199,8 @@ namespace polyfem::assembler
 		}
 
 		virtual bool is_linear() const = 0;
+		/// True if a coefficient of a linear assembler can change with time, so that its matrix must be reassembled
+		virtual bool is_time_dependent() const { return false; }
 		virtual bool is_solution_displacement() const { return false; }
 		virtual bool is_fluid() const { return false; }
 		virtual bool is_tensor() const { return false; }
@@ -432,7 +422,8 @@ namespace polyfem::assembler
 		ElasticityAssembler() {}
 		virtual ~ElasticityAssembler() = default;
 
-		void set_use_robust_jacobian();
+		/// Evaluate det F with the robust method, also in the models this one is made of.
+		virtual void set_use_robust_jacobian();
 
 		void compute_scalar_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
 		void compute_tensor_value(const OutputData &data, std::vector<NamedMatrix> &result) const override;
@@ -470,7 +461,6 @@ namespace polyfem::assembler
 
 		bool is_solution_displacement() const override { return true; }
 		bool is_tensor() const override { return true; }
-		virtual bool allow_inversion() const = 0;
 
 		virtual void assign_stress_tensor(const OutputData &data,
 										  const int all_size,

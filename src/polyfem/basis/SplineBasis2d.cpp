@@ -330,6 +330,8 @@ namespace polyfem
 				{
 					for (int x = 0; x < 3; ++x)
 					{
+						// Only elements with a regular neighborhood are splines, see Mesh::is_spline_compatible
+						assert(space(x, y).size() <= 1);
 						if (space(x, y).size() == 1)
 						{
 							const int global_index = space(x, y).front();
@@ -338,86 +340,6 @@ namespace polyfem
 
 							const int local_index = y * 3 + x;
 							b.bases[local_index].init(2, global_index, local_index, node);
-
-							const QuadraticBSpline2d spline(h_knots[x], v_knots[y]);
-							b.bases[local_index].set_basis([spline](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) { spline.interpolate(uv, val); });
-							b.bases[local_index].set_grad([spline](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) { spline.derivative(uv, val); });
-						}
-					}
-				}
-			}
-
-			void basis_for_irregulard_quad(const int el_id, const Mesh2D &mesh, MeshNodes &mesh_nodes, const SpaceMatrix &space, const NodeMatrix &loc_nodes, const std::array<std::array<double, 4>, 3> &h_knots, const std::array<std::array<double, 4>, 3> &v_knots, ElementBases &b)
-			{
-				for (int y = 0; y < 3; ++y)
-				{
-					for (int x = 0; x < 3; ++x)
-					{
-						if (space(x, y).size() > 1)
-						{
-							const int mpx = 1;
-							const int mpy = y;
-
-							const int mmx = x;
-							const int mmy = 1;
-
-							std::vector<int> other_indices;
-							const auto &center = b.bases[1 * 3 + 1].global().front();
-
-							const auto &el1 = b.bases[mpy * 3 + mpx].global().front();
-							const auto &el2 = b.bases[mmy * 3 + mmx].global().front();
-
-							Navigation::Index start_index = mesh.get_index_from_face(el_id);
-							bool found = false;
-							for (int i = 0; i < 4; ++i)
-							{
-								other_indices.clear();
-								int n_neighs = 0;
-								Navigation::Index index = start_index;
-								do
-								{
-									const int f_index = mesh_nodes.node_id_from_face(index.face);
-									if (f_index != el1.index && f_index != el2.index && f_index != center.index)
-										other_indices.push_back(f_index);
-
-									++n_neighs;
-									index = mesh.next_around_vertex(index);
-								} while (index.face != start_index.face);
-								if (n_neighs != 4)
-								{
-									found = true;
-									break;
-								}
-
-								start_index = mesh.next_around_face(start_index);
-							}
-							assert(found);
-
-							const int local_index = y * 3 + x;
-							auto &base = b.bases[local_index];
-
-							const int k = int(other_indices.size()) + 3;
-
-							base.global().resize(k);
-
-							base.global()[0].index = center.index;
-							base.global()[0].val = (4. - k) / k;
-							base.global()[0].node = center.node;
-
-							base.global()[1].index = el1.index;
-							base.global()[1].val = (4. - k) / k;
-							base.global()[1].node = el1.node;
-
-							base.global()[2].index = el2.index;
-							base.global()[2].val = (4. - k) / k;
-							base.global()[2].node = el2.node;
-
-							for (std::size_t n = 0; n < other_indices.size(); ++n)
-							{
-								base.global()[3 + n].index = other_indices[n];
-								base.global()[3 + n].val = 4. / k;
-								base.global()[3 + n].node = mesh_nodes.node_position(other_indices[n]);
-							}
 
 							const QuadraticBSpline2d spline(h_knots[x], v_knots[y]);
 							b.bases[local_index].set_basis([spline](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) { spline.interpolate(uv, val); });
@@ -762,7 +684,6 @@ namespace polyfem
 				// print_local_space(space);
 
 				basis_for_regular_quad(space, loc_nodes, h_knots, v_knots, b);
-				basis_for_irregulard_quad(e, mesh, mesh_nodes, space, loc_nodes, h_knots, v_knots, b);
 			}
 
 			std::set<int> edge_id;
@@ -842,116 +763,6 @@ namespace polyfem
 			}
 
 			return n_bases;
-		}
-
-		void SplineBasis2d::fit_nodes(const Mesh2D &mesh, const int n_bases, std::vector<ElementBases> &gbases)
-		{
-			assert(false);
-			// const int dim = 2;
-			// const int n_constraints =  9;
-			// const int n_elements = mesh.n_elements();
-
-			// std::vector< Eigen::Triplet<double> > entries, entries_t;
-
-			// MeshNodes nodes(mesh, 1, 1, 0);
-			// // Eigen::MatrixXd tmp;
-			// std::vector<AssemblyValues> tmp_val;
-
-			// Eigen::MatrixXd node_rhs(n_constraints*n_elements, dim);
-			// Eigen::MatrixXd samples(n_constraints, dim);
-			// polyfem::autogen::q_nodes_2d(2, samples);
-			// // for(int i = 0; i < n_constraints; ++i)
-			// //     samples.row(i) = LagrangeBasis2d::quadr_quad_local_node_coordinates(i);
-
-			// for(int i = 0; i < n_elements; ++i)
-			// {
-			//     auto &base = gbases[i];
-
-			//     if(!mesh.is_cube(i))
-			//         continue;
-
-			//     auto global_ids = LagrangeBasis2d::quadr_quad_local_to_global(mesh, i);
-			//     assert(global_ids.size() == n_constraints);
-
-			//     for(int j = 0; j < n_constraints; ++j)
-			//     {
-			//         auto n_id = nodes.node_id_from_primitive(global_ids[j]);
-			//         auto n = nodes.node_position(n_id);
-			//         for(int d = 0; d < dim; ++d)
-			//             node_rhs(n_constraints*i + j, d) = n(d);
-			//     }
-
-			//     base.evaluate_bases(samples, tmp_val);
-			//     const auto &lbs = base.bases;
-
-			//     const int n_local_bases = int(lbs.size());
-			//     for(int j = 0; j < n_local_bases; ++j)
-			//     {
-			//         const Basis &b = lbs[j];
-			//         const auto &tmp = tmp_val[j].val;
-
-			//         for(std::size_t ii = 0; ii < b.global().size(); ++ii)
-			//         {
-			//             for (long k = 0; k < tmp.size(); ++k)
-			//             {
-			//                 entries.emplace_back(n_constraints*i + k, b.global()[ii].index, tmp(k)*b.global()[ii].val);
-			//                 entries_t.emplace_back(b.global()[ii].index, n_constraints*i + k, tmp(k)*b.global()[ii].val);
-			//             }
-			//         }
-			//     }
-			// }
-
-			// Eigen::MatrixXd new_nodes(n_bases, dim);
-
-			// {
-			//     StiffnessMatrix mat(n_constraints*n_elements, n_bases);
-			//     StiffnessMatrix mat_t(n_bases, n_constraints*n_elements);
-
-			//     mat.setFromTriplets(entries.begin(), entries.end());
-			//     mat_t.setFromTriplets(entries_t.begin(), entries_t.end());
-
-			//     StiffnessMatrix A = mat_t * mat;
-			//     Eigen::MatrixXd b = mat_t * node_rhs;
-
-			//     json params = {
-			//     {"mtype", -2}, // matrix type for Pardiso (2 = SPD)
-			//     // {"max_iter", 0}, // for iterative solvers
-			//     // {"tolerance", 1e-9}, // for iterative solvers
-			//     };
-			//     auto solver = LinearSolver::create("", "");
-			//     solver->setParameters(params);
-			//     solver->analyzePattern(A);
-			//     solver->factorize(A);
-
-			//     for(int d = 0; d < dim; ++d)
-			//         solver->solve(b.col(d), new_nodes.col(d));
-			// }
-
-			// for(int i = 0; i < n_elements; ++i)
-			// {
-			//     auto &base = gbases[i];
-
-			//     if(!mesh.is_cube(i))
-			//         continue;
-
-			//     auto &lbs = base.bases;
-			//     const int n_local_bases = int(lbs.size());
-			//     for(int j = 0; j < n_local_bases; ++j)
-			//     {
-			//         Basis &b = lbs[j];
-
-			//         for(std::size_t ii = 0; ii < b.global().size(); ++ii)
-			//         {
-			//             // if(nodes.is_primitive_boundary(b.global()[ii].index))
-			//             //     continue;
-
-			//             for(int d = 0; d < dim; ++d)
-			//             {
-			//                 b.global()[ii].node(d) = new_nodes(b.global()[ii].index, d);
-			//             }
-			//         }
-			//     }
-			// }
 		}
 	} // namespace basis
 } // namespace polyfem

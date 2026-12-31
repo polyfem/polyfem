@@ -34,14 +34,14 @@ namespace polyfem::solver
 
 		virtual void init_lagging(const TVector &x);
 		virtual void update_lagging(const TVector &x, const int iter_num);
-		int max_lagging_iterations() const;
-		bool uses_lagging() const;
+		virtual int max_lagging_iterations() const;
+		virtual bool uses_lagging() const;
 
 		std::vector<std::shared_ptr<Form>> &forms() { return forms_; }
 
 		virtual bool stop(const TVector &x) override { return false; }
 
-		void finish()
+		virtual void finish()
 		{
 			for (auto &form : forms_)
 				form->finish();

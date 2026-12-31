@@ -182,6 +182,7 @@ namespace polyfem::io
 	public:
 		mutable std::mutex mutex;
 		std::set<std::string> paths;
+		std::map<std::string, std::weak_ptr<const Eigen::MatrixXd>> matrices; ///< results of read_shared_matrix
 	};
 
 	ResourceIO::ResourceIO() : access_tracker_(std::make_shared<AccessTracker>()) {}
@@ -261,6 +262,20 @@ namespace polyfem::io
 	{
 		auto in = open(path, true);
 		return std::string(std::istreambuf_iterator<char>(*in), std::istreambuf_iterator<char>());
+	}
+
+	std::shared_ptr<const Eigen::MatrixXd> ResourceIO::read_shared_matrix(const std::string &path) const
+	{
+		const std::string canonical = canonical_path(path);
+		{
+			std::lock_guard<std::mutex> lock(access_tracker_->mutex);
+			if (auto matrix = access_tracker_->matrices[canonical].lock())
+				return matrix;
+		}
+		const auto matrix = std::make_shared<const Eigen::MatrixXd>(read_matrix(path));
+		std::lock_guard<std::mutex> lock(access_tracker_->mutex);
+		access_tracker_->matrices[canonical] = matrix;
+		return matrix;
 	}
 
 	FileSystemIO::FileSystemIO(const fs::path &root, const fs::path &host_directory)

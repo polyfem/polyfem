@@ -15,7 +15,7 @@ ExternalProject_Add(
     PREFIX ${FETCHCONTENT_BASE_DIR}/polyfem-test-pref
     SOURCE_DIR ${POLYFEM_PREF_DIR}
     GIT_REPOSITORY https://github.com/polyfem/Decoupling-Simulation-Accuracy-from-Mesh-Quality
-    GIT_TAG c7ec1f12e6b6a3eeffd498c249d244b2006e2e48
+    GIT_TAG 68b96c95a5f3769467296dcfb34ca5a1d471898c
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""
     INSTALL_COMMAND ""

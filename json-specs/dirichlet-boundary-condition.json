@@ -52,12 +52,12 @@
         "pointer": "/time_reference",
         "default": [],
         "type": "list",
-        "doc": "List of times when the Dirichlet boundary condition is specified"
+        "doc": "List of times when the Dirichlet boundary condition is specified, one for each value. Every time step must be in the list; after the last time the last value is used. Times are compared with a tolerance of 5e-4, or a quarter of the smallest distance between two times if that is less than 1e-3."
     },
     {
         "pointer": "/time_reference/*",
         "type": "float",
-        "doc": "Values of Dirichlet boundary condition for timestep"
+        "doc": "Time of the value at the same position."
     },
     {
         "pointer": "/id",
@@ -73,6 +73,19 @@
             "all"
         ],
         "doc": "select all ids."
+    },
+    {
+        "pointer": "/id",
+        "type": "list",
+        "min": 1,
+        "doc": "List of ids with the same condition."
+    },
+    {
+        "pointer": "/id/*",
+        "type": "int",
+        "min": 0,
+        "max": 2147483646,
+        "doc": "ID of boundary condition from surface selection."
     },
     {
         "pointer": "/value",

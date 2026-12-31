@@ -126,12 +126,8 @@ namespace polyfem
 
 			// void triangulate_faces(Eigen::MatrixXi &tris, Eigen::MatrixXd &pts, std::vector<int> &ranges) const override;
 
-			// used for sweeping 2D mesh
-			Mesh3DStorage &mesh_storge()
-			{
-				std::cerr << "never user this function" << std::endl;
-				return mesh_;
-			}
+			// Only for tests, the data derived from the storage is not updated after a change
+			Mesh3DStorage &mesh_storge() { return mesh_; }
 
 			void append(const Mesh &mesh) override;
 

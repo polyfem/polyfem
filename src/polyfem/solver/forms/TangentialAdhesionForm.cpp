@@ -82,6 +82,7 @@ namespace polyfem::solver
 		const Eigen::MatrixXd displaced_surface = compute_displaced_surface(x);
 
 		ipc::NormalCollisions collision_set;
+		collision_set.set_enable_shape_derivatives(normal_adhesion_form_.enable_shape_derivatives());
 
 		collision_set.build(
 			collision_mesh_, displaced_surface, normal_adhesion_form_.dhat_a(), /*dmin=*/0, broad_phase_.get());

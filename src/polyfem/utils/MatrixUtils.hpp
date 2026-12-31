@@ -173,6 +173,9 @@ namespace polyfem
 			dst.bottomRows(n_zero_rows).setZero();
 		}
 
+		/// @brief Remove the entries that are zero up to rounding, that is below 1e-16 times the largest entry
+		void prune_numerical_zeros(StiffnessMatrix &matrix);
+
 		void scatter_matrix(const int n_dofs,
 							const int dim,
 							const Eigen::MatrixXd &A,
@@ -180,14 +183,6 @@ namespace polyfem
 							const std::vector<int> &local_to_global,
 							StiffnessMatrix &Aout,
 							Eigen::MatrixXd &bout);
-
-		void scatter_matrix_col(const int n_dofs,
-								const int dim,
-								const Eigen::MatrixXd &A,
-								const Eigen::MatrixXd &b,
-								const std::vector<int> &local_to_global,
-								StiffnessMatrix &Aout,
-								Eigen::MatrixXd &bout);
 
 		void scatter_matrix(const int n_dofs,
 							const int dim,

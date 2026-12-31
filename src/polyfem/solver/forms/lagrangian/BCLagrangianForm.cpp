@@ -8,7 +8,7 @@ namespace polyfem::solver
 	BCLagrangianForm::BCLagrangianForm(const int ndof,
 									   const std::vector<int> &boundary_nodes,
 									   const std::vector<mesh::LocalBoundary> &local_boundary,
-									   const std::vector<mesh::LocalBoundary> &local_neumann_boundary,
+									   const std::vector<mesh::LocalBoundary> &,
 									   const QuadratureOrders &n_boundary_samples,
 									   const StiffnessMatrix &mass,
 									   const assembler::RhsAssembler &rhs_assembler,
@@ -18,7 +18,6 @@ namespace polyfem::solver
 									   const BCLumpingMode lumping)
 		: boundary_nodes_(boundary_nodes),
 		  local_boundary_(&local_boundary),
-		  local_neumann_boundary_(&local_neumann_boundary),
 		  n_boundary_samples_(n_boundary_samples),
 		  rhs_assembler_(&rhs_assembler),
 		  is_time_dependent_(is_time_dependent),
@@ -36,7 +35,6 @@ namespace polyfem::solver
 									   const Eigen::MatrixXd &target_x)
 		: boundary_nodes_(boundary_nodes),
 		  local_boundary_(nullptr),
-		  local_neumann_boundary_(nullptr),
 		  n_boundary_samples_({{0, 0}}),
 		  rhs_assembler_(nullptr),
 		  is_time_dependent_(false),
@@ -283,11 +281,8 @@ namespace polyfem::solver
 	{
 		assert(rhs_assembler_ != nullptr);
 		assert(local_boundary_ != nullptr);
-		assert(local_neumann_boundary_ != nullptr);
 		b_.setZero(n_dofs_, 1);
-		rhs_assembler_->set_bc(
-			*local_boundary_, boundary_nodes_, n_boundary_samples_,
-			*local_neumann_boundary_, b_, Eigen::MatrixXd(), t);
+		rhs_assembler_->set_dirichlet(*local_boundary_, boundary_nodes_, n_boundary_samples_, b_, t);
 		b_proj_ = b_;
 		b_ = igl::slice(b_, constraints_, 1);
 	}

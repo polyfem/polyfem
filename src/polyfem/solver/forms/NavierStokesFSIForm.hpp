@@ -9,13 +9,16 @@
 
 #include <array>
 #include <memory>
+#include <vector>
 
 namespace polyfem::solver
 {
-	/// Mean-zero pressure constraint on the current ALE domain. The form acts on
-	/// the complete [velocity, pressure, mesh displacement, optional intervening
-	/// blocks, multiplier] vector, but deliberately contributes no
-	/// mesh-displacement residual.
+	/// Mean-zero pressure constraint on the current ALE domain: the integral of the
+	/// pressure over the deformed fluid, divided by the volume of the undeformed one.
+	/// With the current volume instead every mesh displacement would be coupled to
+	/// every pressure. The form acts on the complete [velocity, pressure, mesh
+	/// displacement, optional intervening blocks, multiplier] vector, but deliberately
+	/// contributes no mesh-displacement residual.
 	class NavierStokesFSIAveragePressureForm : public Form
 	{
 	public:
@@ -41,10 +44,12 @@ namespace polyfem::solver
 		void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &jacobian) const override;
 
 	private:
+		/// Integrals of the pressure bases over the deformed domain, divided by the reference volume
+		/// @param[out] weight_derivative if not null, derivative wrt the mesh displacement (row: pressure basis)
 		void compute_constraint(
 			const Eigen::VectorXd &x,
 			Eigen::VectorXd &weights,
-			Eigen::MatrixXd &weight_derivative) const;
+			std::vector<Eigen::Triplet<double>> *weight_derivative) const;
 
 		const int total_size_;
 		const int dim_;
@@ -59,6 +64,7 @@ namespace polyfem::solver
 		const assembler::AssemblyValsCache &pressure_cache_;
 		const assembler::AssemblyValsCache &mesh_displacement_cache_;
 		const bool is_volume_;
+		double reference_volume_;
 	};
 
 	/// Global residual form for ALE Navier--Stokes on velocity, pressure, and
@@ -68,10 +74,6 @@ namespace polyfem::solver
 	{
 	public:
 		using BodyForceEvaluator = assembler::NavierStokesFSIAssemblerData::BodyForceEvaluator;
-		using VelocityTildeUpdater = std::function<void(
-			double time,
-			const Eigen::VectorXd &current_velocity,
-			Eigen::VectorXd &velocity_tilde)>;
 
 		NavierStokesFSIForm(
 			int total_size,
@@ -95,7 +97,6 @@ namespace polyfem::solver
 
 		std::string name() const override { return "navier-stokes-fsi"; }
 		void update_quantities(double t, const Eigen::VectorXd &x) override;
-		void set_velocity_tilde_updater(VelocityTildeUpdater updater) { velocity_tilde_updater_ = std::move(updater); }
 		bool is_step_valid(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
 		int velocity_ndof() const { return global_sizes_[0]; }
@@ -145,7 +146,6 @@ namespace polyfem::solver
 		const double dt_;
 		const bool is_volume_;
 		const BodyForceEvaluator body_force_evaluator_;
-		VelocityTildeUpdater velocity_tilde_updater_;
 		Eigen::VectorXd x_prev_;
 	};
 } // namespace polyfem::solver

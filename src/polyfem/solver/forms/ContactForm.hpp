@@ -10,6 +10,8 @@
 #include <ipc/broad_phase/create_broad_phase.hpp>
 #include <ipc/potentials/potential.hpp>
 
+#include <limits>
+
 // map BroadPhaseMethod values to JSON as strings
 namespace ipc
 {
@@ -25,6 +27,8 @@ namespace ipc
 		 {ipc::BroadPhaseMethod::LBVH, "bvh"},
 		 {ipc::BroadPhaseMethod::LBVH, "BVH"},
 		 {ipc::BroadPhaseMethod::LBVH, "LBVH"},
+		 {ipc::BroadPhaseMethod::SWEEP_AND_PRUNE, "sweep_and_prune"},
+		 {ipc::BroadPhaseMethod::SWEEP_AND_PRUNE, "SAP"},
 		 {ipc::BroadPhaseMethod::SWEEP_AND_TINIEST_QUEUE, "sweep_and_tiniest_queue"},
 		 {ipc::BroadPhaseMethod::SWEEP_AND_TINIEST_QUEUE, "STQ"}})
 } // namespace ipc
@@ -141,7 +145,7 @@ namespace polyfem::solver
 		/// @brief Barrier stiffness
 		double barrier_stiffness_;
 		/// @brief Maximum barrier stiffness to use when using adaptive barrier stiffness
-		double max_barrier_stiffness_;
+		double max_barrier_stiffness_ = std::numeric_limits<double>::infinity();
 
 		/// @brief dhat_epsilon_scale used by ipc::update_barrier_stiffness.
 		const double dhat_epsilon_scale_;

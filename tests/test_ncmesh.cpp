@@ -654,3 +654,39 @@ TEST_CASE("non-conforming append keeps the refinement hierarchy of the appended 
 				CHECK((base->point(i) - base->point(j)).norm() > 1e-12);
 	}
 }
+
+TEST_CASE("non-conforming 2D meshes orient their triangles", "[ncmesh][mesh_test]")
+{
+	Eigen::MatrixXd V(4, 2);
+	V << 0, 0, 1, 0, 1, 1, 0, 1;
+	Eigen::MatrixXi F(2, 3);
+	F << 0, 2, 1, // clockwise
+		0, 2, 3;
+	MeshData data(V, F);
+	data.boundary_elements = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+	data.boundary_ids = {1, 2, 3, 4};
+	for (const bool non_conforming : {false, true})
+	{
+		CAPTURE(non_conforming);
+		const auto mesh = Mesh::create(data, non_conforming);
+		mesh->refine(1, 0.5);
+		if (non_conforming)
+			mesh->prepare_mesh();
+		REQUIRE(mesh->n_elements() == 8);
+		for (int e = 0; e < mesh->n_elements(); ++e)
+		{
+			const RowVectorNd a = mesh->point(mesh->face_vertex(e, 1)) - mesh->point(mesh->face_vertex(e, 0));
+			const RowVectorNd b = mesh->point(mesh->face_vertex(e, 2)) - mesh->point(mesh->face_vertex(e, 0));
+			CHECK(std::abs(a(0) * b(1) - a(1) * b(0) - 0.25) < 1e-14);
+		}
+	}
+
+	// The labels of the sides follow the vertices.
+	const auto mesh = Mesh::create(data, true);
+	for (int e = 0; e < mesh->n_edges(); ++e)
+	{
+		const RowVectorNd p = mesh->edge_barycenter(e);
+		const int side = p(1) == 0 ? 1 : (p(0) == 1 ? 2 : (p(1) == 1 ? 3 : (p(0) == 0 ? 4 : -1)));
+		CHECK(mesh->get_boundary_id(e) == side);
+	}
+}

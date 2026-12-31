@@ -1,5 +1,7 @@
 #include "PressureForm.hpp"
 
+#include <polyfem/utils/Logger.hpp>
+
 #include <unordered_map>
 #include <vector>
 
@@ -51,5 +53,14 @@ namespace polyfem::solver
 	void PressureForm::update_quantities(const double t, const Eigen::VectorXd &x)
 	{
 		this->t_ = t;
+
+		if (!warned_no_potential_ && !pressure_assembler_.has_potential(local_pressure_boundary_, dirichlet_nodes_, n_boundary_samples_, t))
+		{
+			logger().warn(
+				"The values of pressure_boundary vary over a surface that is not fixed, so this load has no potential energy. "
+				"The forces are right, but the energy in the line search is only approximate; if the solver stops early, "
+				"set /solver/nonlinear/line_search/method to \"None\".");
+			warned_no_potential_ = true;
+		}
 	}
 } // namespace polyfem::solver

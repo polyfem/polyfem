@@ -53,7 +53,9 @@ namespace polyfem
 			void refine_catmul_clark_polar(Mesh3DStorage &M, int iter, std::vector<int> &Parents);
 			void refine_red_refinement_tet(Mesh3DStorage &M, int iter);
 
-			void orient_surface_mesh(Mesh3DStorage &hmi);
+			/// Orients every connected component of the surface consistently.
+			/// @param inner_points one point per face, on the inner side of the surface
+			void orient_surface_mesh(Mesh3DStorage &hmi, const Eigen::Matrix3Xd &inner_points);
 			void orient_volume_mesh(Mesh3DStorage &hmi);
 			void ele_subdivison_levels(const Mesh3DStorage &hmi, std::vector<int> &Ls);
 

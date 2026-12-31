@@ -60,7 +60,7 @@ namespace polyfem::solver
 		/// @return True if the form requires lagging
 		bool uses_lagging() const override { return true; }
 
-		/// @brief Get the stiffness of the form
+		/// @brief Get the factor of the lagged stiffness matrix in the time-scaled objective
 		double stiffness() const;
 
 	private:

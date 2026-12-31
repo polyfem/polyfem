@@ -117,8 +117,12 @@ namespace polyfem
 			AutodiffHessianPt eval_fun(const AutodiffHessianPt &pt, double t) const override;
 
 			void rhs(const assembler::Assembler &assembler, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int fe_space_id = -1) const override;
+			void apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const override;
 
 		private:
+			/// Time derivative of the exact solution, zero if the problem is static
+			double time_derivative(const double t) const;
+
 			int func_;
 		};
 	} // namespace problem

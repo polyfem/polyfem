@@ -6,6 +6,7 @@
 #include <polyfem/basis/ElementBases.hpp>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace polyfem
 {
@@ -40,10 +41,12 @@ namespace polyfem::solver
 	class AMIPSForm : public AdjointForm
 	{
 	public:
+		/// @param volume_selection Active body ids. Empty implies all active.
 		AMIPSForm(
 			const VariableToSimulationGroup &variable_to_simulation,
 			std::shared_ptr<const varform::DifferentiableVarForm> varform,
-			const io::ResourceIO &resources);
+			const io::ResourceIO &resources,
+			const std::vector<int> &volume_selection = {});
 
 		virtual std::string name() const override { return "AMIPS"; }
 
@@ -54,16 +57,14 @@ namespace polyfem::solver
 	private:
 		Eigen::VectorXd get_updated_mesh_nodes(const Eigen::VectorXd &x) const
 		{
-			Eigen::VectorXd X = X_rest;
-			variable_to_simulations_.compute_state_variable(ParameterType::Shape, *varform_, x, X);
-			return X;
+			return updated_vertices(*varform_, x, X_rest);
 		}
 
 		std::shared_ptr<const varform::DifferentiableVarForm> varform_;
 
 		Eigen::VectorXd X_rest;
 		Eigen::MatrixXi F;
-		std::vector<polyfem::basis::ElementBases> init_geom_bases_;
+		std::vector<polyfem::basis::ElementBases> init_geom_bases_; ///< of the active elements
 		assembler::AssemblyValsCache init_ass_vals_cache_;
 		// amips_energy_ is actually owned exclusively by this class.
 		std::shared_ptr<assembler::Assembler> amips_energy_;

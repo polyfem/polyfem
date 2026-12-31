@@ -1,6 +1,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 #include "PolyhedronQuadrature.hpp"
 #include "TetQuadrature.hpp"
+#include <algorithm>
 #include <vector>
 #include <cassert>
 #include <iostream>
@@ -59,7 +60,7 @@ namespace polyfem
 
 			Quadrature tet_quadr_pts;
 			TetQuadrature tet_quadr;
-			tet_quadr.get_quadrature(4, tet_quadr_pts);
+			tet_quadr.get_quadrature(std::max(order, 4), tet_quadr_pts);
 			// assert(tet_quadr_pts.weights.minCoeff() >= 0);
 
 			tertrahedralize_star_shaped_surface(V, F, kernel, TV, TF, tets);

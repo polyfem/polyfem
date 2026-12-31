@@ -15,7 +15,7 @@ namespace polyfem::assembler
 	void GenericFiber<FiberModel>::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
 	{
 		if (params.contains("fiber_direction"))
-			fiber_direction_.add_multimaterial(index, params["fiber_direction"], units.length(), resources);
+			fiber_direction_.add_multimaterial(index, params["fiber_direction"], units.length(), resources, params.value(MATERIAL_ELEMENT_INDEX, -1));
 	}
 
 	template <typename FiberModel>
@@ -33,21 +33,12 @@ namespace polyfem::assembler
 
 		const auto &fiber_direction = this->fiber_direction_;
 
-		res["fiber_direction_x"] = [&fiber_direction](const RowVectorNd &, const RowVectorNd &p, double t, int e) {
-			Eigen::Vector3d tmp = fiber_direction(p, p, t, e);
-			return tmp[0];
-		};
-
-		res["fiber_direction_y"] = [&fiber_direction](const RowVectorNd &, const RowVectorNd &p, double t, int e) {
-			Eigen::Vector3d tmp = fiber_direction(p, p, t, e);
-			return tmp[1];
-		};
-
-		if (this->size() == 3)
+		static const char *const names[] = {"fiber_direction_x", "fiber_direction_y", "fiber_direction_z"};
+		for (int d = 0; d < this->size(); ++d)
 		{
-			res["fiber_direction_z"] = [&fiber_direction](const RowVectorNd &, const RowVectorNd &p, double t, int e) {
-				Eigen::Vector3d tmp = fiber_direction(p, p, t, e);
-				return tmp[2];
+			// The first column if the direction is a matrix.
+			res[names[d]] = [&fiber_direction, d](const RowVectorNd &, const RowVectorNd &p, double t, int e) {
+				return fiber_direction(p, p, t, e)(d, 0);
 			};
 		}
 

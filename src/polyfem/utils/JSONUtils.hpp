@@ -21,8 +21,9 @@ namespace polyfem
 		std::unique_ptr<const io::ResourceIO> apply_common_params(json &args, const io::ResourceIO &resources);
 
 		/// @brief Expand string entries in dirichlet_boundary that point to .json files
-		void expand_bc_sidecars(json &args, const json &rules);
-		void expand_bc_sidecars(json &args, const json &rules, const io::ResourceIO &resources);
+		/// @param strict Unknown keys in these files are errors, as in the main input
+		void expand_bc_sidecars(json &args, const json &rules, const bool strict = false);
+		void expand_bc_sidecars(json &args, const json &rules, const io::ResourceIO &resources, const bool strict = false);
 
 		// Templated degree to radians so a scalar or vector can be given
 		template <typename T>

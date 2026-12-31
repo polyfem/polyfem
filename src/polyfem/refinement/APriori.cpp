@@ -29,6 +29,13 @@ namespace polyfem::refinement
 			return std::abs(atan2(v1.cross(v2).norm(), v1.dot(v2)));
 		}
 
+		/// largest side of the bounding box, the refinement does not depend on the unit of length
+		double mesh_size(const Mesh &mesh)
+		{
+			RowVectorNd min, max;
+			mesh.bounding_box(min, max);
+			return (max - min).maxCoeff();
+		}
 	} // namespace
 
 	double get_opt_p(bool h1_formula, double B,
@@ -37,6 +44,13 @@ namespace polyfem::refinement
 	{
 		const double sigma_ref = rho_ref / h_ref;
 		const double sigma = rho / h;
+
+		// the error estimate decreases with p only for h < 1
+		if (h >= 1)
+		{
+			const double estimate = h1_formula ? (std::pow(h, p_ref) * rho_ref / rho * h) : (std::pow(h, p_ref + 1) * sigma_ref * sigma_ref / sigma / sigma);
+			return estimate <= B * std::pow(h_ref, p_ref + 1) ? p_ref : p_max;
+		}
 
 		const double ptmp = h1_formula ? (std::log(B * std::pow(h_ref, p_ref + 1) * rho / (h * rho_ref)) / std::log(h)) : (std::log(B * std::pow(h_ref, p_ref + 1) * sigma * sigma / sigma_ref / sigma_ref) - std::log(h)) / std::log(h);
 		// (std::log(B*std::pow(h_ref, p_ref + 2)*rho*rho / (h * h *rho_ref*rho_ref))/std::log(h));
@@ -48,7 +62,6 @@ namespace polyfem::refinement
 		const Mesh2D &mesh2d,
 		const double B,
 		const bool h1_formula,
-		const int base_p,
 		const int discr_order_max,
 		io::OutStatsData &stats,
 		Eigen::VectorXi &disc_orders)
@@ -60,7 +73,9 @@ namespace polyfem::refinement
 		Eigen::MatrixXd p0, p1;
 		mesh2d.get_edges(p0, p1);
 		const auto tmp = p0 - p1;
-		const double h_ref = tmp.rowwise().norm().mean();
+		const double scale = 1 / mesh_size(mesh2d);
+		const double h_ref = tmp.rowwise().norm().mean() * scale;
+		const Eigen::VectorXi base_orders = disc_orders;
 
 		const double rho_ref = sqrt(3.0) / 6.0 * h_ref;
 		const int p_max = std::min(autogen::MAX_P_BASES, discr_order_max);
@@ -100,7 +115,7 @@ namespace polyfem::refinement
 			stats.sigma_max = std::max(stats.sigma_max, sigma);
 			stats.sigma_min = std::min(stats.sigma_min, sigma);
 
-			const int p = get_opt_p(h1_formula, B, h_ref, base_p, rho_ref, hp, rho, p_max);
+			const int p = get_opt_p(h1_formula, B, h_ref, base_orders[f], rho_ref, hp * scale, rho * scale, p_max);
 
 			if (p > disc_orders[f])
 				disc_orders[f] = p;
@@ -110,7 +125,8 @@ namespace polyfem::refinement
 			{
 				auto nav = mesh2d.switch_face(index);
 
-				if (nav.face >= 0)
+				// quads keep their order, only the nodes of the triangle can be constrained
+				if (nav.face >= 0 && !mesh2d.is_cube(nav.face))
 				{
 					if (p > disc_orders[nav.face])
 						disc_orders[nav.face] = p;
@@ -142,7 +158,6 @@ namespace polyfem::refinement
 		const Mesh3D &mesh3d,
 		const double B,
 		const bool h1_formula,
-		const int base_p,
 		const int discr_order_max,
 		io::OutStatsData &stats,
 		Eigen::VectorXi &disc_orders)
@@ -152,13 +167,27 @@ namespace polyfem::refinement
 		Eigen::MatrixXd p0, p1;
 		mesh3d.get_edges(p0, p1);
 		const auto tmp = p0 - p1;
-		const double h_ref = tmp.rowwise().norm().mean();
+		const double scale = 1 / mesh_size(mesh3d);
+		const double h_ref = tmp.rowwise().norm().mean() * scale;
+		const Eigen::VectorXi base_orders = disc_orders;
 		const double rho_ref = sqrt(6.) / 12. * h_ref;
 		const int p_max = std::min(autogen::MAX_P_BASES, discr_order_max);
 
 		stats.sigma_avg = 0;
 		stats.sigma_max = 0;
 		stats.sigma_min = std::numeric_limits<double>::max();
+
+		// the nodes of a tet can be constrained only by tets and prisms of lower order
+		std::vector<bool> can_raise(mesh3d.n_cells());
+		for (int c = 0; c < mesh3d.n_cells(); ++c)
+		{
+			can_raise[c] = mesh3d.is_simplex(c);
+			for (int le = 0; can_raise[c] && le < 6; ++le)
+			{
+				for (const int c_id : mesh3d.edge_neighs(mesh3d.cell_edge(c, le)))
+					can_raise[c] = can_raise[c] && (mesh3d.is_simplex(c_id) || mesh3d.is_prism(c_id));
+			}
+		}
 
 		for (int c = 0; c < mesh3d.n_cells(); ++c)
 		{
@@ -204,9 +233,9 @@ namespace polyfem::refinement
 			stats.sigma_max = std::max(stats.sigma_max, rho / hp);
 			stats.sigma_min = std::min(stats.sigma_min, rho / hp);
 
-			const int p = get_opt_p(h1_formula, B, h_ref, base_p, rho_ref, hp, rho, p_max);
+			const int p = get_opt_p(h1_formula, B, h_ref, base_orders[c], rho_ref, hp * scale, rho * scale, p_max);
 
-			if (p > disc_orders[c])
+			if (can_raise[c] && p > disc_orders[c])
 				disc_orders[c] = p;
 
 			for (int le = 0; le < 6; ++le)
@@ -216,7 +245,7 @@ namespace polyfem::refinement
 
 				for (auto c_id : cells)
 				{
-					if (p > disc_orders[c_id])
+					if (can_raise[c_id] && p > disc_orders[c_id])
 						disc_orders[c_id] = p;
 				}
 			}
@@ -243,14 +272,13 @@ namespace polyfem::refinement
 		const mesh::Mesh &mesh,
 		const double B,
 		const bool h1_formula,
-		const int base_p,
 		const int discr_order_max,
 		io::OutStatsData &stats,
 		Eigen::VectorXi &disc_orders)
 	{
 		if (mesh.is_volume())
-			p_refine(static_cast<const Mesh3D &>(mesh), B, h1_formula, base_p, discr_order_max, stats, disc_orders);
+			p_refine(static_cast<const Mesh3D &>(mesh), B, h1_formula, discr_order_max, stats, disc_orders);
 		else
-			p_refine(static_cast<const Mesh2D &>(mesh), B, h1_formula, base_p, discr_order_max, stats, disc_orders);
+			p_refine(static_cast<const Mesh2D &>(mesh), B, h1_formula, discr_order_max, stats, disc_orders);
 	}
 } // namespace polyfem::refinement

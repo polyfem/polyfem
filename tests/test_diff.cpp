@@ -18,6 +18,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <cstdlib>
 #include <algorithm>
@@ -171,9 +172,12 @@ namespace
 		json args;
 		OptState opt;
 
-		TestContext(std::string_view json_name)
+		/// @param modify Changes to the input before it is used.
+		TestContext(std::string_view json_name, const std::function<void(json &)> &modify = nullptr)
 		{
 			load_json(append_root_path(json_name), args);
+			if (modify)
+				modify(args);
 
 			// Silence polyFEM logging.
 			args["output"]["directory"] = "";
@@ -336,6 +340,44 @@ TEST_CASE("shape-neumann-nodes", "[opt_gradient]")
 	run_test1("shape-neumann-nodes-opt.json", 1e-5, TOL, 0.0, 1.0, SEED, REPEAT);
 }
 
+TEST_CASE("shape gradient with loads that follow the normals", "[opt_gradient]")
+{
+	// The load of a step uses the normals of the previous one. The body is free
+	// and loaded on one half of its top, so the normals rotate.
+	const std::string material = GENERATE("NeoHookean", "LinearElasticity");
+	CAPTURE(material);
+	constexpr uint64_t SEED = BASE_SEED + 40;
+
+	json state;
+	REQUIRE(load_json(append_root_path("shape-neumann-nodes.json"), state));
+	state.erase("root_path");
+	for (json &geometry : state["geometry"])
+		geometry["mesh"] = POLYFEM_DIFF_DIR + std::string("/input/") + geometry["mesh"].get<std::string>();
+	state["geometry"][0]["surface_selection"][0]["box"] = {{-0.01, 0.8}, {0.6, 1.2}};
+	state["contact"] = {{"enabled", false}};
+	state["boundary_conditions"].erase("neumann_boundary");
+	state["boundary_conditions"]["normal_aligned_neumann_boundary"] = {{{"id", 2}, {"value", "-60*t"}}};
+	// Optimizations support time dependent linear materials only with a pressure, contact or constraints.
+	state["boundary_conditions"]["pressure_boundary"] = {{{"id", 2}, {"value", 0}}};
+	state["time"] = {{"t0", 0.2}, {"tend", 0.45}, {"time_steps", 5}};
+	for (json &m : state["materials"])
+	{
+		m["type"] = material;
+		m["E"] = 1e3;
+	}
+
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / fmt::format("polyfem_normal_aligned_{}.json", material);
+	std::ofstream(path) << state;
+	TestContext ctx{"shape-neumann-nodes-opt.json", [&](json &args) { args["states"][0]["path"] = path.string(); }};
+	std::filesystem::remove(path);
+
+	Eigen::VectorXd x;
+	ctx.opt.initial_guess(x);
+	std::mt19937_64 rng(SEED);
+	for (int i = 0; i < 2; ++i)
+		verify_adjoint(*ctx.opt.nl_problem, x, uniform_random_matrix(x.size(), 1, rng, -1.0, 1.0), 1e-5, 1e-4, material, i, SEED);
+}
+
 TEST_CASE("shape-pressure-nodes-2d", "[opt_gradient]")
 {
 	constexpr uint64_t SEED = BASE_SEED + 6;
@@ -467,7 +509,8 @@ TEST_CASE("damping-transient", EXPENSIVE_TEST_LABEL)
 	constexpr uint64_t SEED = BASE_SEED + 13;
 	constexpr int REPEAT = 3;
 	constexpr double TOL = 2.5e-6;
-	run_test1("damping-transient-opt.json", 1e-3, TOL, 1.0, 1.0, SEED, REPEAT);
+	// The derivative is about 4e-9, with a smaller step the error of the forward solve is larger than TOL.
+	run_test1("damping-transient-opt.json", 1e-1, TOL, 1.0, 1.0, SEED, REPEAT);
 }
 
 TEST_CASE("material-transient", "[opt_gradient]")
@@ -475,7 +518,22 @@ TEST_CASE("material-transient", "[opt_gradient]")
 	constexpr uint64_t SEED = BASE_SEED + 14;
 	constexpr int REPEAT = 3;
 	constexpr double TOL = 5.3e-6;
-	run_test1("material-transient-opt.json", 1e-5, TOL, 1e3, 1e3, SEED, REPEAT);
+	TestContext ctx{"material-transient-opt.json"};
+
+	// The derivative is small, so a small FD step, or the scene's grad_norm_tol
+	// of 3e-8, leaves enough of the forward-solve error to exceed TOL.
+	for (auto &varform : ctx.opt.varforms)
+		varform->get_args()["solver"]["nonlinear"]["grad_norm_tol"] = 1e-11;
+
+	Eigen::VectorXd x;
+	ctx.opt.initial_guess(x);
+
+	std::mt19937_64 rng(SEED);
+	for (int i = 0; i < REPEAT; ++i)
+	{
+		Eigen::MatrixXd velocity = uniform_random_matrix(x.size(), 1, rng, 1e3, 1e3);
+		verify_adjoint(*ctx.opt.nl_problem, x, velocity, 1e-2, TOL, "material-transient", i, SEED);
+	}
 }
 
 TEST_CASE("shape-transient-friction", "[opt_gradient]")

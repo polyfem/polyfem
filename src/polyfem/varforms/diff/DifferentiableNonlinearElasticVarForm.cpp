@@ -41,13 +41,10 @@ namespace polyfem::varform
 
 		json updated_args = args;
 		// Generated vertices already include physical scaling; do not reapply the input geometry transform or refinement.
-		updated_args["geometry"][0]["mesh"] = std::filesystem::absolute(path).string();
-		updated_args["geometry"][0]["unit"] = "";
-		updated_args["geometry"][0]["n_refs"] = 0;
-		updated_args["geometry"][0]["advanced"]["normalize_mesh"] = false;
-		updated_args["geometry"][0]["transformation"] = {
-			{"dimensions", nullptr}, {"scale", 1}, {"rotation", nullptr}, {"rotation_mode", "xyz"}, {"translation", json::array()}};
+		set_generated_mesh(updated_args["geometry"][0], path);
 		updated_args["contact"]["_dhat_was_explicit"] = contact_dhat_was_explicit_;
+		if (!configured_dhat_.is_null())
+			updated_args["contact"]["dhat"] = configured_dhat_;
 		const io::FileSystemIO generated_resources(resources_.host_directory());
 		auto updated_mesh = mesh::GeometryLoader(units, generated_resources).load_fem(updated_args["geometry"]);
 		const std::string formulation = primary_assembler_->name();
@@ -169,30 +166,22 @@ namespace polyfem::varform
 		return *mesh_;
 	}
 
+	void DifferentiableNonlinearElasticVarForm::clear_solve_data()
+	{
+		NonlinearElasticVarForm::clear_solve_data();
+		++revision_;
+	}
+
 	void DifferentiableNonlinearElasticVarForm::invalidate_after_geometry_update()
 	{
-		forms.clear();
-		solve_data_ = solver::SolveData();
-		macro_strain_constraint_ = assembler::MacroStrainValue();
-		displacement_gradient_.resize(0, 0);
-		elasticity_pressure_assembler = nullptr;
-		damping_assembler_ = nullptr;
-		damping_prev_assembler_ = nullptr;
-		rhs_assembler_ = nullptr;
+		clear_solve_data();
 		prepared_ = false;
 		output_sampler_initialized_ = false;
 	}
 
 	void DifferentiableNonlinearElasticVarForm::invalidate_after_parameter_update()
 	{
-		forms.clear();
-		solve_data_ = solver::SolveData();
-		macro_strain_constraint_ = assembler::MacroStrainValue();
-		displacement_gradient_.resize(0, 0);
-		elasticity_pressure_assembler = nullptr;
-		damping_assembler_ = nullptr;
-		damping_prev_assembler_ = nullptr;
-		rhs_assembler_ = nullptr;
+		clear_solve_data();
 		prepared_ = false;
 	}
 
@@ -204,8 +193,15 @@ namespace polyfem::varform
 		return NonlinearElasticVarForm::n_boundary_samples(discr_order, discr_orderq, geometry_discr_order);
 	}
 
+	void DifferentiableNonlinearElasticVarForm::set_friction_coefficient(const double coefficient)
+	{
+		is_friction_variable_ = true;
+		DifferentiableVarForm::set_friction_coefficient(coefficient);
+	}
+
 	// The differentiable path matches NonlinearElasticVarForm::init_forms except
-	// that it enables IPC shape derivatives when constructing the contact forms.
+	// that it enables IPC shape derivatives when constructing the contact forms,
+	// and keeps the friction form if its coefficient is a variable.
 	void DifferentiableNonlinearElasticVarForm::init_forms(
 		const json &args,
 		const int dim,
@@ -227,6 +223,7 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		check_material_mix(args);
 		if (primary_assembler_->name() == "JensenAMIPS" || primary_assembler_->name() == "JensenIsometric")
 			log_and_throw_error("The {} material is not supported in differentiable mode (no shape derivatives)", primary_assembler_->name());
 
@@ -276,14 +273,15 @@ namespace polyfem::varform
 			args["contact"]["adhesion"]["epsa"],
 			args["solver"]["contact"]["tangential_adhesion_iterations"],
 			macro_strain_constraint_,
-			args["contact"]["periodic"], periodic_collision_mesh_to_basis_,
+			args["contact"]["periodic"], periodic_collision_mesh_to_basis_, periodic_collision_mesh_cells_,
 			args["contact"]["friction_coefficient"],
 			args["contact"]["epsv"],
 			args["solver"]["contact"]["friction_iterations"],
 			args["solver"]["rayleigh_damping"],
 			args["solver"]["augmented_lagrangian"]["lumping"],
 			mesh_.get(), &boundary_.total_local_boundary,
-			args["boundary_conditions"]["periodic"], /*fe_space_id=*/-1);
+			args["boundary_conditions"]["periodic"], /*fe_space_id=*/-1,
+			/*always_create_friction_form=*/is_friction_variable_);
 
 		for (const auto &form : forms)
 			form->set_output_dir(output_path);
@@ -320,7 +318,9 @@ namespace polyfem::varform
 			logger().info("Lagging iteration 1:");
 		}
 
-		save_subsolve(0, step, solution);
+		// The start of a later step is the result of the last subsolve, which is already saved.
+		if (stats.solver_info.empty())
+			save_subsolve(0, step, solution);
 
 		solver::ALSolver al_solver(
 			solve_data_.al_form,
@@ -459,7 +459,11 @@ namespace polyfem::varform
 		}
 
 		if (energy_csv)
+		{
+			// The energies of lagged forms are not defined before their first update.
+			solve_data_.nl_problem->init_lagging(solution);
 			energy_csv->write(save_i, solution);
+		}
 		save_timestep(t0, 0, t0, dt, solution);
 		++save_i;
 
@@ -469,6 +473,7 @@ namespace polyfem::varform
 			const double remeshing_time = 0;
 			const double global_relaxation_time = 0;
 
+			integrator_has_solution_ = false;
 			{
 				POLYFEM_SCOPED_TIMER(forward_solve_time);
 				solve_tensor_nonlinear(t, solution, true);
@@ -485,9 +490,13 @@ namespace polyfem::varform
 				POLYFEM_SCOPED_TIMER("Update quantities");
 				if (solve_data_.time_integrator)
 					solve_data_.time_integrator->update_quantities(solution);
-				solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, solution);
+				integrator_has_solution_ = true;
 				solve_data_.update_dt();
-				solve_data_.update_barrier_stiffness(solution);
+				if (t < time_steps) // prepare the next step
+				{
+					solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, solution);
+					solve_data_.update_barrier_stiffness(solution);
+				}
 			}
 
 			logger().info("{}/{}  t={}", t, time_steps, t0 + dt * t);

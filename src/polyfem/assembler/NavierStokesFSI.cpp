@@ -47,7 +47,7 @@ namespace polyfem::assembler
 			return local_size(data, FSIData::Velocity) + local_size(data, FSIData::Pressure);
 		}
 
-		Eigen::RowVectorXd reference_gradient(
+		RowVectorNd reference_gradient(
 			const ElementAssemblyValues &vals, const int basis, const int q)
 		{
 			return vals.basis_values[basis].grad.row(q) * vals.jac_it[q];
@@ -55,10 +55,10 @@ namespace polyfem::assembler
 
 		struct ALEPoint
 		{
-			Eigen::MatrixXd F;
-			Eigen::MatrixXd F_inv;
+			MatrixNd F;
+			MatrixNd F_inv;
 			double J = 1;
-			Eigen::RowVectorXd point;
+			RowVectorNd point;
 		};
 
 		ALEPoint ale_point(const FSIData &data, const int q)
@@ -66,12 +66,12 @@ namespace polyfem::assembler
 			const auto &dvals = data.vals(FSIData::MeshDisplacement);
 			const int dim = components(data, FSIData::MeshDisplacement);
 			ALEPoint out;
-			out.F = Eigen::MatrixXd::Identity(dim, dim);
+			out.F = MatrixNd::Identity(dim, dim);
 			out.point = data.vals(FSIData::Velocity).val.row(q);
 
 			for (int a = 0; a < int(dvals.basis_values.size()); ++a)
 			{
-				const Eigen::RowVectorXd grad = reference_gradient(dvals, a, q);
+				const RowVectorNd grad = reference_gradient(dvals, a, q);
 				for (int c = 0; c < dim; ++c)
 				{
 					const double d = data.mesh_displacement()(a * dim + c);
@@ -85,35 +85,35 @@ namespace polyfem::assembler
 			return out;
 		}
 
-		Eigen::RowVectorXd spatial_gradient(
+		RowVectorNd spatial_gradient(
 			const FSIData &data, const int space, const int basis, const int q,
-			const Eigen::MatrixXd &F_inv)
+			const MatrixNd &F_inv)
 		{
 			return reference_gradient(data.vals(space), basis, q) * F_inv;
 		}
 
-		Eigen::VectorXd interpolate_vector(
+		VectorNd interpolate_vector(
 			const ElementAssemblyValues &vals,
 			const Eigen::VectorXd &coefficients,
 			const int dim,
 			const int q)
 		{
-			Eigen::VectorXd result = Eigen::VectorXd::Zero(dim);
+			VectorNd result = VectorNd::Zero(dim);
 			for (int a = 0; a < int(vals.basis_values.size()); ++a)
 				for (int c = 0; c < dim; ++c)
 					result(c) += vals.basis_values[a].val(q) * coefficients(a * dim + c);
 			return result;
 		}
 
-		Eigen::MatrixXd velocity_gradient(
-			const FSIData &data, const int q, const Eigen::MatrixXd &F_inv)
+		MatrixNd velocity_gradient(
+			const FSIData &data, const int q, const MatrixNd &F_inv)
 		{
 			const int dim = components(data, FSIData::Velocity);
 			const auto &vals = data.vals(FSIData::Velocity);
-			Eigen::MatrixXd result = Eigen::MatrixXd::Zero(dim, dim);
+			MatrixNd result = MatrixNd::Zero(dim, dim);
 			for (int a = 0; a < int(vals.basis_values.size()); ++a)
 			{
-				const Eigen::RowVectorXd grad = spatial_gradient(data, FSIData::Velocity, a, q, F_inv);
+				const RowVectorNd grad = spatial_gradient(data, FSIData::Velocity, a, q, F_inv);
 				for (int c = 0; c < dim; ++c)
 					result.row(c) += data.velocity()(a * dim + c) * grad;
 			}
@@ -133,11 +133,11 @@ namespace polyfem::assembler
 
 		template <typename Function>
 		double coordinate_derivative(
-			const Eigen::RowVectorXd &point, const int coordinate, Function function)
+			const RowVectorNd &point, const int coordinate, Function function)
 		{
 			const double h = 1e-7 * std::max(1.0, std::abs(point(coordinate)));
-			Eigen::RowVectorXd plus = point;
-			Eigen::RowVectorXd minus = point;
+			RowVectorNd plus = point;
+			RowVectorNd minus = point;
 			plus(coordinate) += h;
 			minus(coordinate) -= h;
 			return (function(plus) - function(minus)) / (2 * h);
@@ -226,10 +226,10 @@ namespace polyfem::assembler
 		for (int q = 0; q < data.da.size(); ++q)
 		{
 			const ALEPoint ale = ale_point(data, q);
-			const Eigen::VectorXd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
-			const Eigen::VectorXd mesh_velocity = interpolate_vector(
+			const VectorNd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
+			const VectorNd mesh_velocity = interpolate_vector(
 				data.vals(FSIData::MeshDisplacement), data.mesh_velocity, dim, q);
-			const Eigen::MatrixXd grad_velocity = velocity_gradient(data, q, ale.F_inv);
+			const MatrixNd grad_velocity = velocity_gradient(data, q, ale.F_inv);
 			const double viscosity = viscosity_(ale.point, data.t, vvals.element_id);
 			const double rho = density_(vvals.quadrature.points.row(q), ale.point, data.t, vvals.element_id);
 			const double weight = data.spatial_weight * ale.J * data.da(q);
@@ -237,12 +237,12 @@ namespace polyfem::assembler
 			for (int i = 0; i < int(vvals.basis_values.size()); ++i)
 			{
 				const double phi_i = vvals.basis_values[i].val(q);
-				const Eigen::RowVectorXd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
+				const RowVectorNd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
 				for (int m = 0; m < dim; ++m)
 				{
 					const double viscous = viscosity * grad_velocity.row(m).dot(grad_i);
 					const double convection = rho * (velocity - mesh_velocity).dot(grad_velocity.row(m)) * phi_i;
-					const double force = -rho * body_force(q, m) * phi_i;
+					const double force = rho * body_force(q, m) * phi_i;
 					residual(i * dim + m) += weight * (viscous + convection + force);
 				}
 			}
@@ -273,21 +273,21 @@ namespace polyfem::assembler
 
 				for (int q = 0; q < data.da.size(); ++q)
 				{
-					const Eigen::VectorXd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
-					const Eigen::VectorXd mesh_velocity = interpolate_vector(dvals, data.mesh_velocity, dim, q);
-					const Eigen::VectorXd relative_velocity = velocity - mesh_velocity;
-					const Eigen::MatrixXd grad_velocity = velocity_gradient(data, q, ale[q].F_inv);
+					const VectorNd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
+					const VectorNd mesh_velocity = interpolate_vector(dvals, data.mesh_velocity, dim, q);
+					const VectorNd relative_velocity = velocity - mesh_velocity;
+					const MatrixNd grad_velocity = velocity_gradient(data, q, ale[q].F_inv);
 					const double viscosity = viscosity_(ale[q].point, data.t, vvals.element_id);
 					const double rho = density_(vvals.quadrature.points.row(q), ale[q].point, data.t, vvals.element_id);
-					Eigen::VectorXd viscosity_gradient(dim), density_gradient(dim);
+					VectorNd viscosity_gradient(dim), density_gradient(dim);
 					for (int n = 0; n < dim; ++n)
 					{
 						viscosity_gradient(n) = coordinate_derivative(
 							ale[q].point, n,
-							[&](const Eigen::RowVectorXd &point) { return viscosity_(point, data.t, vvals.element_id); });
+							[&](const RowVectorNd &point) { return viscosity_(point, data.t, vvals.element_id); });
 						density_gradient(n) = coordinate_derivative(
 							ale[q].point, n,
-							[&](const Eigen::RowVectorXd &point) {
+							[&](const RowVectorNd &point) {
 								return density_(vvals.quadrature.points.row(q), point, data.t, vvals.element_id);
 							});
 					}
@@ -296,32 +296,32 @@ namespace polyfem::assembler
 					for (int i = 0; i < int(vvals.basis_values.size()); ++i)
 					{
 						const double phi_i = vvals.basis_values[i].val(q);
-						const Eigen::RowVectorXd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale[q].F_inv);
+						const RowVectorNd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale[q].F_inv);
 						for (int j = 0; j < int(dvals.basis_values.size()); ++j)
 						{
 							const double phi_j = dvals.basis_values[j].val(q);
-							const Eigen::RowVectorXd grad_j = spatial_gradient(data, FSIData::MeshDisplacement, j, q, ale[q].F_inv);
+							const RowVectorNd grad_j = spatial_gradient(data, FSIData::MeshDisplacement, j, q, ale[q].F_inv);
 							for (int n = 0; n < dim; ++n)
 							{
 								const double theta = grad_j(n);
-								const Eigen::VectorXd dmesh_velocity =
-									phi_j * data.dmesh_velocity_dmesh_displacement * Eigen::VectorXd::Unit(dim, n);
+								const VectorNd dmesh_velocity =
+									phi_j * data.dmesh_velocity_dmesh_displacement * VectorNd::Unit(dim, n);
 								const double dviscosity = phi_j * viscosity_gradient(n);
 								const double drho = phi_j * density_gradient(n);
 								for (int m = 0; m < dim; ++m)
 								{
-									const Eigen::RowVectorXd dgrad_velocity = -grad_velocity(m, n) * grad_j;
-									const Eigen::RowVectorXd dgrad_i = -grad_i(n) * grad_j;
+									const RowVectorNd dgrad_velocity = -grad_velocity(m, n) * grad_j;
+									const RowVectorNd dgrad_i = -grad_i(n) * grad_j;
 									const double viscous = viscosity * grad_velocity.row(m).dot(grad_i);
 									const double convection = rho * relative_velocity.dot(grad_velocity.row(m)) * phi_i;
-									const double force = -rho * body_force(q, m) * phi_i;
+									const double force = rho * body_force(q, m) * phi_i;
 									double derivative = theta * (viscous + convection + force);
 									derivative += dviscosity * grad_velocity.row(m).dot(grad_i)
 												  + viscosity * (dgrad_velocity.dot(grad_i) + grad_velocity.row(m).dot(dgrad_i));
 									derivative += drho * relative_velocity.dot(grad_velocity.row(m)) * phi_i
 												  + rho * (-dmesh_velocity.dot(grad_velocity.row(m)) + relative_velocity.dot(dgrad_velocity))
 														* phi_i;
-									derivative -= (drho * body_force(q, m)
+									derivative += (drho * body_force(q, m)
 												   + rho * phi_j * body_force_gradient[n](q, m))
 												  * phi_i;
 									jacobian(i * dim + m, j * dim + n) += weight * derivative;
@@ -340,10 +340,10 @@ namespace polyfem::assembler
 			for (int q = 0; q < data.da.size(); ++q)
 			{
 				const ALEPoint ale = ale_point(data, q);
-				const Eigen::VectorXd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
-				const Eigen::VectorXd mesh_velocity = interpolate_vector(
+				const VectorNd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
+				const VectorNd mesh_velocity = interpolate_vector(
 					data.vals(FSIData::MeshDisplacement), data.mesh_velocity, dim, q);
-				const Eigen::MatrixXd grad_velocity = velocity_gradient(data, q, ale.F_inv);
+				const MatrixNd grad_velocity = velocity_gradient(data, q, ale.F_inv);
 				const double viscosity = viscosity_(ale.point, data.t, vvals.element_id);
 				const double rho = density_(vvals.quadrature.points.row(q), ale.point, data.t, vvals.element_id);
 				const double weight = data.spatial_weight * ale.J * data.da(q);
@@ -351,11 +351,11 @@ namespace polyfem::assembler
 				for (int i = 0; i < int(vvals.basis_values.size()); ++i)
 				{
 					const double phi_i = vvals.basis_values[i].val(q);
-					const Eigen::RowVectorXd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
+					const RowVectorNd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
 					for (int j = 0; j < int(vvals.basis_values.size()); ++j)
 					{
 						const double phi_j = vvals.basis_values[j].val(q);
-						const Eigen::RowVectorXd grad_j = spatial_gradient(data, FSIData::Velocity, j, q, ale.F_inv);
+						const RowVectorNd grad_j = spatial_gradient(data, FSIData::Velocity, j, q, ale.F_inv);
 						for (int m = 0; m < dim; ++m)
 							for (int n = 0; n < dim; ++n)
 							{
@@ -397,13 +397,13 @@ namespace polyfem::assembler
 		for (int q = 0; q < data.da.size(); ++q)
 		{
 			const ALEPoint ale = ale_point(data, q);
-			const Eigen::MatrixXd grad_velocity = velocity_gradient(data, q, ale.F_inv);
+			const MatrixNd grad_velocity = velocity_gradient(data, q, ale.F_inv);
 			const double pressure = interpolate_scalar(pvals, data.pressure(), q);
 			const double weight = data.spatial_weight * ale.J * data.da(q);
 
 			for (int i = 0; i < int(vvals.basis_values.size()); ++i)
 			{
-				const Eigen::RowVectorXd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
+				const RowVectorNd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
 				for (int m = 0; m < dim; ++m)
 					residual(i * dim + m) -= weight * pressure * grad_i(m);
 			}
@@ -430,12 +430,12 @@ namespace polyfem::assembler
 				for (int q = 0; q < data.da.size(); ++q)
 				{
 					const ALEPoint ale = ale_point(data, q);
-					const Eigen::MatrixXd grad_velocity = velocity_gradient(data, q, ale.F_inv);
+					const MatrixNd grad_velocity = velocity_gradient(data, q, ale.F_inv);
 					const double pressure = interpolate_scalar(pvals, data.pressure(), q);
 					const double weight = data.spatial_weight * ale.J * data.da(q);
 					for (int j = 0; j < int(dvals.basis_values.size()); ++j)
 					{
-						const Eigen::RowVectorXd grad_j = spatial_gradient(data, FSIData::MeshDisplacement, j, q, ale.F_inv);
+						const RowVectorNd grad_j = spatial_gradient(data, FSIData::MeshDisplacement, j, q, ale.F_inv);
 						for (int n = 0; n < dim; ++n)
 						{
 							const double theta = grad_j(n);
@@ -443,8 +443,8 @@ namespace polyfem::assembler
 							{
 								for (int i = 0; i < int(vvals.basis_values.size()); ++i)
 								{
-									const Eigen::RowVectorXd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
-									const Eigen::RowVectorXd dgrad_i = -grad_i(n) * grad_j;
+									const RowVectorNd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
+									const RowVectorNd dgrad_i = -grad_i(n) * grad_j;
 									for (int m = 0; m < dim; ++m)
 										jacobian(i * dim + m, j * dim + n) -= weight * pressure * (theta * grad_i(m) + dgrad_i(m));
 								}
@@ -476,7 +476,7 @@ namespace polyfem::assembler
 				const double weight = data.spatial_weight * ale.J * data.da(q);
 				for (int i = 0; i < int(vvals.basis_values.size()); ++i)
 				{
-					const Eigen::RowVectorXd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
+					const RowVectorNd grad_i = spatial_gradient(data, FSIData::Velocity, i, q, ale.F_inv);
 					for (int j = 0; j < int(pvals.basis_values.size()); ++j)
 						for (int m = 0; m < dim; ++m)
 						{
@@ -531,8 +531,8 @@ namespace polyfem::assembler
 		for (int q = 0; q < data.da.size(); ++q)
 		{
 			const ALEPoint ale = ale_point(data, q);
-			const Eigen::VectorXd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
-			const Eigen::VectorXd velocity_tilde = interpolate_vector(vvals, data.velocity_tilde, dim, q);
+			const VectorNd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
+			const VectorNd velocity_tilde = interpolate_vector(vvals, data.velocity_tilde, dim, q);
 			const double rho = density_(vvals.quadrature.points.row(q), ale.point, data.t, vvals.element_id);
 			const double weight = rho * ale.J * data.da(q);
 			for (int i = 0; i < int(vvals.basis_values.size()); ++i)
@@ -559,14 +559,14 @@ namespace polyfem::assembler
 				for (int q = 0; q < data.da.size(); ++q)
 				{
 					const ALEPoint ale = ale_point(data, q);
-					const Eigen::VectorXd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
-					const Eigen::VectorXd velocity_tilde = interpolate_vector(vvals, data.velocity_tilde, dim, q);
+					const VectorNd velocity = interpolate_vector(vvals, data.velocity(), dim, q);
+					const VectorNd velocity_tilde = interpolate_vector(vvals, data.velocity_tilde, dim, q);
 					const double rho = density_(vvals.quadrature.points.row(q), ale.point, data.t, vvals.element_id);
-					Eigen::VectorXd density_gradient(dim);
+					VectorNd density_gradient(dim);
 					for (int n = 0; n < dim; ++n)
 						density_gradient(n) = coordinate_derivative(
 							ale.point, n,
-							[&](const Eigen::RowVectorXd &point) {
+							[&](const RowVectorNd &point) {
 								return density_(vvals.quadrature.points.row(q), point, data.t, vvals.element_id);
 							});
 					const double weight = ale.J * data.da(q);
@@ -574,7 +574,7 @@ namespace polyfem::assembler
 						for (int j = 0; j < int(dvals.basis_values.size()); ++j)
 						{
 							const double phi_j = dvals.basis_values[j].val(q);
-							const Eigen::RowVectorXd grad_j = spatial_gradient(data, FSIData::MeshDisplacement, j, q, ale.F_inv);
+							const RowVectorNd grad_j = spatial_gradient(data, FSIData::MeshDisplacement, j, q, ale.F_inv);
 							for (int m = 0; m < dim; ++m)
 								for (int n = 0; n < dim; ++n)
 									jacobian(i * dim + m, j * dim + n) +=

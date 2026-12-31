@@ -37,7 +37,4 @@ namespace polyfem::io
 	bool write_matrix_binary(const std::string &path, const Mat &mat);
 
 	bool write_sparse_matrix_csv(const std::string &path, const Eigen::SparseMatrix<double> &mat);
-
-	template <typename T>
-	bool import_matrix(const std::string &path, const json &import, Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> &mat);
 } // namespace polyfem::io

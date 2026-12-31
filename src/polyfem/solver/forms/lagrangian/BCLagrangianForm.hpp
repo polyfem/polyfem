@@ -29,7 +29,7 @@ namespace polyfem::solver
 		/// @param ndof Number of degrees of freedom
 		/// @param boundary_nodes DoFs that are part of the Dirichlet boundary
 		/// @param local_boundary
-		/// @param local_neumann_boundary
+		/// @param local_neumann_boundary Not used, the constraints have no loads
 		/// @param n_boundary_samples
 		/// @param mass Mass matrix
 		/// @param rhs_assembler Right hand side assembler
@@ -98,7 +98,6 @@ namespace polyfem::solver
 	private:
 		const std::vector<int> &boundary_nodes_;
 		const std::vector<mesh::LocalBoundary> *local_boundary_;
-		const std::vector<mesh::LocalBoundary> *local_neumann_boundary_;
 		const QuadratureOrders n_boundary_samples_;
 		const int n_dofs_;
 		Eigen::VectorXi constraints_;     ///< Constraints

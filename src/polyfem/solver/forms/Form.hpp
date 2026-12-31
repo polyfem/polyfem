@@ -76,9 +76,9 @@ namespace polyfem::solver
 		virtual void line_search_end() {}
 
 		/// @brief Update fields after a step in the optimization
-		/// @param iter_num Optimization iteration number
-		/// @param x Current solution
-		/// @param data Data containing info about the current iteration
+		/// @param data Iteration number, information of the solver, and current solution.
+		/// Do not use data.grad: problems that eliminate or tile variables map it like a solution,
+		/// so in general it is not the gradient in the variables of this form.
 		virtual void post_step(const polysolve::nonlinear::PostStepData &data) {}
 
 		/// @brief Update cached fields upon a change in the solution
@@ -130,6 +130,9 @@ namespace polyfem::solver
 		/// @brief Set the form's multiplicative constant weight
 		/// @param weight New weight to use
 		void set_weight(const double weight) { weight_ = weight; }
+
+		/// @brief Get the weight given to set_weight, without the factors that weight() of some forms adds (e.g., the barrier stiffness)
+		double base_weight() const { return weight_; }
 
 		// NOTE: The following functions are really specific to the different form and should be implemented in the derived class.
 

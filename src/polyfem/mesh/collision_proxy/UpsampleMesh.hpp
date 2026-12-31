@@ -14,13 +14,13 @@ namespace polyfem::mesh
 	/// @param[in] F Input faces
 	/// @param[out] V_out Output vertices (duplicate vertices removed)
 	/// @param[out] F_out Output faces (updated to use V_out)
-	/// @param[in] epsilon Tolerance for duplicate vertices
+	/// @param[in] epsilon Largest distance of duplicate vertices, relative to the diagonal of the bounding box
 	void stitch_mesh(
 		const Eigen::MatrixXd &V,
 		const Eigen::MatrixXi &F,
 		Eigen::MatrixXd &V_out,
 		Eigen::MatrixXi &F_out,
-		const double epsilon = 1e-5);
+		const double epsilon = 1e-8);
 
 	/// @brief Stitch a triangle mesh (V, F) together by removing duplicate vertices
 	///
@@ -32,7 +32,7 @@ namespace polyfem::mesh
 	/// @param[out] V_out Output vertices (duplicate vertices removed)
 	/// @param[out] F_out Output faces (updated to use V_out)
 	/// @param[out] W_out Output weights (updated to use V_out)
-	/// @param[in] epsilon Tolerance for duplicate vertices
+	/// @param[in] epsilon Largest distance of duplicate vertices, relative to the diagonal of the bounding box
 	void stitch_mesh(
 		const Eigen::MatrixXd &V,
 		const Eigen::MatrixXi &F,
@@ -40,7 +40,7 @@ namespace polyfem::mesh
 		Eigen::MatrixXd &V_out,
 		Eigen::MatrixXi &F_out,
 		std::vector<Eigen::Triplet<double>> &W_out,
-		const double epsilon = 1e-5);
+		const double epsilon = 1e-8);
 
 	/// @brief Compute the maximum edge length of a triangle mesh (V, F)
 	/// @param V vertices
@@ -50,7 +50,7 @@ namespace polyfem::mesh
 	// Regular tessellation
 
 	/// @brief Compute the barycentric coordinates of a regular grid of triangles
-	/// @param[in] n Number of triangles along each edge
+	/// @param[in] n Number of vertices along each edge
 	/// @param[out] V Vertices of the regular grid
 	/// @param[out] F Faces of the regular grid
 	void regular_grid_triangle_barycentric_coordinates(

@@ -144,7 +144,7 @@
             "id",
             "rho"
         ],
-        "doc": "Material Parameters including ID, for Mooney-Rivlin"
+        "doc": "Mooney-Rivlin material $c_1 (J^{-2/3} \\mathrm{tr}(C) - 3) + c_2 (J^{-4/3} I_2 - 3) + k/2 \\log^2 J$ with $C = F^T F$, $I_2 = (\\mathrm{tr}(C)^2 - \\mathrm{tr}(C^2)) / 2$. In 2D it is plane strain: $F$ is extended by $F_{33} = 1$."
     },
     {
         "pointer": "/",
@@ -161,7 +161,7 @@
             "id",
             "rho"
         ],
-        "doc": "Material Parameters including ID, for Mooney-Rivlin"
+        "doc": "Mooney-Rivlin material with three parameters $c_1 (\\bar I_1 - 3) + c_2 (\\bar I_2 - 3) + c_3 (\\bar I_1 - 3) (\\bar I_2 - 3) + d_1 (J - 1)^2$ with $\\bar I_1 = J^{-2/3} \\mathrm{tr}(C)$, $\\bar I_2 = J^{-4/3} I_2$. In 2D it is plane strain: $F$ is extended by $F_{33} = 1$."
     },
     {
         "pointer": "/",
@@ -178,7 +178,7 @@
             "id",
             "rho"
         ],
-        "doc": "Material Parameters including ID, for Mooney-Rivlin"
+        "doc": "As MooneyRivlin3Param, but with the volumetric term $d_1 \\log^2 J$ and with generated derivatives. In 2D it is plane strain: $F$ is extended by $F_{33} = 1$."
     },
     {
         "pointer": "/",
@@ -194,7 +194,7 @@
             "id",
             "rho"
         ],
-        "doc": "Material Parameters including ID, for [Ogden](https://en.wikipedia.org/wiki/Ogden_hyperelastic_model)."
+        "doc": "[Ogden](https://en.wikipedia.org/wiki/Ogden_hyperelastic_model) material $\\sum_i 2 \\mu_i / \\alpha_i^2 (\\sum_j \\bar\\lambda_j^{\\alpha_i} - d) + \\sum_i (J - 1)^{2 i} / D_i$ with the principal stretches $\\bar\\lambda_j = J^{-1/d} \\lambda_j$, $d$ is the dimension. alphas, mus and Ds have the same number of entries, also in all bodies."
     },
     {
         "pointer": "/",
@@ -210,7 +210,7 @@
             "id",
             "rho"
         ],
-        "doc": "Material Parameters including ID, for [Ogden](https://en.wikipedia.org/wiki/Ogden_hyperelastic_model)."
+        "doc": "[Ogden](https://en.wikipedia.org/wiki/Ogden_hyperelastic_model) material $\\sum_i c_i / m_i^2 (\\sum_j \\bar\\lambda_j^{m_i} - d) + k/2 \\log^2 J$ with the principal stretches $\\bar\\lambda_j = J^{-1/d} \\lambda_j$, $d$ is the dimension. c and m have the same number of entries, also in all bodies."
     },
     {
         "pointer": "/",
@@ -240,7 +240,9 @@
         ],
         "optional": [
             "id",
-            "rho"
+            "rho",
+            "phi",
+            "psi"
         ],
         "doc": "Material Parameters including ID, Lamé first ($\\lambda$), Lamé second ($\\mu$), density ($\\rho$)"
     },
@@ -258,7 +260,7 @@
             "rho",
             "fiber_direction"
         ],
-        "doc": "Material Parameters including ID, E, nu, density ($\\rho$)"
+        "doc": "Linear elasticity with a general stiffness. E, nu or elasticity_tensor give the stiffness in the material axes, fiber_direction rotates it. Every body can have its own values, and all of them can depend on position and time."
     },
     {
         "pointer": "/",
@@ -273,7 +275,7 @@
             "rho",
             "fiber_direction"
         ],
-        "doc": "Material Parameters including ID, E, nu, density ($\\rho$)"
+        "doc": "Linear elasticity with a general stiffness. E, nu or elasticity_tensor give the stiffness in the material axes, fiber_direction rotates it. Every body can have its own values, and all of them can depend on position and time."
     },
     {
         "pointer": "/",
@@ -291,7 +293,7 @@
             "fiber_direction",
             "psi"
         ],
-        "doc": "Material Parameters including ID, E, nu, density ($\\rho$)"
+        "doc": "Saint Venant-Kirchhoff material, the general stiffness acts on the Green strain. E, nu or elasticity_tensor give the stiffness in the material axes, fiber_direction rotates it. Every body can have its own values, and all of them can depend on position and time."
     },
     {
         "pointer": "/",
@@ -308,7 +310,7 @@
             "fiber_direction",
             "psi"
         ],
-        "doc": "Material Parameters including ID, E, nu, density ($\\rho$)"
+        "doc": "Saint Venant-Kirchhoff material, the general stiffness acts on the Green strain. E, nu or elasticity_tensor give the stiffness in the material axes, fiber_direction rotates it. Every body can have its own values, and all of them can depend on position and time."
     },
     {
         "pointer": "/",
@@ -322,7 +324,7 @@
             "models",
             "rho"
         ],
-        "doc": "Model that is a sum of other models"
+        "doc": "Sum of the materials in models. Every body needs the same list of model types, and a MaterialSum cannot be one of them."
     },
     {
         "pointer": "/",
@@ -372,7 +374,7 @@
             "rho",
             "fiber_direction"
         ],
-        "doc": "Material Parameters"
+        "doc": "Fiber term $k_1 / (2 k_2) (e^{k_2 (\\bar I_4 - 1)^2} - 1)$ of the Holzapfel-Gasser-Ogden model, with the squared stretch $\\bar I_4 = J^{-2/d} |F a|^2$ along fiber_direction $a$, $d$ is the dimension. fiber_direction is required. The energy is 0 for a shortened fiber ($\\bar I_4 < 1$), and $k_1 / 2 (\\bar I_4 - 1)^2$ if $k_2 = 0$."
     },
     {
         "pointer": "/",
@@ -406,7 +408,7 @@
             "Tmax",
             "fiber_direction"
         ],
-        "doc": "Material Parameters"
+        "doc": "Active stress along fiber_direction $a$, with the energy $-t / 2 \\, (\\bar I_4 - 1)$, $t = \\mathrm{Tmax} \\cdot \\mathrm{activation}$ and $\\bar I_4 = J^{-2/d} |F a|^2$; activation is clamped to [0, 1]. Sign convention: a positive Tmax pushes, so an activated body gets longer along the fiber, and a negative Tmax pulls, so it gets shorter. Use a negative Tmax for a contracting muscle."
     },
     {
         "pointer": "/",
@@ -501,19 +503,19 @@
     {
         "pointer": "/elasticity_tensor",
         "type": "list",
-        "doc": "Symmetric elasticity tensor"
+        "doc": "Stiffness in the material axes. 3D: the 21 entries of the upper triangle by rows, in the order xx, yy, zz, yz, xz, xy; or the 9 constants Ex, Ey, Ez, nuXY, nuXZ, nuYZ, muYZ, muZX, muXY of an orthotropic material; or the 5 constants Et, Ea, nu_t, nu_a, Ga of a transversely isotropic one, whose symmetry axis is the third one. 2D: the 6 entries of the upper triangle by rows, in the order xx, yy, xy; or the 4 constants Ex, Ey, nuXY, muXY of an orthotropic material in plane stress. The shear strains are the engineering ones (twice the tensor component), so the shear entries are the shear moduli."
     },
     {
         "pointer": "/elasticity_tensor/*",
         "type": "include",
         "spec_file": "value0.json",
-        "doc": "Entries of elasticity tensor",
+        "doc": "Entry of the elasticity tensor",
         "default": 0
     },
     {
         "pointer": "/fiber_direction",
         "type": "list",
-        "doc": "Fiber direction",
+        "doc": "For the fiber materials the direction of the fibers [x, y, z] (normalized on load), or their structure tensor given by rows. HookeLinearElasticity and SaintVenant need a rotation matrix given by rows (2x2 or 3x3): its columns are the material axes.",
         "default": []
     },
     {
@@ -578,21 +580,21 @@
         "pointer": "/phi",
         "type": "include",
         "spec_file": "value0.json",
-        "doc": "Damping parameter 1",
+        "doc": "Volumetric viscosity of the damping, whose dissipation potential is $\\psi |\\dot E|^2 + \\phi / 2 \\, \\mathrm{tr}(\\dot E)^2$ with the Green strain $E$; phi or psi can be 0. Used in nonlinear transient simulations.",
         "default": 0
     },
     {
         "pointer": "/psi",
         "type": "include",
         "spec_file": "value0.json",
-        "doc": "Damping parameter 2",
+        "doc": "Shear viscosity of the damping, see phi",
         "default": 0
     },
     {
         "pointer": "/k",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Scaling for Helmholtz/Bulk modulus for Ogden"
+        "doc": "Bulk modulus of MooneyRivlin and IncompressibleOgden, factor of VolumePenalty and Helmholtz"
     },
     {
         "pointer": "/JBarrierThreshold",
@@ -604,13 +606,13 @@
         "pointer": "/mu",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "First Lamé parameters"
+        "doc": "Second Lamé parameter (shear modulus)"
     },
     {
         "pointer": "/lambda",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Second Lamé parameter"
+        "doc": "First Lamé parameter"
     },
     {
         "pointer": "/c1",
@@ -640,13 +642,13 @@
         "pointer": "/k1",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "First Parameter for HGOFiber"
+        "doc": "Stiffness of the fibers of HGOFiber and HGODispersion"
     },
     {
         "pointer": "/k2",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Second Parameter for HGOFiber"
+        "doc": "Exponent of the stiffening of the fibers of HGOFiber and HGODispersion, without unit"
     },
     {
         "pointer": "/kappa",
@@ -662,20 +664,30 @@
         "doc": "Logistic switch smoothness k_X for HGODispersion"
     },
     {
+        "pointer": "/k_chi",
+        "type": "include",
+        "spec_file": "value.json"
+    },
+    {
         "pointer": "/alphas",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Ogden alpha"
+        "doc": "Exponent of UnconstrainedOgden"
+    },
+    {
+        "pointer": "/alphas",
+        "type": "list",
+        "doc": "Exponents of UnconstrainedOgden"
     },
     {
         "pointer": "/mus",
         "type": "list",
-        "doc": "Ogden mu"
+        "doc": "Shear parameters of UnconstrainedOgden, with the unit of a stress"
     },
     {
         "pointer": "/Ds",
         "type": "list",
-        "doc": "Ogden D"
+        "doc": "Volumetric parameters of UnconstrainedOgden, with the unit 1 / stress: the energy is $(J - 1)^{2 i} / D_i$"
     },
     {
         "pointer": "/alphas/*",
@@ -730,13 +742,13 @@
         "pointer": "/activation",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Activation parameter for ActiveFiber"
+        "doc": "Activation of ActiveFiber, clamped to [0, 1] and multiplied by Tmax"
     },
     {
         "pointer": "/Tmax",
         "type": "include",
         "spec_file": "value1.json",
-        "doc": "Maximum tension for ActiveFiber",
+        "doc": "Active stress of ActiveFiber at activation 1. A positive value pushes along the fiber, a negative value pulls",
         "default": 1
     },
     {

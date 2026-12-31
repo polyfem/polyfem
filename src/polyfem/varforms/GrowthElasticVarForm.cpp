@@ -8,6 +8,7 @@
 #include <polyfem/assembler/MatParams.hpp>
 
 #include <polyfem/autogen/auto_p_bases.hpp>
+#include <polyfem/autogen/auto_pyramid_bases.hpp>
 #include <polyfem/autogen/auto_q_bases.hpp>
 #include <polyfem/autogen/prism_bases.hpp>
 
@@ -31,6 +32,8 @@
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
 
+#include <polyfem/varforms/VarFormUtils.hpp>
+
 #include <igl/Timer.h>
 
 #include <polysolve/linear/Solver.hpp>
@@ -48,43 +51,6 @@ namespace polyfem::varform
 {
 	namespace
 	{
-		json first_material(const json &materials)
-		{
-			return materials.is_array() ? materials.front() : materials;
-		}
-
-		void disable_newton_psd_projection(json &solver_params)
-		{
-			const auto disable_for_newton = [](json &params) {
-				if (!params.contains("Newton") || params["Newton"].is_null())
-					params["Newton"] = json::object();
-				params["Newton"]["use_psd_projection"] = false;
-			};
-
-			if (solver_params.contains("solver") && solver_params["solver"].is_array())
-			{
-				for (json &strategy : solver_params["solver"])
-				{
-					const std::string type = strategy.value("type", "");
-					if (type == "Newton" || type == "SparseNewton" || type == "sparse_newton"
-						|| type == "DenseNewton" || type == "dense_newton")
-						disable_for_newton(strategy);
-				}
-			}
-			else
-			{
-				disable_for_newton(solver_params);
-			}
-		}
-
-		json solver_params_for_residual_mode(const json &solver_params, const bool is_residual)
-		{
-			json params = solver_params;
-			if (is_residual)
-				disable_newton_psd_projection(params);
-			return params;
-		}
-
 		void assert_same_space_ids(
 			const json &materials,
 			const int displacement_space_id,
@@ -123,39 +89,13 @@ namespace polyfem::varform
 			std::string formulation;
 			for (const json &material : utils::json_as_array(materials))
 			{
-				const json elastic_material = elastic_material_from_growth_material(material);
-				const std::string type = elastic_material["type"];
-				if (formulation.empty())
-					formulation = type;
-				else if (formulation != type)
-					formulation = "MultiModels";
+				const std::string type = elastic_material_from_growth_material(material)["type"];
+				if (type != "MaterialSum")
+					log_and_throw_error("GrowthElasticity requires elastic_material of type 'MaterialSum', got '{}'.", type);
+				formulation = type;
 			}
 
 			return formulation;
-		}
-
-		StiffnessMatrix block_diag(const StiffnessMatrix &a, const StiffnessMatrix &b)
-		{
-			std::vector<Eigen::Triplet<double>> entries;
-			entries.reserve(a.nonZeros() + b.nonZeros());
-
-			for (int k = 0; k < a.outerSize(); ++k)
-				for (StiffnessMatrix::InnerIterator it(a, k); it; ++it)
-					entries.emplace_back(it.row(), it.col(), it.value());
-
-			for (int k = 0; k < b.outerSize(); ++k)
-				for (StiffnessMatrix::InnerIterator it(b, k); it; ++it)
-					entries.emplace_back(a.rows() + it.row(), a.cols() + it.col(), it.value());
-
-			StiffnessMatrix out(a.rows() + b.rows(), a.cols() + b.cols());
-			out.setFromTriplets(entries.begin(), entries.end());
-			out.makeCompressed();
-			return out;
-		}
-
-		StiffnessMatrix identity_mass(const int size)
-		{
-			return utils::sparse_identity(size, size);
 		}
 	} // namespace
 
@@ -206,7 +146,7 @@ namespace polyfem::varform
 	void GrowthElasticVarForm::read_growth_law(const json &args)
 	{
 		growth_law_ = GrowthLawSettings{};
-		const json material = first_material(args["materials"]);
+		const json material = internal::first_material(args["materials"]);
 		if (!material.contains("growth_law") || material["growth_law"].is_null())
 			return;
 
@@ -391,8 +331,8 @@ namespace polyfem::varform
 		growth_problem_->set_parameters(bc, resources_);
 		problem->set_parameters(args["initial_conditions"], resources_);
 		growth_problem_->set_parameters(args["initial_conditions"], resources_);
+		// The reference solution is the displacement, the growth field has none.
 		problem->set_parameters(args["output"], resources_);
-		growth_problem_->set_parameters(args["output"], resources_);
 
 		problem->set_units(*primary_assembler_, units);
 		growth_problem_->set_units(*growth_assembler_, units);
@@ -406,7 +346,7 @@ namespace polyfem::varform
 
 	void GrowthElasticVarForm::read_material_space_ids(const json &args)
 	{
-		const json material = first_material(args.at("materials"));
+		const json material = internal::first_material(args.at("materials"));
 		displacement_space_id_ = material.at("displacement_space_id").get<int>();
 		growth_space_id_ = material.at("growth_space_id").get<int>();
 		if (displacement_space_id_ == growth_space_id_)
@@ -492,7 +432,6 @@ namespace polyfem::varform
 				mesh,
 				args["space"]["advanced"]["B"],
 				args["space"]["advanced"]["h1_formula"],
-				args["space"]["discr_order"],
 				args["space"]["advanced"]["discr_order_max"],
 				stats,
 				displacement_orders);
@@ -522,11 +461,15 @@ namespace polyfem::varform
 
 		const int n_fe_bases = space_.n_bases;
 		space_.n_bases += obstacle.n_vertices();
+		space_.n_obstacle_nodes = obstacle.n_vertices();
 
-		logger().info("Building collision mesh...");
-		build_collision_mesh(mesh, args);
-		preprocess_contact_parameters();
-		logger().info("Done!");
+		if (is_contact_enabled())
+		{
+			logger().info("Building collision mesh...");
+			build_collision_mesh(mesh, args);
+			preprocess_contact_parameters();
+			logger().info("Done!");
+		}
 
 		for (int i = n_fe_bases; i < space_.n_bases; ++i)
 		{
@@ -798,7 +741,7 @@ namespace polyfem::varform
 		timer.start();
 		logger().info("Assembling mass mat...");
 
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density(), has_inertia()), mass_, true);
 		pure_mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
 		growth_mass_assembler_->assemble(mesh.is_volume(), growth_space_.n_bases, growth_space_.basis_list(), growth_space_.geometry_basis_list(), growth_mass_ass_vals_cache_, 0, growth_mass_, true);
 
@@ -818,9 +761,9 @@ namespace polyfem::varform
 
 		// Static problem: the stacked lumped mass only feeds the nonlinear
 		// problem's scaling. Identity on the growth block (no physical mass).
-		stacked_lumped_mass_ = block_diag(
-			pure_mass_.size() > 0 ? pure_mass_ : identity_mass(displacement_ndof()),
-			identity_mass(growth_ndof()));
+		stacked_lumped_mass_ = internal::block_diag(
+			pure_mass_.size() > 0 ? pure_mass_ : internal::identity_mass(displacement_ndof()),
+			internal::identity_mass(growth_ndof()));
 
 		timer.stop();
 		timings.assembling_mass_mat_time = timer.getElapsedTime();
@@ -1069,10 +1012,10 @@ namespace polyfem::varform
 		assert(solve_data_.nl_problem != nullptr && "Growth forms must initialize the nonlinear problem before solving");
 		solver::NLProblem &nl_problem = *solve_data_.nl_problem;
 
-		json nonlinear_params = solver_params_for_residual_mode(args["solver"]["nonlinear"], nl_problem.is_residual());
+		json nonlinear_params = internal::solver_params_for_residual_mode(args["solver"]["nonlinear"], nl_problem.is_residual());
 		if (grad_tol_factor != 1.0 && nonlinear_params.contains("grad_norm_tol"))
 			nonlinear_params["grad_norm_tol"] = nonlinear_params["grad_norm_tol"].get<double>() * grad_tol_factor;
-		json al_nonlinear_params = solver_params_for_residual_mode(args["solver"]["augmented_lagrangian"]["nonlinear"], nl_problem.is_residual());
+		json al_nonlinear_params = internal::solver_params_for_residual_mode(args["solver"]["augmented_lagrangian"]["nonlinear"], nl_problem.is_residual());
 		// The AL subsolves run on the AL settings (as in the plain elastic VarForm);
 		// the main Newton residual tolerance is carried over when it is looser, since
 		// the penalty phase is where the gradient is largest (absolute test).
@@ -1084,11 +1027,6 @@ namespace polyfem::varform
 				al_nonlinear_params["Newton"]["residual_tolerance"] = main_tol;
 		}
 
-		std::shared_ptr<polysolve::nonlinear::Solver> nl_solver =
-			polysolve::nonlinear::Solver::create(
-				nonlinear_params, args["solver"]["linear"],
-				units.characteristic_length(), logger());
-
 		if (nl_problem.uses_lagging())
 			nl_problem.init_lagging(solution);
 
@@ -1097,44 +1035,37 @@ namespace polyfem::varform
 			solve_data_.update_barrier_stiffness(displacement);
 		};
 
-		if (!solve_data_.al_form.empty())
-		{
-			solver::ALSolver al_solver(
-				solve_data_.al_form,
-				args["solver"]["augmented_lagrangian"]["initial_weight"],
-				args["solver"]["augmented_lagrangian"]["scaling"],
-				args["solver"]["augmented_lagrangian"]["max_weight"],
-				args["solver"]["augmented_lagrangian"]["eta"],
-				update_displacement_barrier_stiffness);
+		solver::ALSolver al_solver(
+			solve_data_.al_form,
+			args["solver"]["augmented_lagrangian"]["initial_weight"],
+			args["solver"]["augmented_lagrangian"]["scaling"],
+			args["solver"]["augmented_lagrangian"]["max_weight"],
+			args["solver"]["augmented_lagrangian"]["eta"],
+			update_displacement_barrier_stiffness);
 
-			al_solver.post_subsolve = [&](const double al_weight) {
-				stats.solver_info.push_back(
-					{{"type", al_weight > 0 ? "al" : "rc"},
-					 {"t", step},
-					 {"info", al_solver.last_solver_info()}});
-				if (al_weight > 0)
-					stats.solver_info.back()["weight"] = al_weight;
-				save_subsolve(stats.solver_info.size(), step, solution);
-			};
+		al_solver.post_subsolve = [&](const double al_weight) {
+			stats.solver_info.push_back(
+				{{"type", al_weight > 0 ? "al" : "rc"},
+				 {"t", step},
+				 {"info", al_solver.last_solver_info()}});
+			if (al_weight > 0)
+				stats.solver_info.back()["weight"] = al_weight;
+			if (al_solver.lagging_iteration() > 0)
+				stats.solver_info.back()["lag_i"] = al_solver.lagging_iteration();
+			save_subsolve(stats.solver_info.size(), step, solution);
+		};
 
-			al_solver.solve_al(
-				nl_problem, solution, al_nonlinear_params,
-				args["solver"]["linear"], units.characteristic_length());
-			al_solver.solve_reduced(
-				nl_problem, solution, nonlinear_params,
-				args["solver"]["linear"], units.characteristic_length(), nl_solver);
-			return;
-		}
+		al_solver.solve_al(
+			nl_problem, solution, al_nonlinear_params,
+			args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_reduced(
+			nl_problem, solution, nonlinear_params,
+			args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_lagging(
+			nl_problem, solution, nonlinear_params,
+			args["solver"]["linear"], units.characteristic_length(), lagging_tolerance());
 
-		Eigen::VectorXd x = solution;
-		nl_problem.init(x);
-		update_displacement_barrier_stiffness(x);
-		nl_problem.normalize_forms();
-		nl_solver->minimize(nl_problem, x);
-		nl_problem.finish();
-		solution = x;
-		stats.solver_info.push_back({{"type", "rc"}, {"t", step}, {"info", nl_solver->info()}});
-		save_subsolve(stats.solver_info.size(), step, solution);
+		report_flipped_elements(solution.topRows(displacement_ndof()));
 	}
 
 	void GrowthElasticVarForm::solve_problem(
@@ -1170,6 +1101,8 @@ namespace polyfem::varform
 			if (sol.cols() > 1)
 				sol.conservativeResize(Eigen::NoChange, 1);
 		}
+
+		check_initial_intersections(sol.topRows(displacement_ndof()));
 
 		stats.solver_info = json::array();
 
@@ -1216,9 +1149,9 @@ namespace polyfem::varform
 			forms, solve_data_.al_form,
 			polysolve::linear::Solver::create(args["solver"]["linear"], logger()),
 			characteristic_length, characteristic_force_density,
-			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : identity_mass(total_ndof()),
+			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : internal::identity_mass(total_ndof()),
 			mesh_->dimension(),
-			/*is_time_dependent=*/false);
+			/*is_residual=*/false);
 		solve_data_.nl_problem->init(sol);
 		solve_data_.nl_problem->update_quantities(t, sol);
 	}
@@ -1230,7 +1163,7 @@ namespace polyfem::varform
 	void GrowthElasticVarForm::compute_growth_node_weights()
 	{
 		const int n_el = mesh_->n_elements();
-		const json material = first_material(args["materials"]);
+		const json material = internal::first_material(args["materials"]);
 		const json &gl = material["growth_law"];
 
 		const auto read_scalar_field = [&](const json &spec, const std::string &what,
@@ -1851,7 +1784,7 @@ namespace polyfem::varform
 			logger().warn(
 				"GrowthElastic: output.data.stress_mat / mises are evaluated with the ungrown "
 				"material at the total F; the grown-material stresses are the VTU fields "
-				"(cauchy_stess_*, pk1_stess_*, pk2_stess_*, von_mises).");
+				"(cauchy_stress_*, pk1_stress_*, pk2_stress_*, von_mises).");
 	}
 
 	io::OutStatsData GrowthElasticVarForm::compute_errors(const Eigen::MatrixXd &solution)
@@ -1862,12 +1795,13 @@ namespace polyfem::varform
 		Eigen::MatrixXd displacement, growth;
 		split_solution(solution, displacement, growth);
 
-		stats.compute_errors(space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), *mesh_, *problem, /*tend=*/0, displacement);
+		stats.compute_errors(space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), *mesh_, *problem,
+							 /*tend=*/growth_law_.enabled ? growth_law_.t_end : 1, displacement);
 		return stats;
 	}
 
 	void GrowthElasticVarForm::grown_stress_at(
-		const int e, const Eigen::MatrixXd &local_pts, const double t,
+		const int e, const Eigen::MatrixXd &local_points, const double t,
 		const Eigen::MatrixXd &displacement, const Eigen::MatrixXd &growth,
 		Eigen::MatrixXd &cauchy, Eigen::MatrixXd &pk1, Eigen::MatrixXd &pk2,
 		Eigen::MatrixXd &von_mises, Eigen::MatrixXd &energy) const
@@ -1879,6 +1813,7 @@ namespace polyfem::varform
 		const int dim = mesh_->dimension();
 		const basis::ElementBases &bs = space_.basis_list()[e];
 		const basis::ElementBases &gbs = space_.geometry_basis_list()[e];
+		const Eigen::MatrixXd local_pts = internal::gradient_points(*mesh_, e, local_points);
 		assembler::ElementAssemblyValues vals;
 		vals.compute(e, mesh_->is_volume(), local_pts, bs, gbs);
 
@@ -1926,7 +1861,7 @@ namespace polyfem::varform
 		// column-major tensor); the nodal averages carry "_avg" before "_k".
 		// Only fields the base emitted are touched, so the export options keep
 		// deciding what is written.
-		static const std::array<std::string, 3> tensor_names = {{"cauchy_stess", "pk1_stess", "pk2_stess"}};
+		static const std::array<std::string, 3> tensor_names = {{"cauchy_stress", "pk1_stress", "pk2_stress"}};
 		struct Targets
 		{
 			io::OutputField *von_mises = nullptr;
@@ -1968,36 +1903,6 @@ namespace polyfem::varform
 			else if (field.name == "energy_avg")
 				energy_avg = &field;
 		}
-		if ((energy || energy_avg) && has_element_samples)
-		{
-			const int ns = sample.local_points.rows();
-			Eigen::VectorXd values = Eigen::VectorXd::Zero(ns);
-			Eigen::VectorXd sum = Eigen::VectorXd::Zero(mesh_->n_elements());
-			Eigen::VectorXi count = Eigen::VectorXi::Zero(mesh_->n_elements());
-			for (int i = 0; i < ns; ++i)
-			{
-				const int e = sample.element_ids(i);
-				if (e < 0)
-					continue;
-				grown_stress_at(e, sample.local_points.row(i), sample.time, displacement, growth, cauchy, pk1, pk2, vm, w);
-				values(i) = w(0, 0);
-				sum(e) += values(i);
-				count(e)++;
-			}
-			for (int i = 0; i < ns; ++i)
-			{
-				const int e = sample.element_ids(i);
-				if (e < 0)
-					continue;
-				if (energy && i < energy->values.rows())
-					energy->values(i, 0) = values(i);
-				if (energy_avg && i < energy_avg->values.rows())
-					energy_avg->values(i, 0) = sum(e) / count(e);
-			}
-		}
-
-		if (!point.any && !avg.any)
-			return;
 
 		// row `row` of the targets from row `src` of (cauchy, pk1, pk2, von_mises)
 		const auto write_row = [](const Targets &tg, const int row,
@@ -2011,17 +1916,42 @@ namespace polyfem::varform
 						tg.tensor[a][k]->values.row(row) = tensors[a]->block(src, 3 * k, 1, 3);
 		};
 
-		// ---- point values at the output samples
-		if (point.any && has_element_samples)
-		{
-			for (int i = 0; i < sample.local_points.rows(); ++i)
+		// Calls f(e, begin, count) for every run of consecutive samples in one element.
+		const auto for_each_run = [&](const auto &f) {
+			const int n_samples = sample.element_ids.size();
+			for (int begin = 0; begin < n_samples;)
 			{
-				const int e = sample.element_ids(i);
-				if (e < 0)
-					continue;
-				grown_stress_at(e, sample.local_points.row(i), sample.time, displacement, growth, cauchy, pk1, pk2, vm, w);
-				write_row(point, i, {{&cauchy, &pk1, &pk2}}, vm, 0);
+				const int e = sample.element_ids(begin);
+				int end = begin + 1;
+				while (end < n_samples && sample.element_ids(end) == e)
+					++end;
+				if (e >= 0)
+					f(e, begin, end - begin);
+				begin = end;
 			}
+		};
+
+		// ---- energy and stresses at the output samples
+		if ((energy || energy_avg || point.any) && has_element_samples)
+		{
+			Eigen::VectorXd sum = Eigen::VectorXd::Zero(mesh_->n_elements());
+			Eigen::VectorXi count = Eigen::VectorXi::Zero(mesh_->n_elements());
+			for_each_run([&](const int e, const int begin, const int n) {
+				grown_stress_at(e, sample.local_points.middleRows(begin, n), sample.time, displacement, growth, cauchy, pk1, pk2, vm, w);
+				for (int i = 0; i < n; ++i)
+				{
+					if (energy && begin + i < energy->values.rows())
+						energy->values(begin + i, 0) = w(i, 0);
+					sum(e) += w(i, 0);
+					write_row(point, begin + i, {{&cauchy, &pk1, &pk2}}, vm, i);
+				}
+				count(e) += n;
+			});
+			if (energy_avg)
+				for_each_run([&](const int e, const int begin, const int n) {
+					for (int i = begin; i < std::min<int>(begin + n, energy_avg->values.rows()); ++i)
+						energy_avg->values(i, 0) = sum(e) / count(e);
+				});
 		}
 
 		if (!avg.any)
@@ -2046,6 +1976,12 @@ namespace polyfem::varform
 				autogen::q_nodes_3d(space_.disc_orders(e), local_pts);
 			else if (mesh_->is_prism(e))
 				autogen::prism_nodes_3d(space_.disc_orders(e), space_.disc_ordersq(e), local_pts);
+			else if (mesh_->is_pyramid(e))
+			{
+				autogen::pyramid_nodes_3d(space_.disc_orders(e), local_pts);
+				// The rational bases are not defined at the apex and their gradients lose all digits close to it.
+				local_pts.col(2) = local_pts.col(2).cwiseMin(1 - 1e-2);
+			}
 			else
 				continue;
 
@@ -2084,26 +2020,25 @@ namespace polyfem::varform
 		nodal << avg_tensor[0], avg_tensor[1], avg_tensor[2], avg_vm;
 		const Eigen::VectorXd nodal_flat = utils::flatten(nodal);
 
-		const auto write_sampled = [&](const int row, const Eigen::MatrixXd &v) {
+		// row i of v is written to row begin + i
+		const auto write_sampled = [&](const int begin, const Eigen::MatrixXd &v) {
 			cauchy = v.middleCols(0, 9);
 			pk1 = v.middleCols(9, 9);
 			pk2 = v.middleCols(18, 9);
-			write_row(avg, row, {{&cauchy, &pk1, &pk2}}, v.middleCols(27, 1), 0);
+			vm = v.col(27);
+			for (int i = 0; i < v.rows(); ++i)
+				write_row(avg, begin + i, {{&cauchy, &pk1, &pk2}}, vm, i);
 		};
 
 		if (has_element_samples)
 		{
-			for (int i = 0; i < sample.local_points.rows(); ++i)
-			{
-				const int e = sample.element_ids(i);
-				if (e < 0)
-					continue;
+			for_each_run([&](const int e, const int begin, const int n) {
 				Eigen::MatrixXd local_sol, local_grad;
 				io::Evaluator::interpolate_at_local_vals(
 					*mesh_, 28, space_.basis_list(), space_.geometry_basis_list(),
-					e, sample.local_points.row(i), nodal_flat, local_sol, local_grad);
-				write_sampled(i, local_sol);
-			}
+					e, sample.local_points.middleRows(begin, n), nodal_flat, local_sol, local_grad);
+				write_sampled(begin, local_sol);
+			});
 		}
 		else if (sample.node_ids.size() > 0)
 		{
@@ -2136,18 +2071,14 @@ namespace polyfem::varform
 
 		std::vector<io::OutputField> fields =
 			NonlinearElasticVarForm::output_fields(sample, displacement, options);
-		// The base fields carry the displacement block under the name
-		// "solution", which would be misleading beside the growth fields;
-		// rename rather than drop, so the vtu is self-contained (points and
-		// displacement in one consistent order -- what verification tooling
-		// pairs against).
-		for (io::OutputField &field : fields)
-		{
-			if (field.name == "solution")
-				field.name = "displacement";
-			else if (field.name == "solution_gradient")
-				field.name = "displacement_gradient";
-		}
+		// The field "solution" is a second copy of "displacement" and is
+		// misleading beside the growth fields: written only if requested.
+		if (options.fields.empty())
+			fields.erase(
+				std::remove_if(
+					fields.begin(), fields.end(),
+					[](const io::OutputField &field) { return field.name == "solution"; }),
+				fields.end());
 
 		if (!mesh_ || growth.size() <= 0)
 			return fields;

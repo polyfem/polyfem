@@ -14,6 +14,7 @@
 #include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 
+#include <polyfem/io/Checkpoint.hpp>
 #include <polyfem/io/MatrixIO.hpp>
 #include <polyfem/io/Evaluator.hpp>
 #include <polyfem/io/OBJWriter.hpp>
@@ -54,6 +55,8 @@ namespace polyfem::varform
 
 	namespace
 	{
+		const std::string macro_displacement_gradient_path = "/checkpoint/state/macro_displacement_gradient";
+
 		/// Settings of the JensenAMIPS and JensenIsometric materials from solver/advanced/bernstein_validity.
 		BernsteinValidityForm::Params read_bernstein_params(const json &args)
 		{
@@ -117,11 +120,37 @@ namespace polyfem::varform
 
 	void NonlinearElasticVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
 	{
+		const json contact = args.value("contact", json::object());
+		if (contact.value("enabled", false) && contact.value("periodic", false))
+		{
+			const auto reject = [](const std::string &option) {
+				log_and_throw_error("contact/periodic does not support {}; disable it or use contact inside of the cell only (contact/periodic = false).", option);
+			};
+			if (contact.value("friction_coefficient", 0.0) != 0)
+				reject("friction (contact/friction_coefficient)");
+			if (contact.value("/adhesion/adhesion_enabled"_json_pointer, false))
+				reject("adhesion (contact/adhesion)");
+			if (contact.value("use_gcp_formulation", false))
+				reject("contact/use_gcp_formulation");
+			if (contact.value("use_esp_formulation", false))
+				reject("contact/use_esp_formulation");
+		}
+
 		json clean_args = args;
 		const bool contact_dhat_was_explicit = clean_args["contact"].value("_dhat_was_explicit", false);
 		clean_args["contact"].erase("_dhat_was_explicit");
 		ElasticVarForm::init(formulation, units, clean_args, out_path);
 		contact_dhat_was_explicit_ = contact_dhat_was_explicit;
+	}
+
+	void NonlinearElasticVarForm::serialize_checkpoint(
+		io::CheckpointWriter &writer,
+		const Eigen::MatrixXd &solution,
+		const io::CheckpointMetadata &metadata) const
+	{
+		ElasticVarForm::serialize_checkpoint(writer, solution, metadata);
+		if (displacement_gradient_.size() > 0)
+			writer.write_matrix(macro_displacement_gradient_path, displacement_gradient_);
 	}
 
 	void NonlinearElasticVarForm::reset()
@@ -130,6 +159,7 @@ namespace polyfem::varform
 		collision_mesh_ = ipc::CollisionMesh();
 		periodic_collision_mesh_ = ipc::CollisionMesh();
 		periodic_collision_mesh_to_basis_.resize(0);
+		periodic_collision_mesh_cells_.resize(0, 0);
 		obstacle.clear();
 		solve_data_ = solver::SolveData();
 		forms.clear();
@@ -139,6 +169,19 @@ namespace polyfem::varform
 		damping_assembler_ = nullptr;
 		damping_prev_assembler_ = nullptr;
 		contact_dhat_was_explicit_ = false;
+		configured_dhat_ = nullptr;
+	}
+
+	void NonlinearElasticVarForm::clear_solve_data()
+	{
+		ElasticVarForm::clear_solve_data();
+		forms.clear();
+		solve_data_ = solver::SolveData();
+		macro_strain_constraint_ = assembler::MacroStrainValue();
+		displacement_gradient_.resize(0, 0);
+		elasticity_pressure_assembler = nullptr;
+		damping_assembler_ = nullptr;
+		damping_prev_assembler_ = nullptr;
 	}
 
 	bool NonlinearElasticVarForm::has_macro_strain() const
@@ -187,14 +230,38 @@ namespace polyfem::varform
 		};
 	}
 
+	Eigen::VectorXd NonlinearElasticVarForm::form_gradient(const solver::Form &form, const Eigen::MatrixXd &solution) const
+	{
+		if (&form != solve_data_.periodic_contact_form.get() && &form != solve_data_.strain_al_lagr_form.get())
+			return ElasticVarForm::form_gradient(form, solution);
+
+		// These forms depend on [periodic fluctuation | flatten(G)], see solver::NLHomoProblem.
+		const int ndof = solution.rows();
+		Eigen::VectorXd extended(ndof + displacement_gradient_.size()), gradient;
+		extended.head(ndof) = solution - io::Evaluator::generate_linear_field(space_.n_bases, space_.mesh_nodes, displacement_gradient_);
+		extended.tail(displacement_gradient_.size()) = utils::flatten(displacement_gradient_);
+		form.first_derivative(extended, gradient);
+		return gradient.head(ndof);
+	}
+
 	std::vector<io::OutputField> NonlinearElasticVarForm::output_fields(
 		const io::OutputSample &sample,
 		const Eigen::MatrixXd &solution,
 		const io::OutputFieldOptions &options) const
 	{
+		return output_fields(sample, solution, options, FreeStretch());
+	}
+
+	std::vector<io::OutputField> NonlinearElasticVarForm::output_fields(
+		const io::OutputSample &sample,
+		const Eigen::MatrixXd &solution,
+		const io::OutputFieldOptions &options,
+		const FreeStretch &free_stretch) const
+	{
 		std::vector<io::OutputField> fields = elastic_output_fields(
 			sample, solution, options, &obstacle, solve_data_.time_integrator.get(),
-			solve_data_.named_forms(), solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+			solve_data_.named_forms(), solve_data_.elastic_form.get(), solve_data_.contact_form.get(),
+			nullptr, nullptr, nullptr, free_stretch);
 		if (!mesh_ || !problem || solution.size() <= 0)
 			return fields;
 		if (sample.domain != io::OutputSample::Domain::Contact)
@@ -242,14 +309,9 @@ namespace polyfem::varform
 
 				Eigen::VectorXd force;
 				if (form && form->enabled())
-				{
-					form->first_derivative(solution, force);
-					force *= -1.0 / s;
-				}
+					force = form_gradient(*form, solution) * (-1.0 / s);
 				else
-				{
 					force.setZero(solution.size());
-				}
 				append_collision_dof_field(field_name, force);
 			}
 		}
@@ -333,6 +395,7 @@ namespace polyfem::varform
 		// before constructing collision/contact state.
 		const int n_fe_bases = space_.n_bases;
 		space_.n_bases += obstacle.n_vertices();
+		space_.n_obstacle_nodes = obstacle.n_vertices();
 
 		if (is_contact_enabled())
 		{
@@ -368,7 +431,9 @@ namespace polyfem::varform
 			min_boundary_edge_length = std::min(min_boundary_edge_length, (v1 - v0).norm());
 		}
 
-		double dhat = Units::convert(args["contact"]["dhat"], units.length());
+		if (configured_dhat_.is_null())
+			configured_dhat_ = args["contact"]["dhat"];
+		double dhat = Units::convert(configured_dhat_, units.length());
 		args["contact"]["epsv"] = Units::convert(args["contact"]["epsv"], units.velocity());
 
 		if (!contact_dhat_was_explicit_
@@ -434,6 +499,17 @@ namespace polyfem::varform
 		std::vector<Eigen::Triplet<double>> displacement_map_entries;
 		std::vector<std::set<int>> collision_body_ids; // per vertex; empty = no body-pair filtering
 
+		// extract_boundary_mesh supports only linear hexahedra, unless the mesh also has prisms or pyramids.
+		const bool has_high_order_hexes =
+			mesh.is_volume()
+			&& std::any_of(total_local_boundary.begin(), total_local_boundary.end(), [&](const mesh::LocalBoundary &lb) {
+				   const auto &element_bases = bases[lb.element_id()].bases;
+				   return mesh.is_cube(lb.element_id()) && !element_bases.empty() && element_bases.front().order() > 1;
+			   })
+			&& std::none_of(total_local_boundary.begin(), total_local_boundary.end(), [&](const mesh::LocalBoundary &lb) {
+				   return mesh.is_prism(lb.element_id()) || mesh.is_pyramid(lb.element_id());
+			   });
+
 		const auto extract_default_collision_mesh = [&]() {
 			if (!mesh.is_volume() && args.at("/space/basis_type"_json_pointer) == "Bernstein")
 			{
@@ -448,7 +524,7 @@ namespace polyfem::varform
 					collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
 					0, &geom_bases);
 			}
-			else if (args.at("/space/basis_type"_json_pointer) == "Spline")
+			else if (args.at("/space/basis_type"_json_pointer) == "Spline" || has_high_order_hexes)
 			{
 				io::OutGeometryData::extract_boundary_mesh_sampled(
 					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
@@ -583,6 +659,45 @@ namespace polyfem::varform
 			}
 		}
 
+		// The collision mesh supports planes only in 3D. In 2D, add one long segment that has no DOFs.
+		std::vector<Eigen::Hyperplane<double, 3>> collision_planes;
+		if (!obstacle.planes().empty() && mesh.is_volume())
+		{
+			if (args.at("/contact/use_gcp_formulation"_json_pointer).get<bool>() || args.at("/contact/use_esp_formulation"_json_pointer).get<bool>())
+				log_and_throw_error("The contact formulations gcp and esp do not support plane and ground obstacles in 3D; use a mesh as the obstacle.");
+
+			for (const mesh::Obstacle::Plane &plane : obstacle.planes())
+				collision_planes.emplace_back(Eigen::Vector3d(plane.normal()), Eigen::Vector3d(plane.point()));
+		}
+		else if (!obstacle.planes().empty())
+		{
+			if (displacement_map_entries.empty())
+			{
+				assert(collision_vertices.rows() == n_bases);
+				for (int i = 0; i < n_bases; ++i)
+					displacement_map_entries.emplace_back(i, i, 1.0);
+			}
+
+			RowVectorNd min, max;
+			mesh.bounding_box(min, max);
+			const Eigen::Vector2d center = (min + max).transpose() / 2;
+			const double half_length = 10 * (max - min).norm();
+
+			for (const mesh::Obstacle::Plane &plane : obstacle.planes())
+			{
+				const Eigen::Vector2d normal = plane.normal(), tangent(normal.y(), -normal.x());
+				const Eigen::Vector2d middle = center - normal.dot(center - plane.point()) * normal;
+
+				Eigen::Matrix2d segment;
+				segment.row(0) = middle - half_length * tangent;
+				segment.row(1) = middle + half_length * tangent;
+				utils::append_rows(collision_edges, Eigen::RowVector2i(collision_vertices.rows(), collision_vertices.rows() + 1));
+				utils::append_rows(collision_vertices, segment);
+				is_orientable_vertex.resize(collision_vertices.rows(), false);
+				is_fixed_vertex.resize(collision_vertices.rows(), true);
+			}
+		}
+
 		std::vector<bool> is_on_surface = ipc::CollisionMesh::construct_is_on_surface(
 			collision_vertices.rows(), collision_edges);
 		for (const int vid : collision_codim_vids)
@@ -600,6 +715,7 @@ namespace polyfem::varform
 		collision_mesh_ = ipc::CollisionMesh(
 			is_on_surface, is_orientable_vertex, is_fixed_vertex, collision_vertices, collision_edges, collision_triangles,
 			displacement_map);
+		collision_mesh_.planes = std::move(collision_planes);
 
 		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices](size_t vi, size_t vj) {
 			// obstacles do not collide with other obstacles
@@ -644,7 +760,7 @@ namespace polyfem::varform
 		const int n_tiles = 2;
 		const int tile_count = 1 << dim;
 
-		if (obstacle.n_vertices() != 0)
+		if (obstacle.n_vertices() != 0 || !obstacle.planes().empty())
 		{
 			log_and_throw_error("Periodic contact does not support obstacles.");
 		}
@@ -738,14 +854,16 @@ namespace polyfem::varform
 			log_and_throw_error("Periodic contact requires {} linearly independent periodic boundary pairs", dim);
 		const Eigen::MatrixXd &tile_offset = periodic_tile_offsets;
 
+		// Position of a tile in the directions of the boundary pairs
+		const auto tile_block = [&](const int tile) {
+			Eigen::VectorXi block_id(dim);
+			for (int axis = 0; axis < dim; ++axis)
+				block_id(axis) = (tile >> (dim - axis - 1)) % n_tiles;
+			return block_id;
+		};
 		for (int tile = 0; tile < tile_count; ++tile)
 		{
-			Eigen::VectorXd block_id(dim);
-			for (int axis = 0; axis < dim; ++axis)
-			{
-				block_id(axis) = (tile >> (dim - axis - 1)) % n_tiles;
-			}
-			Vtmp.middleRows(tile * V.rows(), V.rows()) = V.rowwise() + (tile_offset * block_id).transpose();
+			Vtmp.middleRows(tile * V.rows(), V.rows()) = V.rowwise() + (tile_offset * tile_block(tile).cast<double>()).transpose();
 			tiled_primitives.middleRows(tile * primitives.rows(), primitives.rows()) = primitives.array() + tile * V.rows();
 		}
 
@@ -828,9 +946,16 @@ namespace polyfem::varform
 		periodic_collision_mesh_.init_area_jacobians();
 
 		periodic_collision_mesh_to_basis_.setConstant(Vnew.rows(), -1);
+		periodic_collision_mesh_cells_.setZero(Vnew.rows(), dim);
 		for (int i = 0; i < V.rows(); i++)
 			for (int j = 0; j < tile_count; j++)
-				periodic_collision_mesh_to_basis_(SVI[j * V.rows() + i]) = i;
+			{
+				const int vertex = SVI[j * V.rows() + i];
+				periodic_collision_mesh_to_basis_(vertex) = i;
+				// A vertex on the second side of a boundary pair is the first vertex of the next cell.
+				for (int axis = 0; axis < dim; ++axis)
+					periodic_collision_mesh_cells_(vertex, axis) = tile_block(j)(axis) + ((periodic_face_mask(i) >> (2 * axis + 1)) & 1);
+			}
 
 		if (periodic_collision_mesh_to_basis_.maxCoeff() + 1 != V.rows())
 			log_and_throw_error("Failed to tile mesh!");
@@ -845,8 +970,8 @@ namespace polyfem::varform
 			boundary_.local_pressure_boundary,
 			boundary_.local_pressure_cavity,
 			boundary_.boundary_nodes,
-			elastic_primitive_to_node(), elastic_node_to_primitive(),
-			space_.n_bases, size, space_.basis_list(), space_.geometry_basis_list(), *problem);
+			space_.n_bases, size, space_.basis_list(), space_.geometry_basis_list(), *problem,
+			Units::convert(101.3e3, "Pa", units.stress()));
 	}
 
 	void NonlinearElasticStaticVarForm::solve_problem(
@@ -925,7 +1050,6 @@ namespace polyfem::varform
 				const double time = t0 + step * dt;
 				solve_homogenization_step(step, time, extended_solution, sol, post_step);
 				save_timestep(time, step, t0, dt, sol);
-				solve_data_.update_barrier_stiffness(sol);
 				logger().info("{}/{}  t={}", step, time_steps, time);
 				notify_time_step(step, time_steps, t0, dt);
 				save_elastic_step_state(t0, dt, step, sol, nullptr);
@@ -959,7 +1083,11 @@ namespace polyfem::varform
 
 		// Save the initial solution
 		if (energy_csv)
+		{
+			// The energies of lagged forms are not defined before their first update.
+			solve_data_.nl_problem->init_lagging(sol);
 			energy_csv->write(save_i, sol);
+		}
 		save_timestep(t0, 0, t0, dt, sol);
 
 		save_i++;
@@ -968,6 +1096,7 @@ namespace polyfem::varform
 		{
 			double forward_solve_time = 0, remeshing_time = 0, global_relaxation_time = 0;
 
+			integrator_has_solution_ = false;
 			{
 				POLYFEM_SCOPED_TIMER(forward_solve_time);
 				solve_tensor_nonlinear(t, sol, true);
@@ -986,11 +1115,14 @@ namespace polyfem::varform
 
 				if (solve_data_.time_integrator)
 					solve_data_.time_integrator->update_quantities(sol);
-
-				solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, sol);
+				integrator_has_solution_ = true;
 
 				solve_data_.update_dt();
-				solve_data_.update_barrier_stiffness(sol);
+				if (t < time_steps) // prepare the next step
+				{
+					solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, sol);
+					solve_data_.update_barrier_stiffness(sol);
+				}
 			}
 
 			logger().info("{}/{}  t={}", t, time_steps, t0 + dt * t);
@@ -1006,6 +1138,17 @@ namespace polyfem::varform
 		logger().info(" took {}s", timings.solving_time);
 	}
 
+	void NonlinearElasticVarForm::check_material_mix(const json &args) const
+	{
+		// Mixed with other types, the materials become MultiModels, which would evaluate
+		// JensenAMIPS (JensenIsometric) pointwise: the bound covers every element or none.
+		for (const std::string bernstein : {"JensenAMIPS", "JensenIsometric"})
+			if (primary_assembler_->name() != bernstein)
+				for (const json &m : utils::json_as_array(args["materials"]))
+					if (m.is_object() && m.value("type", std::string()) == bernstein)
+						log_and_throw_error("{} cannot be mixed with other material types (its bound replaces the elastic energy on every element)", bernstein);
+	}
+
 	void NonlinearElasticVarForm::init_forms(const json &args, const int dim, Eigen::MatrixXd &sol, const double t)
 	{
 		damping_assembler_ = std::make_shared<assembler::ViscousDamping>();
@@ -1018,13 +1161,7 @@ namespace polyfem::varform
 		set_materials(*damping_prev_assembler_, mesh_->dimension());
 
 		const ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
-		// Mixed with other types, the materials become MultiModels, which would evaluate
-		// JensenAMIPS (JensenIsometric) pointwise: the bound covers every element or none.
-		for (const std::string bernstein : {"JensenAMIPS", "JensenIsometric"})
-			if (primary_assembler_->name() != bernstein)
-				for (const json &m : utils::json_as_array(args["materials"]))
-					if (m.is_object() && m.value("type", std::string()) == bernstein)
-						log_and_throw_error("{} cannot be mixed with other material types (its bound replaces the elastic energy on every element)", bernstein);
+		check_material_mix(args);
 		BernsteinValidityForm::Params bernstein_params;
 		if (primary_assembler_->name() == "JensenAMIPS" || primary_assembler_->name() == "JensenIsometric")
 			bernstein_params = read_bernstein_params(args["solver"]["advanced"]["bernstein_validity"]);
@@ -1088,7 +1225,7 @@ namespace polyfem::varform
 			// Homogenization
 			macro_strain_constraint_,
 			// Periodic contact
-			args["contact"]["periodic"], periodic_collision_mesh_to_basis_,
+			args["contact"]["periodic"], periodic_collision_mesh_to_basis_, periodic_collision_mesh_cells_,
 			// Friction form
 			args["contact"]["friction_coefficient"],
 			args["contact"]["epsv"],
@@ -1185,12 +1322,14 @@ namespace polyfem::varform
 		homo_problem->update_quantities(time, initial_reduced);
 		stats.solver_info = json::array();
 
-		if (!initial_condition_override || initial_condition_override->displacement_gradient.size() == 0)
-		{
+		Eigen::MatrixXd gradient;
+		if (initial_condition_override && initial_condition_override->displacement_gradient.size() != 0)
+			gradient = initial_condition_override->displacement_gradient;
+		else if (checkpoint_reader_ && checkpoint_reader_->get().exists(macro_displacement_gradient_path))
+			gradient = checkpoint_reader_->get().read_matrix(macro_displacement_gradient_path);
+		else
 			return Eigen::VectorXd::Zero(ndof + dim * dim);
-		}
 
-		const Eigen::MatrixXd &gradient = initial_condition_override->displacement_gradient;
 		Eigen::VectorXd extended(ndof + dim * dim);
 		// The continuation state stores total displacement; the homogenization unknown stores u - G X.
 		extended.head(ndof) = solution - io::Evaluator::generate_linear_field(space_.n_bases, space_.mesh_nodes, gradient);
@@ -1223,7 +1362,12 @@ namespace polyfem::varform
 		Eigen::VectorXd reduced_solution = homo_problem->extended_to_reduced(extended_solution);
 		homo_problem->update_quantities(time, reduced_solution);
 		reduced_solution = homo_problem->extended_to_reduced(extended_solution);
+		homo_problem->init_lagging(reduced_solution);
 		const Eigen::VectorXd initial_solution = reduced_solution;
+		const auto update_barrier_stiffness = [&]() {
+			solve_data_.update_barrier_stiffness(
+				homo_problem->reduced_to_full(reduced_solution), homo_problem->reduced_to_extended(reduced_solution));
+		};
 		const Eigen::VectorXi fixed_indices = fixed_entries.array() + homo_problem->full_size();
 		const Eigen::VectorXd fixed_values =
 			utils::flatten(macro_strain_constraint_.eval(time))(fixed_entries);
@@ -1254,7 +1398,9 @@ namespace polyfem::varform
 		extended_solution(fixed_indices) = fixed_values;
 		Eigen::VectorXd constrained_solution = homo_problem->extended_to_reduced(extended_solution);
 		homo_problem->line_search_begin(reduced_solution, constrained_solution);
+		homo_problem->solution_changed(constrained_solution); // the check below evaluates the energy at this point
 		bool force_al_solve = true;
+		int steps_with_same_weight = 0;
 
 		// AL supplies a feasible starting point for the exact constrained solve.
 		// Once projection is feasible, eliminate the fixed macro components rather
@@ -1269,6 +1415,7 @@ namespace polyfem::varform
 			// Apply any penalty increase from the previous iteration before minimizing again.
 			lagrangian_form->set_initial_weight(al_weight);
 			homo_problem->init(reduced_solution);
+			update_barrier_stiffness();
 			auto nonlinear_solver = polysolve::nonlinear::Solver::create(
 				args["solver"]["augmented_lagrangian"]["nonlinear"],
 				args["solver"]["linear"], units.characteristic_length(), logger());
@@ -1279,28 +1426,43 @@ namespace polyfem::varform
 			const double current_error = lagrangian_form->compute_error(extended_solution);
 			const double eta = initial_error > 0 ? 1 - std::sqrt(current_error / initial_error) : 1;
 			logger().debug("Macro-strain AL penalty {}, squared error {}, progress {}", al_weight, current_error, eta);
+			const double solved_weight = al_weight;
 			if (eta < eta_tolerance && al_weight < max_weight)
 				al_weight = std::min(al_weight * scaling, max_weight);
 			else
 				lagrangian_form->update_lagrangian(extended_solution, al_weight);
+			steps_with_same_weight = al_weight > solved_weight ? 0 : steps_with_same_weight + 1;
+			if (steps_with_same_weight >= ALSolver::max_steps_with_same_weight)
+				log_and_throw_error(
+					"The macro displacement gradient cannot be applied after {} augmented Lagrangian solves with weight {} (constraint error {}). "
+					"Check that it does not invert elements or cause intersections, or increase solver/augmented_lagrangian/max_weight.",
+					steps_with_same_weight, al_weight, std::sqrt(current_error));
 			if (eta <= 0)
 				reduced_solution = initial_solution;
 
 			extended_solution(fixed_indices) = fixed_values;
 			constrained_solution = homo_problem->extended_to_reduced(extended_solution);
 			homo_problem->line_search_begin(reduced_solution, constrained_solution);
+			homo_problem->solution_changed(constrained_solution);
 		}
 		homo_problem->line_search_end();
 		lagrangian_form->disable();
 
 		homo_problem->set_fixed_entry(fixed_entries);
 		reduced_solution = homo_problem->extended_to_reduced(extended_solution);
-		homo_problem->init(reduced_solution);
-		auto nonlinear_solver = polysolve::nonlinear::Solver::create(
-			args["solver"]["nonlinear"], args["solver"]["linear"],
-			units.characteristic_length(), logger());
-		homo_problem->normalize_forms();
-		nonlinear_solver->minimize(*homo_problem, reduced_solution);
+		const auto solve_constrained = [&]() {
+			homo_problem->init(reduced_solution);
+			update_barrier_stiffness();
+			auto nonlinear_solver = polysolve::nonlinear::Solver::create(
+				args["solver"]["nonlinear"], args["solver"]["linear"],
+				units.characteristic_length(), logger());
+			homo_problem->normalize_forms();
+			nonlinear_solver->minimize(*homo_problem, reduced_solution);
+		};
+		solve_constrained();
+		if (iterates_lagging())
+			ALSolver::iterate_lagging(
+				*homo_problem, reduced_solution, lagging_tolerance(), [&](const int) { solve_constrained(); });
 
 		extended_solution = homo_problem->reduced_to_extended(reduced_solution);
 		displacement_gradient_ = homo_problem->reduced_to_disp_grad(reduced_solution);
@@ -1349,6 +1511,41 @@ namespace polyfem::varform
 		stats.solver_info = json::array();
 	}
 
+	void NonlinearElasticVarForm::check_initial_intersections(const Eigen::MatrixXd &displacement) const
+	{
+		if (!is_contact_enabled())
+			return;
+
+		POLYFEM_SCOPED_TIMER("Check for initial intersections");
+
+		const Eigen::MatrixXd displaced = collision_mesh_.displace_vertices(
+			utils::unflatten(displacement, mesh_->dimension()));
+
+		if (ipc::has_intersections(collision_mesh_, displaced, ipc::create_broad_phase(args["solver"]["contact"]["CCD"]["broad_phase"]).get()))
+		{
+			io::OBJWriter::write(
+				resolve_output_path("intersection.obj"), displaced,
+				collision_mesh_.edges(), collision_mesh_.faces());
+			log_and_throw_error("Unable to solve, initial solution has intersections!");
+		}
+
+		for (const mesh::Obstacle::Plane &plane : obstacle.planes())
+			for (int v = 0; v < displaced.rows(); ++v)
+				if (!collision_mesh_.is_obstacle_vertex(v) && plane.normal().dot(displaced.row(v).transpose() - plane.point()) <= 0)
+					log_and_throw_error(
+						"Unable to solve, the initial position of the mesh is not on the side of the normal of the {} obstacle through ({}).",
+						mesh_->is_volume() ? "plane" : "line", fmt::join(plane.point(), ", "));
+	}
+
+	void NonlinearElasticVarForm::report_flipped_elements(const Eigen::MatrixXd &displacement) const
+	{
+		if (!args["space"]["advanced"]["count_flipped_els_continuous"])
+			return;
+
+		const auto invalidList = utils::count_invalid(mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), displacement);
+		logger().debug("Flipped elements (cnt {}) : {}", invalidList.size(), invalidList);
+	}
+
 	void NonlinearElasticVarForm::init_solve_data(
 		Eigen::MatrixXd &sol,
 		const double t,
@@ -1369,21 +1566,7 @@ namespace polyfem::varform
 
 		// --------------------------------------------------------------------
 		// Check for initial intersections
-		if (args["contact"]["enabled"])
-		{
-			POLYFEM_SCOPED_TIMER("Check for initial intersections");
-
-			const Eigen::MatrixXd displaced = collision_mesh_.displace_vertices(
-				utils::unflatten(sol, mesh_->dimension()));
-
-			if (ipc::has_intersections(collision_mesh_, displaced, ipc::create_broad_phase(args["solver"]["contact"]["CCD"]["broad_phase"]).get()))
-			{
-				io::OBJWriter::write(
-					resolve_output_path("intersection.obj"), displaced,
-					collision_mesh_.edges(), collision_mesh_.faces());
-				log_and_throw_error("Unable to solve, initial solution has intersections!");
-			}
-		}
+		check_initial_intersections(sol);
 
 		// --------------------------------------------------------------------
 
@@ -1409,6 +1592,7 @@ namespace polyfem::varform
 			}
 
 			solve_data_.time_integrator->init(solution, velocity, acceleration, dt);
+			integrator_has_solution_ = true;
 			restore_checkpoint_integrator(
 				solve_data_.time_integrator, "/checkpoint/state/primary_integrator", dt,
 				"primary", space_, mesh_->dimension());
@@ -1455,6 +1639,7 @@ namespace polyfem::varform
 	{
 		assert(solve_data_.time_integrator);
 		solve_data_.time_integrator->update_quantities(solution);
+		integrator_has_solution_ = true;
 		solve_data_.update_dt();
 	}
 
@@ -1497,10 +1682,9 @@ namespace polyfem::varform
 			logger().info("Lagging iteration 1:");
 		}
 
-		save_subsolve(0, step, sol);
-
-		std::shared_ptr<polysolve::nonlinear::Solver> nl_solver =
-			polysolve::nonlinear::Solver::create(args["solver"]["augmented_lagrangian"]["nonlinear"], args["solver"]["linear"], units.characteristic_length(), logger());
+		// The start of a later step is the result of the last subsolve, which is already saved.
+		if (stats.solver_info.empty())
+			save_subsolve(0, step, sol);
 
 		ALSolver al_solver(
 			solve_data_.al_form,
@@ -1516,81 +1700,30 @@ namespace polyfem::varform
 			stats.solver_info.push_back(
 				{{"type", al_weight > 0 ? "al" : "rc"},
 				 {"t", step},
-				 {"info", al_solver.last_solver_info()}}); // nl_solver is not the one that ran: see ALSolver
+				 {"info", al_solver.last_solver_info()}});
 			if (al_weight > 0)
 				stats.solver_info.back()["weight"] = al_weight;
+			if (al_solver.lagging_iteration() > 0)
+				stats.solver_info.back()["lag_i"] = al_solver.lagging_iteration();
 			save_subsolve(stats.solver_info.size(), step, sol);
 		};
 
-		Eigen::MatrixXd prev_sol = sol;
 		al_solver.solve_al(nl_problem, sol,
 						   args["solver"]["augmented_lagrangian"]["nonlinear"], args["solver"]["linear"], units.characteristic_length());
 
 		al_solver.solve_reduced(nl_problem, sol,
 								args["solver"]["nonlinear"], args["solver"]["linear"], units.characteristic_length());
 
-		if (args["space"]["advanced"]["count_flipped_els_continuous"])
-		{
-			const auto invalidList = utils::count_invalid(mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), sol);
-			logger().debug("Flipped elements (cnt {}) : {}", invalidList.size(), invalidList);
-		}
+		al_solver.solve_lagging(nl_problem, sol,
+								args["solver"]["nonlinear"], args["solver"]["linear"], units.characteristic_length(),
+								lagging_tolerance());
 
-		const double lagging_tol = args["solver"]["contact"].value("friction_convergence_tol", 1e-2) * units.characteristic_length();
+		report_flipped_elements(sol);
+	}
 
-		bool lagging_converged = !nl_problem.uses_lagging();
-		for (int lag_i = 1; !lagging_converged; lag_i++)
-		{
-			Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
-
-			nl_problem.update_lagging(tmp_sol, lag_i);
-
-			Eigen::VectorXd grad;
-			nl_problem.gradient(tmp_sol, grad);
-			const double delta_x_norm = (prev_sol - sol).lpNorm<Eigen::Infinity>();
-			logger().debug("Lagging convergence grad_norm={:g} tol={:g} (||Δx||={:g})", grad.norm(), lagging_tol, delta_x_norm);
-			if (grad.norm() <= lagging_tol)
-			{
-				logger().info(
-					"Lagging converged in {:d} iteration(s) (grad_norm={:g} tol={:g})",
-					lag_i, grad.norm(), lagging_tol);
-				lagging_converged = true;
-				break;
-			}
-
-			if (delta_x_norm <= 1e-12)
-			{
-				logger().warn(
-					"Lagging produced tiny update between iterations {:d} and {:d} (grad_norm={:g} grad_tol={:g} ||Δx||={:g} Δx_tol={:g}); stopping early",
-					lag_i - 1, lag_i, grad.norm(), lagging_tol, delta_x_norm, 1e-6);
-				lagging_converged = false;
-				break;
-			}
-
-			if (lag_i >= nl_problem.max_lagging_iterations())
-			{
-				logger().warn(
-					"Lagging failed to converge with {:d} iteration(s) (grad_norm={:g} tol={:g})",
-					lag_i, grad.norm(), lagging_tol);
-				lagging_converged = false;
-				break;
-			}
-
-			logger().info("Lagging iteration {:d}:", lag_i + 1);
-			nl_problem.init(sol);
-			solve_data_.update_barrier_stiffness(sol);
-			nl_problem.normalize_forms();
-			nl_solver->minimize(nl_problem, tmp_sol);
-			nl_problem.finish();
-			prev_sol = sol;
-			sol = nl_problem.reduced_to_full(tmp_sol);
-
-			stats.solver_info.push_back(
-				{{"type", "rc"},
-				 {"t", step},
-				 {"lag_i", lag_i},
-				 {"info", nl_solver->info()}});
-			save_subsolve(stats.solver_info.size(), step, sol);
-		}
+	double NonlinearElasticVarForm::lagging_tolerance() const
+	{
+		return args["solver"]["contact"]["friction_convergence_tol"].get<double>() * units.characteristic_length();
 	}
 
 } // namespace polyfem::varform

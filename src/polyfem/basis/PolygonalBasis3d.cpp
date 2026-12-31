@@ -43,7 +43,9 @@ namespace polyfem
 				{
 					auto index = mesh.get_index_from_element(c, lf, 0);
 					const int c2 = mesh.switch_element(index).element;
-					assert(c2 >= 0); // no boundary polytope
+					if (c2 < 0 || !mesh.is_cube(c2))
+						log_and_throw_error("The bases of polyhedron {} need a hexahedron on every face, but a face is {}.",
+											c, c2 < 0 ? "on the boundary" : "shared with an element of another type");
 					assert(poly_face_to_data.count(index.face) > 0);
 					const InterfaceData &bdata = poly_face_to_data.at(index.face);
 					const ElementBases &b = bases[c2];
@@ -480,6 +482,9 @@ namespace polyfem
 			{
 				return 0;
 			}
+			if (integral_constraints == 2 && assembler.name() != "Laplacian")
+				logger().warn("The quadratic constraints of the polyhedral bases are for the Laplacian, quadratic polynomials are not reproduced exactly for {}.", assembler.name());
+
 			int n_kernels_per_edge = 4; //(int) std::round(n_samples_per_edge / 3.0);
 			int n_samples_per_edge = 3 * n_kernels_per_edge;
 
@@ -513,7 +518,7 @@ namespace polyfem
 				Eigen::RowVector3d translation;
 				sample_polyhedra(e, 2, n_kernels_per_edge, n_samples_per_edge,
 								 quadrature_order > 0 ? quadrature_order : AssemblerUtils::quadrature_order(assembler.name(), 2, AssemblerUtils::BasisType::POLY, 3),
-								 mass_quadrature_order > 0 ? mass_quadrature_order : AssemblerUtils::quadrature_order("Mass", 2, AssemblerUtils::BasisType::POLY, 3),
+								 mass_quadrature_order, // the default is the lowest order of PolyhedronQuadrature
 								 mesh, poly_face_to_data, bases, gbases, eps, local_to_global,
 								 collocation_points, kernel_centers, rhs, triangulated_vertices,
 								 triangulated_faces, tmp_quadrature, tmp_mass_quadrature, scaling, translation);

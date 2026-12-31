@@ -191,70 +191,6 @@ void RBFWithQuadraticLagrange::compute_kernels_matrix(const Eigen::MatrixXd &sam
 
 // -----------------------------------------------------------------------------
 
-void RBFWithQuadraticLagrange::compute_constraints_matrix_2d_old(
-	const int num_bases, const Quadrature &quadr, Eigen::MatrixXd &C) const
-{
-	const int num_kernels = centers_.rows();
-	const int dim = centers_.cols();
-	assert(dim == 2);
-
-	// K_cst = ∫φj
-	// K_lin = ∫∇x(φj), ∫∇y(φj)
-	// K_mix = ∫y·∇x(φj), ∫x·∇y(φj)
-	// K_sqr = ∫x·∇x(φj), ∫y·∇y(φj)
-	Eigen::VectorXd K_cst = Eigen::VectorXd::Zero(num_kernels);
-	Eigen::MatrixXd K_lin = Eigen::MatrixXd::Zero(num_kernels, dim);
-	Eigen::MatrixXd K_mix = Eigen::MatrixXd::Zero(num_kernels, dim);
-	Eigen::MatrixXd K_sqr = Eigen::MatrixXd::Zero(num_kernels, dim);
-	for (int j = 0; j < num_kernels; ++j)
-	{
-		// ∫∇x(φj)(p) = Σ_q (xq - xk) * 1/r * h'(r) * wq
-		// - xq is the x coordinate of the q-th quadrature point
-		// - wq is the q-th quadrature weight
-		// - r is the distance from pq to the kernel center
-		// - h is the RBF kernel (scalar function)
-		for (int q = 0; q < quadr.points.rows(); ++q)
-		{
-			const RowVectorNd p = quadr.points.row(q) - centers_.row(j);
-			const double r = p.norm();
-			const RowVectorNd gradPhi = p * kernel_prime(is_volume(), r) / r * quadr.weights(q);
-			K_cst(j) += kernel(is_volume(), r) * quadr.weights(q);
-			K_lin.row(j) += gradPhi;
-			K_mix(j, 0) += quadr.points(q, 1) * gradPhi(0);
-			K_mix(j, 1) += quadr.points(q, 0) * gradPhi(1);
-			K_sqr.row(j) += (quadr.points.row(q).array() * gradPhi.array()).matrix();
-		}
-	}
-
-	// I_lin = ∫x, ∫y
-	// I_mix = ∫xy
-	// I_sqr = ∫x², ∫y²
-	Eigen::RowVectorXd I_lin = (quadr.points.array().colwise() * quadr.weights.array()).colwise().sum();
-	Eigen::RowVectorXd I_mix = (quadr.points.rowwise().prod().array() * quadr.weights.array()).colwise().sum();
-	Eigen::RowVectorXd I_sqr = (quadr.points.array().square().colwise() * quadr.weights.array()).colwise().sum();
-	double volume = quadr.weights.sum();
-
-	// Compute M
-	Eigen::Matrix<double, 5, 5> M;
-	M << volume, 0, I_lin(1), 2 * I_lin(0), 0,
-		0, volume, I_lin(0), 0, 2 * I_lin(1),
-		I_lin(1), I_lin(0), I_sqr(0) + I_sqr(1), 2 * I_mix(0), 2 * I_mix(0),
-		4 * I_lin(0), 2 * I_lin(1), 4 * I_mix(0), 6 * I_sqr(0), 2 * I_sqr(1),
-		2 * I_lin(0), 4 * I_lin(1), 4 * I_mix(0), 2 * I_sqr(0), 6 * I_sqr(1);
-	Eigen::FullPivLU<Eigen::Matrix<double, 5, 5>> lu(M);
-
-	show_matrix_stats(M);
-
-	// Compute L
-	C.resize(5, num_kernels + 1 + dim + dim * (dim + 1) / 2);
-	C.setZero();
-	C.block(0, 0, dim, num_kernels) = K_lin.transpose();
-	C.block(dim, 0, 1, num_kernels) = K_mix.transpose().colwise().sum();
-	C.block(dim + 1, 0, dim, num_kernels) = 2.0 * (K_sqr.colwise() + K_cst).transpose();
-	C.block(dim + 1, num_kernels, dim, 1).setConstant(2.0 * volume);
-	C.bottomRightCorner(5, 5) = M;
-}
-
 void RBFWithQuadraticLagrange::compute_constraints_matrix_2d(const LinearAssembler &assembler,
 															 const int num_bases, const Quadrature &quadr, Eigen::MatrixXd &C) const
 {
@@ -269,6 +205,7 @@ void RBFWithQuadraticLagrange::compute_constraints_matrix_2d(const LinearAssembl
 
 	// ass_val = [q_10, q_01, q_11, q_20, q_02, psi_0, ..., psi_k]
 	ElementAssemblyValues ass_val{};
+	ass_val.element_id = 0; // the material of the first element, as in LinearAssembler::compute_rhs
 	ass_val.has_parameterization = false;
 	ass_val.quadrature = quadr;
 	ass_val.val = quadr.points;
@@ -348,15 +285,6 @@ void RBFWithQuadraticLagrange::compute_constraints_matrix_2d(const LinearAssembl
 	// 	std::ofstream file;
 	// 	file.open("C.txt");
 	// 	file << C;
-	// 	file.close();
-	// }
-
-	// Eigen::MatrixXd Cold;
-	// compute_constraints_matrix_2d_old(num_bases, quadr,Cold);
-	// {
-	// 	std::ofstream file;
-	// 	file.open("Cold.txt");
-	// 	file << Cold;
 	// 	file.close();
 	// }
 }

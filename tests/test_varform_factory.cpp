@@ -12,6 +12,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cmath>
 #include <fstream>
@@ -115,6 +116,14 @@ TEST_CASE("varform factory supports migrated formulations", "[varform]")
 	contact_fsi_args["materials"].erase("solid_material");
 	CHECK_FALSE(varform::VarFormFactory::supports("NavierStokesFSI", contact_fsi_args));
 	CHECK(varform::VarFormFactory::create("NavierStokesFSI", contact_fsi_args, resources) == nullptr);
+
+	// The message names the option that is not supported.
+	json contact_args = args;
+	contact_args["contact"]["enabled"] = true;
+	CHECK_THAT(varform::VarFormFactory::unsupported_reason("Stokes", contact_args), Catch::Matchers::ContainsSubstring("contact"));
+	json constraint_args = args;
+	constraint_args["constraints"]["zero_mean"] = true;
+	CHECK_THAT(varform::VarFormFactory::unsupported_reason("Bilaplacian", constraint_args), Catch::Matchers::ContainsSubstring("constraints.zero_mean"));
 
 	json static_args = args;
 	static_args["time"] = nullptr;
@@ -260,6 +269,7 @@ TEST_CASE("ALE Navier-Stokes FSI runs through State", "[varform][state][navier_s
 
 	double pressure_integral = 0;
 	double volume = 0;
+	double reference_volume = 0;
 	for (int e = 0; e < int(debug.geometry_bases->size()); ++e)
 	{
 		assembler::ElementAssemblyValues pressure_vals, displacement_vals;
@@ -305,12 +315,13 @@ TEST_CASE("ALE Navier-Stokes FSI runs through State", "[varform][state][navier_s
 				pressure += pressure_vals.basis_values[a].val(q) * local_pressure(a);
 			pressure_integral += weight * pressure;
 			volume += weight;
+			reference_volume += pressure_vals.det(q) * pressure_vals.quadrature.weights(q);
 		}
 	}
 	Eigen::VectorXd gauge_residual;
 	debug.average_pressure_form->first_derivative(gauge_x, gauge_residual);
 	CHECK(gauge_residual(multiplier_offset)
-		  == Catch::Approx(debug.average_pressure_form->weight() * pressure_integral / volume).margin(1e-11));
+		  == Catch::Approx(debug.average_pressure_form->weight() * pressure_integral / reference_volume).margin(1e-11));
 	CHECK(gauge_residual.segment(mesh_offset, debug.mesh_displacement_ndof).isZero(0));
 
 	Eigen::VectorXd constant_pressure_x = gauge_x;
@@ -318,7 +329,7 @@ TEST_CASE("ALE Navier-Stokes FSI runs through State", "[varform][state][navier_s
 	constant_pressure_x(multiplier_offset) = 0;
 	debug.average_pressure_form->first_derivative(constant_pressure_x, gauge_residual);
 	CHECK(gauge_residual(multiplier_offset)
-		  == Catch::Approx(debug.average_pressure_form->weight()).margin(1e-12));
+		  == Catch::Approx(debug.average_pressure_form->weight() * volume / reference_volume).margin(1e-12));
 
 	StiffnessMatrix gauge_jacobian;
 	debug.average_pressure_form->second_derivative(gauge_x, gauge_jacobian);

@@ -2,7 +2,10 @@
 
 #include <polyfem/utils/Logger.hpp>
 
+#include <SimpleBVH/BVH.hpp>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -42,6 +45,7 @@ namespace polyfem::solver
 			const std::vector<mesh::LocalBoundary> &local_boundary)
 		{
 			BoundaryNodes result;
+			std::map<std::vector<int>, std::vector<int>> nodes_of_indices; // nodes in result with the same global indices
 			for (const mesh::LocalBoundary &lb : local_boundary)
 			{
 				const basis::ElementBases &element_bases = bases.at(lb.element_id());
@@ -72,12 +76,19 @@ namespace polyfem::solver
 						if (node.weights.empty())
 							log_and_throw_error("Unable to assemble a DoF on periodic boundary {}", boundary_id);
 
+						std::vector<int> indices;
+						for (const auto &[index, weight] : node.weights)
+							indices.push_back(index);
+						std::vector<int> &candidates = nodes_of_indices[indices];
 						const auto duplicate = std::find_if(
-							result.begin(), result.end(),
-							[&](const BoundaryNode &other) { return same_weights(node.weights, other.weights); });
-						if (duplicate == result.end())
+							candidates.begin(), candidates.end(),
+							[&](const int other) { return same_weights(node.weights, result[other].weights); });
+						if (duplicate == candidates.end())
+						{
+							candidates.push_back(result.size());
 							result.emplace_back(std::move(node));
-						else if ((duplicate->point - point).norm() > 1e-12)
+						}
+						else if ((result[*duplicate].point - point).norm() > 1e-12)
 							log_and_throw_error("Inconsistent position for a DoF on periodic boundary {}", boundary_id);
 					}
 				}
@@ -148,34 +159,52 @@ namespace polyfem::solver
 		mesh.bounding_box(bbox_min, bbox_max);
 		const double tolerance = relative_tolerance * (bbox_max - bbox_min).maxCoeff();
 
+		const auto to_3d = [](const RowVectorNd &point) {
+			Eigen::Vector3d result = Eigen::Vector3d::Zero();
+			result.head(point.size()) = point.transpose();
+			return result;
+		};
+		std::vector<std::array<Eigen::Vector3d, 2>> second_boxes;
+		second_boxes.reserve(second.size());
+		for (const BoundaryNode &node : second)
+			second_boxes.push_back({{to_3d(node.point), to_3d(node.point)}});
+		SimpleBVH::BVH second_tree;
+		second_tree.init(second_boxes);
+
 		std::vector<std::pair<int, int>> pairs;
 		pairs.reserve(first.size());
-		std::set<int> used_second;
+		std::vector<bool> is_used(second.size(), false);
 		for (int first_index = 0; first_index < int(first.size()); ++first_index)
 		{
+			const RowVectorNd target = first[first_index].point + translation;
 			int matched_index = -1;
 			double matched_distance = std::numeric_limits<double>::infinity();
-			for (int second_index = 0; second_index < int(second.size()); ++second_index)
-			{
-				if (used_second.count(second_index) > 0)
-					continue;
-
-				const double distance = (first[first_index].point + translation - second[second_index].point).norm();
-				if (distance < matched_distance)
+			const auto keep_nearest = [&](const int second_index) {
+				if (is_used[second_index])
+					return;
+				const double distance = (target - second[second_index].point).norm();
+				if (distance < matched_distance || (distance == matched_distance && second_index < matched_index))
 				{
 					matched_distance = distance;
 					matched_index = second_index;
 				}
-			}
+			};
+
+			// The box contains every node within the tolerance.
+			std::vector<unsigned int> candidates;
+			second_tree.intersect_box(
+				to_3d(target).array() - 2 * tolerance, to_3d(target).array() + 2 * tolerance, candidates);
+			for (const unsigned int second_index : candidates)
+				keep_nearest(second_index);
+			if (matched_index < 0) // the error reports the nearest node
+				for (int second_index = 0; second_index < int(second.size()); ++second_index)
+					keep_nearest(second_index);
 
 			if (matched_index < 0 || matched_distance > tolerance)
 				log_and_throw_error(
 					"No matching DoF found on periodic boundary {} for trace DoF {} on boundary {} (distance {}, tolerance {})",
 					boundary_ids[1], first_index, boundary_ids[0], matched_distance, tolerance);
-			if (!used_second.insert(matched_index).second)
-				log_and_throw_error(
-					"Periodic boundary pair ({}, {}) does not have a bijective DoF correspondence; DoF {} was matched more than once",
-					boundary_ids[0], boundary_ids[1], matched_index);
+			is_used[matched_index] = true;
 			pairs.emplace_back(first_index, matched_index);
 		}
 

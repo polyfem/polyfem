@@ -37,7 +37,9 @@ namespace
 			return ipc::NormalCollisions::CollisionSetType::OGC;
 		if (s == "IMPROVED_MAX_APPROX")
 			return ipc::NormalCollisions::CollisionSetType::IMPROVED_MAX_APPROX;
-		return ipc::NormalCollisions::CollisionSetType::IPC;
+		if (s == "IPC")
+			return ipc::NormalCollisions::CollisionSetType::IPC;
+		polyfem::log_and_throw_error("Unknown contact/collision_set_type \"{}\", use IPC, IMPROVED_MAX_APPROX, or OGC", s);
 	}
 
 	std::shared_ptr<ipc::Barrier> barrier_from_string(const std::string &name)
@@ -183,6 +185,7 @@ namespace polyfem::solver
 		// Periodic contact
 		const bool periodic_contact,
 		const Eigen::VectorXi &tiled_to_single,
+		const Eigen::MatrixXi &tiled_vertex_cells,
 
 		// Friction form
 		const double friction_coefficient,
@@ -199,7 +202,9 @@ namespace polyfem::solver
 		const mesh::Mesh *periodic_mesh,
 		const std::vector<mesh::LocalBoundary> *periodic_local_boundary,
 		const json &periodic_conditions,
-		const int fe_space_id)
+		const int fe_space_id,
+
+		const bool always_create_friction_form)
 	{
 		const bool is_time_dependent = time_integrator != nullptr;
 		assert(!is_time_dependent || time_integrator != nullptr);
@@ -258,6 +263,7 @@ namespace polyfem::solver
 
 		inertia_form = nullptr;
 		damping_form = nullptr;
+		lagged_regularization_form = nullptr;
 		if (is_time_dependent)
 		{
 			if (!ignore_inertia)
@@ -279,8 +285,9 @@ namespace polyfem::solver
 		{
 			if (lagged_regularization_weight > 0)
 			{
-				forms.push_back(std::make_shared<LaggedRegForm>(lagged_regularization_iterations));
-				forms.back()->set_weight(lagged_regularization_weight);
+				lagged_regularization_form = std::make_shared<LaggedRegForm>(lagged_regularization_iterations);
+				lagged_regularization_form->set_weight(lagged_regularization_weight);
+				forms.push_back(lagged_regularization_form);
 			}
 		}
 
@@ -403,13 +410,7 @@ namespace polyfem::solver
 					const Eigen::MatrixXd Ain = file.read_matrix(child("A"));
 					utils::scatter_matrix(ndof, dim, Ain, bin, local2global, A, b);
 					if (file.exists(child("A_proj")))
-					{
-						if (!file.exists(child("b_proj")))
-							log_and_throw_error("Missing b_proj in hard constraint resource");
-						utils::scatter_matrix_col(
-							ndof, dim, file.read_matrix(child("A_proj")), file.read_matrix(child("b_proj")),
-							local2global, A_proj, b_proj);
-					}
+						log_and_throw_error("A dense A_proj is not supported in a hard constraint resource, store A as A_triplets and A_proj as A_proj_triplets");
 				}
 				else
 				{
@@ -436,6 +437,7 @@ namespace polyfem::solver
 			// forms.push_back(al_form.back());
 		}
 
+		soft_constraint_forms.clear();
 		for (const auto &j : soft_constraint_files)
 		{
 			const std::string &path = j["data"];
@@ -470,7 +472,8 @@ namespace polyfem::solver
 						file.read_int_vector(child("A_triplets/rows")), file.read_int_vector(child("A_triplets/cols")),
 						file.read_double_vector(child("A_triplets/values")), bin, local2global, A, b);
 
-				forms.push_back(std::make_shared<QuadraticPenaltyForm>(A, b, weight));
+				soft_constraint_forms.push_back(std::make_shared<QuadraticPenaltyForm>(A, b, weight));
+				forms.push_back(soft_constraint_forms.back());
 			});
 		}
 
@@ -483,26 +486,46 @@ namespace polyfem::solver
 		contact_form = nullptr;
 		periodic_contact_form = nullptr;
 		friction_form = nullptr;
+		normal_adhesion_form = nullptr;
+		tangential_adhesion_form = nullptr;
 		if (contact_enabled)
 		{
 			const bool use_adaptive_barrier_stiffness = !barrier_stiffness.is_number();
 
+			const auto check_positive = [](const std::string &option, const double value) {
+				if (!(value > 0))
+					log_and_throw_error("{} must be positive (is {}).", option, value);
+			};
+			check_positive("/contact/dhat", dhat);
+			if (use_adaptive_barrier_stiffness)
+				check_positive("/solver/contact/initial_barrier_stiffness", initial_barrier_stiffness);
+			else
+				check_positive("/solver/contact/barrier_stiffness", barrier_stiffness.get<double>());
+			if (friction_coefficient != 0)
+				check_positive("/contact/epsv", epsv);
+			if (adhesion_enabled)
+			{
+				check_positive("/contact/adhesion/dhat_p", dhat_p);
+				if (!(dhat_a > dhat_p))
+					log_and_throw_error("/contact/adhesion/dhat_a must be larger than dhat_p (dhat_a={}, dhat_p={}).", dhat_a, dhat_p);
+				if (tangential_adhesion_coefficient != 0)
+					check_positive("/contact/adhesion/epsa", epsa);
+			}
+
 			if (periodic_contact)
 			{
 				periodic_contact_form = std::make_shared<PeriodicContactForm>(
-					collision_mesh, tiled_to_single, dhat, avg_mass, use_area_weighting, use_improved_max_operator, use_physical_barrier,
-					use_adaptive_barrier_stiffness, is_time_dependent, enable_shape_derivatives, broad_phase, ccd_tolerance,
+					collision_mesh, tiled_to_single, tiled_vertex_cells, dhat, avg_mass, use_area_weighting, use_improved_max_operator, use_physical_barrier,
+					use_adaptive_barrier_stiffness, is_time_dependent, enable_shape_derivatives, broad_phase, ccd_tolerance * units.characteristic_length(),
 					ccd_max_iterations, dhat_epsilon_scale);
 
 				if (use_adaptive_barrier_stiffness)
 				{
-					periodic_contact_form->set_barrier_stiffness(1);
+					periodic_contact_form->set_barrier_stiffness(initial_barrier_stiffness);
 					// logger().debug("Using adaptive barrier stiffness");
 				}
 				else
 				{
-					assert(barrier_stiffness.is_number());
-					assert(barrier_stiffness.get<double>() > 0);
 					periodic_contact_form->set_barrier_stiffness(barrier_stiffness);
 					// logger().debug("Using fixed barrier stiffness of {}", contact_form->barrier_stiffness());
 				}
@@ -539,8 +562,6 @@ namespace polyfem::solver
 				}
 				else
 				{
-					assert(barrier_stiffness.is_number());
-					assert(barrier_stiffness.get<double>() > 0);
 					contact_form->set_barrier_stiffness(barrier_stiffness);
 					// logger().debug("Using fixed barrier stiffness of {}", contact_form->barrier_stiffness());
 				}
@@ -548,7 +569,7 @@ namespace polyfem::solver
 				forms.push_back(contact_form);
 			}
 
-			if (friction_coefficient != 0)
+			if (friction_coefficient != 0 || always_create_friction_form)
 			{
 				friction_form = std::make_shared<FrictionForm>(
 					collision_mesh, time_integrator, epsv, friction_coefficient,
@@ -574,6 +595,7 @@ namespace polyfem::solver
 			}
 		}
 
+		rayleigh_damping_forms.clear();
 		const std::vector<json> rayleigh_damping_jsons = utils::json_as_array(rayleigh_damping);
 		if (is_time_dependent)
 		{
@@ -581,13 +603,15 @@ namespace polyfem::solver
 			const std::unordered_map<std::string, std::shared_ptr<Form>> possible_forms_to_damp = {
 				{"elasticity", elastic_form},
 				{"contact", contact_form},
+				{"friction", friction_form},
 			};
 
 			for (const json &params : rayleigh_damping_jsons)
 			{
-				forms.push_back(RayleighDampingForm::create(
+				rayleigh_damping_forms.push_back(RayleighDampingForm::create(
 					params, possible_forms_to_damp,
 					*time_integrator));
+				forms.push_back(rayleigh_damping_forms.back());
 			}
 		}
 		else if (rayleigh_damping_jsons.size() > 0)
@@ -600,14 +624,17 @@ namespace polyfem::solver
 		return forms;
 	}
 
-	void SolveData::update_barrier_stiffness(const Eigen::VectorXd &x)
+	void SolveData::update_barrier_stiffness(const Eigen::VectorXd &x, const Eigen::VectorXd &extended_x)
 	{
-		if (contact_form == nullptr || !contact_form->use_adaptive_barrier_stiffness())
+		const std::shared_ptr<ContactForm> form_to_update =
+			periodic_contact_form != nullptr ? std::static_pointer_cast<ContactForm>(periodic_contact_form) : contact_form;
+		if (form_to_update == nullptr || !form_to_update->use_adaptive_barrier_stiffness())
 			return;
+		assert(periodic_contact_form == nullptr || extended_x.size() > x.size());
 
 		Eigen::VectorXd grad_energy = Eigen::VectorXd::Zero(x.size());
-		const std::array<std::shared_ptr<Form>, 4> energy_forms{
-			{elastic_form, inertia_form, body_form, pressure_form}};
+		const std::array<std::shared_ptr<Form>, 5> energy_forms{
+			{elastic_form, inertia_form, body_form, pressure_form, damping_form}};
 		for (const std::shared_ptr<Form> &form : energy_forms)
 		{
 			if (form == nullptr || !form->enabled())
@@ -618,7 +645,7 @@ namespace polyfem::solver
 			grad_energy += grad_form;
 		}
 
-		contact_form->update_barrier_stiffness(x, grad_energy);
+		form_to_update->update_barrier_stiffness(periodic_contact_form != nullptr ? extended_x : x, grad_energy);
 	}
 
 	void SolveData::update_dt()
@@ -626,14 +653,17 @@ namespace polyfem::solver
 		if (time_integrator == nullptr) // if is not time dependent
 			return;
 
-		const std::array<std::shared_ptr<Form>, 6> energy_forms{
-			{elastic_form, body_form, pressure_form, damping_form, contact_form, friction_form}};
+		const std::array<std::shared_ptr<Form>, 8> energy_forms{
+			{elastic_form, body_form, pressure_form, damping_form, contact_form, friction_form,
+			 normal_adhesion_form, tangential_adhesion_form}};
 		for (const std::shared_ptr<Form> &form : energy_forms)
 		{
 			if (form == nullptr)
 				continue;
 			form->set_weight(time_integrator->acceleration_scaling());
 		}
+		for (const auto &form : soft_constraint_forms)
+			form->set_weight(time_integrator->acceleration_scaling());
 	}
 
 	std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> SolveData::named_forms() const
@@ -644,11 +674,20 @@ namespace polyfem::solver
 			{"body", body_form},
 			{"contact", contact_form},
 			{"friction", friction_form},
+			{"normal_adhesion", normal_adhesion_form},
+			{"tangential_adhesion", tangential_adhesion_form},
 			{"damping", damping_form},
 			{"pressure", pressure_form},
 			{"strain_augmented_lagrangian_lagr", strain_al_lagr_form},
 			{"periodic_contact", periodic_contact_form},
+			{"lagged_regularization", lagged_regularization_form},
 		};
+
+		for (const auto &form : soft_constraint_forms)
+			res.push_back({"soft_constraint", form});
+
+		for (const auto &form : rayleigh_damping_forms)
+			res.push_back({"rayleigh_damping", form});
 
 		for (const auto &form : al_form)
 			res.push_back({"augmented_lagrangian", form});

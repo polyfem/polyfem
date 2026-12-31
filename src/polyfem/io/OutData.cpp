@@ -659,8 +659,7 @@ namespace polyfem::io
 		{
 			const int el = lb.element_id();
 			const basis::ElementBases &b = bases[el];
-			Eigen::MatrixXd ref_nodes;
-			if (b.bases.empty() || !element_ref_nodes(mesh, el, b, ref_nodes))
+			if (b.bases.empty())
 				continue;
 
 			// the rational pyramid bases are 0/0 at the apex (z=1), which is a
@@ -668,12 +667,17 @@ namespace polyfem::io
 			// evaluated below via the nodal limit (apex basis 1, all others 0)
 			int apex_node = -1;
 			if (mesh.is_pyramid(el))
+			{
+				Eigen::MatrixXd ref_nodes;
+				if (!element_ref_nodes(mesh, el, b, ref_nodes))
+					continue;
 				for (int i = 0; i < ref_nodes.rows(); ++i)
 					if (std::abs(ref_nodes(i, 2) - 1.0) < 1e-12)
 					{
 						apex_node = i;
 						break;
 					}
+			}
 
 			for (int j = 0; j < lb.size(); ++j)
 			{
@@ -737,6 +741,15 @@ namespace polyfem::io
 					const auto it = std::find(local_to_global.begin(), local_to_global.end(), gv[k]);
 					assert(it != local_to_global.end());
 					c[k] = ref_vertices.row(std::distance(local_to_global.begin(), it));
+				}
+
+				// The faces of hexahedra are listed in the opposite direction of the ones of the other cells: use the
+				// direction with the normal inside for all of them; the triangles are inverted below.
+				const Eigen::RowVector3d center = ref_vertices.colwise().mean();
+				if ((c[1] - c[0]).cross(c[2] - c[0]).dot(c[0] - center) > 0)
+				{
+					std::reverse(gv.begin() + 1, gv.end());
+					std::reverse(c.begin() + 1, c.end());
 				}
 
 				Eigen::MatrixXd pts;
@@ -955,6 +968,7 @@ namespace polyfem::io
 			std::vector<bool> visited_node(n_bases, false);
 
 			std::stringstream print_warning;
+			int n_skipped_quads = 0;
 
 			// Hybrid (prism/pyramid) meshes: element orders can differ across an
 			// interface (anisotropic prisms promote their tet/pyramid neighbors),
@@ -978,8 +992,9 @@ namespace polyfem::io
 				}
 			}
 
-			if (has_prism_or_pyramid && mesh3d.is_conforming())
+			if (has_prism_or_pyramid)
 			{
+				assert(mesh3d.is_conforming()); // non-conforming meshes have only tetrahedra
 				const auto edge_dofs = build_edge_dofs(mesh, bases);
 				constexpr long S = PROXY_PARAM_SCALE;
 
@@ -1121,7 +1136,6 @@ namespace polyfem::io
 				for (int j = 0; j < lb.size(); ++j)
 				{
 					const int eid = lb.global_primitive_id(j);
-					const int lid = lb[j];
 					const Eigen::VectorXi nodes = b.local_nodes_for_primitive(eid, mesh3d);
 
 					if (mesh.is_cube(lb.element_id()))
@@ -1147,7 +1161,7 @@ namespace polyfem::io
 
 						if (loc_nodes.size() != 4)
 						{
-							logger().trace("skipping element {} since it is not Q1", eid);
+							++n_skipped_quads;
 							continue;
 						}
 
@@ -1168,277 +1182,6 @@ namespace polyfem::io
 
 							visited_node[loc_nodes[q]] = true;
 							displacement_map_entries.emplace_back(new_node, loc_nodes[q], 0.25);
-						}
-
-						continue;
-					}
-					else if (mesh.is_prism(lb.element_id()))
-					{
-						assert(!is_simplicial);
-						assert(!mesh.has_poly());
-						std::vector<int> loc_nodes;
-						std::vector<int> loc_local_nodes;
-
-						for (long n = 0; n < nodes.size(); ++n)
-						{
-							auto &bs = b.bases[nodes(n)];
-							const auto &glob = bs.global();
-							if (glob.size() != 1)
-								continue;
-
-							int gindex = glob.front().index;
-							node_positions_vec.resize(std::max(int(node_positions_vec.size()), gindex + 1));
-							node_positions_vec[gindex] = glob.front().node;
-							loc_nodes.push_back(gindex);
-							loc_local_nodes.push_back(nodes(n));
-						}
-
-						auto update_mapping = [&displacement_map_entries, &visited_node](const std::vector<int> &loc_nodes) {
-							for (int k = 0; k < loc_nodes.size(); ++k)
-							{
-								if (!visited_node[loc_nodes[k]])
-									displacement_map_entries.emplace_back(loc_nodes[k], loc_nodes[k], 1);
-
-								visited_node[loc_nodes[k]] = true;
-							}
-						};
-
-						// tri face
-						if (lid < 2)
-						{
-							if (loc_nodes.size() == 3)
-							{
-								tris.emplace_back(loc_nodes[0], loc_nodes[1], loc_nodes[2]);
-
-								update_mapping(loc_nodes);
-							}
-							else if (loc_nodes.size() == 6)
-							{
-								tris.emplace_back(loc_nodes[0], loc_nodes[3], loc_nodes[5]);
-								tris.emplace_back(loc_nodes[3], loc_nodes[1], loc_nodes[4]);
-								tris.emplace_back(loc_nodes[4], loc_nodes[2], loc_nodes[5]);
-								tris.emplace_back(loc_nodes[3], loc_nodes[4], loc_nodes[5]);
-
-								update_mapping(loc_nodes);
-							}
-							else if (loc_nodes.size() == 10)
-							{
-								tris.emplace_back(loc_nodes[0], loc_nodes[3], loc_nodes[8]);
-								tris.emplace_back(loc_nodes[3], loc_nodes[4], loc_nodes[9]);
-								tris.emplace_back(loc_nodes[4], loc_nodes[1], loc_nodes[5]);
-								tris.emplace_back(loc_nodes[5], loc_nodes[6], loc_nodes[9]);
-								tris.emplace_back(loc_nodes[6], loc_nodes[2], loc_nodes[7]);
-								tris.emplace_back(loc_nodes[7], loc_nodes[8], loc_nodes[9]);
-								tris.emplace_back(loc_nodes[8], loc_nodes[3], loc_nodes[9]);
-								tris.emplace_back(loc_nodes[9], loc_nodes[4], loc_nodes[5]);
-								tris.emplace_back(loc_nodes[6], loc_nodes[7], loc_nodes[9]);
-								update_mapping(loc_nodes);
-							}
-							else
-							{
-								logger().trace("skipping element {} since it is not linear, it has {} nodes", eid, loc_nodes.size());
-							}
-						}
-						else
-						{
-							if (loc_nodes.size() < 4 || loc_local_nodes.size() < 4)
-							{
-								logger().trace("skipping prism quad face {} since it has only {} complete nodes", eid, loc_nodes.size());
-								continue;
-							}
-
-							const int p = b.bases.empty() ? -1 : b.bases.front().order();
-							const int n_tri_nodes = (p + 1) * (p + 2) / 2;
-							const int q = n_tri_nodes > 0 && b.bases.size() % n_tri_nodes == 0 ? int(b.bases.size()) / n_tri_nodes - 1 : -1;
-
-							if (p < 1 || p > 3 || q < 1 || q > 3 || (p == 3 && q == 3))
-							{
-								logger().trace("skipping prism quad face {} with unsupported p={}, q={}", eid, p, q);
-								continue;
-							}
-
-							auto is_vertical_prism_edge = [](const int a, const int b) {
-								return (a >= 0 && a < 3 && b == a + 3) || (b >= 0 && b < 3 && a == b + 3);
-							};
-
-							std::vector<int> edge_orders(4);
-							for (int k = 0; k < 4; ++k)
-								edge_orders[k] = is_vertical_prism_edge(loc_local_nodes[k], loc_local_nodes[(k + 1) % 4]) ? q : p;
-
-							const int u_order = edge_orders[0];
-							const int v_order = edge_orders[1];
-							const int expected_nodes = (u_order + 1) * (v_order + 1);
-							if (loc_nodes.size() != expected_nodes || edge_orders[0] != edge_orders[2] || edge_orders[1] != edge_orders[3])
-							{
-								logger().trace("skipping prism quad face {} with p={}, q={} and {} nodes", eid, p, q, loc_nodes.size());
-								continue;
-							}
-
-							std::vector<int> grid(expected_nodes, -1);
-							auto grid_index = [u_order](const int i, const int j) {
-								return j * (u_order + 1) + i;
-							};
-
-							grid[grid_index(0, 0)] = loc_nodes[0];
-							grid[grid_index(u_order, 0)] = loc_nodes[1];
-							grid[grid_index(u_order, v_order)] = loc_nodes[2];
-							grid[grid_index(0, v_order)] = loc_nodes[3];
-
-							int node_index = 4;
-							for (int i = 1; i < u_order; ++i)
-								grid[grid_index(i, 0)] = loc_nodes[node_index++];
-							for (int j = 1; j < v_order; ++j)
-								grid[grid_index(u_order, j)] = loc_nodes[node_index++];
-							for (int i = u_order - 1; i > 0; --i)
-								grid[grid_index(i, v_order)] = loc_nodes[node_index++];
-							for (int j = v_order - 1; j > 0; --j)
-								grid[grid_index(0, j)] = loc_nodes[node_index++];
-
-							for (int j = 1; j < v_order; ++j)
-								for (int i = 1; i < u_order; ++i)
-									grid[grid_index(i, j)] = loc_nodes[node_index++];
-
-							assert(node_index == loc_nodes.size());
-							assert(std::all_of(grid.begin(), grid.end(), [](const int n) { return n >= 0; }));
-
-							for (int j = 0; j < v_order; ++j)
-							{
-								for (int i = 0; i < u_order; ++i)
-								{
-									tris.emplace_back(grid[grid_index(i, j)], grid[grid_index(i + 1, j)], grid[grid_index(i, j + 1)]);
-									tris.emplace_back(grid[grid_index(i + 1, j + 1)], grid[grid_index(i, j + 1)], grid[grid_index(i + 1, j)]);
-								}
-							}
-
-							update_mapping(loc_nodes);
-						}
-
-						continue;
-					}
-					else if (mesh.is_pyramid(lb.element_id()))
-					{
-						assert(!is_simplicial);
-						assert(!mesh.has_poly());
-						std::vector<int> loc_nodes;
-						std::vector<int> loc_local_nodes;
-
-						for (long n = 0; n < nodes.size(); ++n)
-						{
-							auto &bs = b.bases[nodes(n)];
-							const auto &glob = bs.global();
-							if (glob.size() != 1)
-								continue;
-
-							int gindex = glob.front().index;
-							node_positions_vec.resize(std::max(int(node_positions_vec.size()), gindex + 1));
-							node_positions_vec[gindex] = glob.front().node;
-							loc_nodes.push_back(gindex);
-							loc_local_nodes.push_back(nodes(n));
-						}
-
-						auto update_mapping = [&displacement_map_entries, &visited_node](const std::vector<int> &loc_nodes) {
-							for (int k = 0; k < loc_nodes.size(); ++k)
-							{
-								if (!visited_node[loc_nodes[k]])
-									displacement_map_entries.emplace_back(loc_nodes[k], loc_nodes[k], 1);
-
-								visited_node[loc_nodes[k]] = true;
-							}
-						};
-
-						const int p = b.bases.empty() ? -1 : b.bases.front().order();
-						if (p < 1 || p > 3)
-						{
-							logger().trace("skipping pyramid face {} with unsupported p={}", eid, p);
-							continue;
-						}
-
-						if (lid == 0)
-						{
-							const int expected_nodes = (p + 1) * (p + 1);
-							if (loc_nodes.size() != expected_nodes || loc_local_nodes.size() != expected_nodes)
-							{
-								logger().trace("skipping pyramid quad face {} with p={} and {} nodes", eid, p, loc_nodes.size());
-								continue;
-							}
-
-							Eigen::MatrixXd pyramid_nodes;
-							autogen::pyramid_nodes_3d(p, pyramid_nodes);
-
-							const Eigen::RowVector3d origin = pyramid_nodes.row(loc_local_nodes[0]);
-							const Eigen::RowVector3d u_axis = pyramid_nodes.row(loc_local_nodes[1]) - origin;
-							const Eigen::RowVector3d v_axis = pyramid_nodes.row(loc_local_nodes[3]) - origin;
-
-							std::vector<int> grid(expected_nodes, -1);
-							auto grid_index = [p](const int i, const int j) {
-								return j * (p + 1) + i;
-							};
-
-							bool valid_grid = true;
-							for (int n = 0; n < loc_nodes.size(); ++n)
-							{
-								const Eigen::RowVector3d rel = pyramid_nodes.row(loc_local_nodes[n]) - origin;
-								const int i = int(std::lround(p * rel.dot(u_axis) / u_axis.squaredNorm()));
-								const int j = int(std::lround(p * rel.dot(v_axis) / v_axis.squaredNorm()));
-								if (i < 0 || i > p || j < 0 || j > p)
-								{
-									logger().trace("skipping pyramid quad face {} with invalid local grid coordinate ({}, {})", eid, i, j);
-									valid_grid = false;
-									break;
-								}
-								if (grid[grid_index(i, j)] >= 0)
-								{
-									logger().trace("skipping pyramid quad face {} with duplicate local grid coordinate ({}, {})", eid, i, j);
-									valid_grid = false;
-									break;
-								}
-								grid[grid_index(i, j)] = loc_nodes[n];
-							}
-
-							if (!valid_grid || !std::all_of(grid.begin(), grid.end(), [](const int n) { return n >= 0; }))
-								continue;
-
-							for (int j = 0; j < p; ++j)
-							{
-								for (int i = 0; i < p; ++i)
-								{
-									tris.emplace_back(grid[grid_index(i, j)], grid[grid_index(i + 1, j)], grid[grid_index(i, j + 1)]);
-									tris.emplace_back(grid[grid_index(i + 1, j + 1)], grid[grid_index(i, j + 1)], grid[grid_index(i + 1, j)]);
-								}
-							}
-
-							update_mapping(loc_nodes);
-						}
-						else if (loc_nodes.size() == 3)
-						{
-							tris.emplace_back(loc_nodes[0], loc_nodes[1], loc_nodes[2]);
-							update_mapping(loc_nodes);
-						}
-						else if (loc_nodes.size() == 6)
-						{
-							tris.emplace_back(loc_nodes[0], loc_nodes[3], loc_nodes[5]);
-							tris.emplace_back(loc_nodes[3], loc_nodes[1], loc_nodes[4]);
-							tris.emplace_back(loc_nodes[4], loc_nodes[2], loc_nodes[5]);
-							tris.emplace_back(loc_nodes[3], loc_nodes[4], loc_nodes[5]);
-							update_mapping(loc_nodes);
-						}
-						else if (loc_nodes.size() == 10)
-						{
-							tris.emplace_back(loc_nodes[0], loc_nodes[3], loc_nodes[8]);
-							tris.emplace_back(loc_nodes[3], loc_nodes[4], loc_nodes[9]);
-							tris.emplace_back(loc_nodes[4], loc_nodes[1], loc_nodes[5]);
-							tris.emplace_back(loc_nodes[5], loc_nodes[6], loc_nodes[9]);
-							tris.emplace_back(loc_nodes[6], loc_nodes[2], loc_nodes[7]);
-							tris.emplace_back(loc_nodes[7], loc_nodes[8], loc_nodes[9]);
-							tris.emplace_back(loc_nodes[8], loc_nodes[3], loc_nodes[9]);
-							tris.emplace_back(loc_nodes[9], loc_nodes[4], loc_nodes[5]);
-							tris.emplace_back(loc_nodes[6], loc_nodes[7], loc_nodes[9]);
-							update_mapping(loc_nodes);
-						}
-						else
-						{
-							logger().trace("skipping pyramid tri face {} with p={} and {} nodes", eid, p, loc_nodes.size());
-							continue;
 						}
 
 						continue;
@@ -1548,6 +1291,8 @@ namespace polyfem::io
 
 			if (print_warning.str().size() > 0)
 				logger().warn("Skipping faces as theys have {} nodes, boundary export supported up to p4", print_warning.str());
+			if (n_skipped_quads > 0)
+				logger().warn("Skipping {} hexahedron faces that are not linear in the boundary export", n_skipped_quads);
 
 			// downstream consumers (e.g. the shape-derivative code) expect every
 			// FE node to have a row, as the pre-split extraction guaranteed
@@ -1646,6 +1391,10 @@ namespace polyfem::io
 		std::vector<std::pair<int, int>> edges;
 		std::vector<std::tuple<int, int, int>> tris;
 
+		// The faces of polyhedra are not sampled, and not in the list of boundaries either.
+		const auto &tags = mesh.elements_tag();
+		bool has_skipped_faces = mesh.is_volume() && std::find(tags.begin(), tags.end(), ElementType::BOUNDARY_POLYTOPE) != tags.end();
+
 		for (auto it = total_local_boundary.begin(); it != total_local_boundary.end(); ++it)
 		{
 			const auto &lb = *it;
@@ -1684,13 +1433,10 @@ namespace polyfem::io
 					utils::BoundarySampler::sample_polygon_edge(lb.element_id(), lb.global_primitive_id(k), n_samples, mesh, uv, local_pts);
 					break;
 				case BoundaryType::POLYHEDRON:
-					assert(false);
-					break;
 				case BoundaryType::INVALID:
-					assert(false);
-					break;
 				default:
-					assert(false);
+					has_skipped_faces = true;
+					continue;
 				}
 
 				vertices.emplace_back();
@@ -1800,11 +1546,14 @@ namespace polyfem::io
 			}
 		}
 
-		boundary_vis_vertices.resize(size, vertices.front().cols());
-		boundary_vis_local_vertices.resize(size, vertices.front().cols());
+		if (has_skipped_faces)
+			logger().warn("The surface output does not contain the faces of polyhedra.");
+
+		boundary_vis_vertices.resize(size, mesh.dimension());
+		boundary_vis_local_vertices.resize(size, mesh.dimension());
 		boundary_vis_elements_ids.resize(size, 1);
 		boundary_vis_primitive_ids.resize(size, 1);
-		boundary_vis_normals.resize(size, vertices.front().cols());
+		boundary_vis_normals.resize(size, mesh.dimension());
 
 		if (mesh.is_volume())
 			boundary_vis_elements.resize(tris.size(), 3);
@@ -2027,6 +1776,7 @@ namespace polyfem::io
 		const mesh::Mesh &mesh,
 		const Eigen::VectorXi &output_orders,
 		const std::vector<basis::ElementBases> &bases,
+		const bool boundary_only,
 		Eigen::MatrixXd &points,
 		std::vector<CellElement> &elements,
 		Eigen::MatrixXi &el_id,
@@ -2050,8 +1800,15 @@ namespace polyfem::io
 		elements.resize(bases.size());
 		Eigen::MatrixXd ref_pts;
 
+		const auto is_skipped = [&](const int i) {
+			return boundary_only && mesh.is_volume() && !mesh.is_boundary_element(i);
+		};
+
 		for (size_t i = 0; i < bases.size(); ++i)
 		{
+			if (is_skipped(i))
+				continue;
+
 			const auto &bs = bases[i];
 			if (mesh.is_volume())
 			{
@@ -2103,6 +1860,9 @@ namespace polyfem::io
 
 		for (size_t i = 0; i < bases.size(); ++i)
 		{
+			if (is_skipped(i))
+				continue;
+
 			const auto &bs = bases[i];
 			if (mesh.is_volume())
 			{
@@ -2151,12 +1911,19 @@ namespace polyfem::io
 			{
 				if (mesh.is_volume())
 				{
-					const int n_nodes = elements[i].vertices.size();
-					if (output_orders(i) >= 3)
+					if (output_orders(i) == 3)
 					{
 						std::swap(elements[i].vertices[16], elements[i].vertices[17]);
 						std::swap(elements[i].vertices[17], elements[i].vertices[18]);
 						std::swap(elements[i].vertices[18], elements[i].vertices[19]);
+					}
+					else if (output_orders(i) == 4)
+					{
+						// The nodes inside of the faces: position in p_nodes_3d for every VTK position from 22.
+						static constexpr std::array<int, 12> face_nodes = {{25, 27, 26, 30, 29, 28, 33, 32, 31, 22, 23, 24}};
+						const std::vector<int> vertices(elements[i].vertices.begin(), elements[i].vertices.end());
+						for (int j = 0; j < face_nodes.size(); ++j)
+							elements[i].vertices[22 + j] = vertices[face_nodes[j]];
 					}
 					if (output_orders(i) > 4)
 						error_msg = "Saving high-order meshes not implemented for P5+ elements!";
@@ -2197,12 +1964,12 @@ namespace polyfem::io
 				// 	std::swap(elements[i].vertices[29], elements[i].vertices[31]);  // hack
 				// }
 				if (output_orders(i) > 2)
-					error_msg = "Saving high-order meshes not implemented for Q2+ elements!";
+					error_msg = "Saving high-order meshes not implemented for Q3+ elements!";
 			}
-			else if (output_orders(i) > 1)
+			else if (output_orders(i) > 2)
 			{
 				if (mesh.is_cube(i))
-					error_msg = "Saving high-order meshes not implemented for Q2+ elements!";
+					error_msg = "Saving high-order meshes not implemented for Q3+ elements!";
 			}
 		}
 
@@ -2266,6 +2033,9 @@ namespace polyfem::io
 			expanded_elements.reserve(elements.size());
 			for (size_t i = 0; i < bases.size(); ++i)
 			{
+				if (is_skipped(i))
+					continue;
+
 				if (!mesh.is_pyramid(i) || output_orders(i) == 1)
 				{
 					expanded_elements.push_back(std::move(elements[i]));
@@ -2322,6 +2092,13 @@ namespace polyfem::io
 	OutGeometryData::ExportOptions::ExportOptions(const json &args, const bool is_mesh_linear, const bool mesh_has_prisms, const bool is_problem_scalar)
 	{
 		fields = args["output"]["paraview"]["fields"];
+		// Accept the names of the stress fields as they were spelled before.
+		for (std::string &field : fields)
+		{
+			const size_t position = field.find("_stess");
+			if (position != std::string::npos)
+				field.replace(position, 6, "_stress");
+		}
 
 		volume = args["output"]["paraview"]["volume"];
 		surface = args["output"]["paraview"]["surface"];
@@ -2336,7 +2113,7 @@ namespace polyfem::io
 			use_sampler = false;
 		else
 			use_sampler = !(is_mesh_linear && args["output"]["paraview"]["high_order_mesh"]);
-		boundary_only = use_sampler && args["output"]["advanced"]["vis_boundary_only"];
+		boundary_only = args["output"]["advanced"]["vis_boundary_only"];
 		sol_on_grid = args["output"]["advanced"]["sol_on_grid"] > 0;
 
 		discretization_order = args["output"]["paraview"]["options"]["discretization_order"];
@@ -2469,13 +2246,14 @@ namespace polyfem::io
 		Eigen::MatrixXd local_points;
 		std::vector<CellElement> elements;
 
-		if (opts.use_sampler)
+		// General polyhedra have no cell with nodes, only the sampler splits them into tetrahedra.
+		if (opts.use_sampler || (mesh.is_volume() && mesh.has_poly()))
 			build_vis_mesh(mesh, output_orders, gbases,
 						   polys, polys_3d, opts.boundary_only,
 						   points, tets, el_id, discr, local_points);
 		else
 		{
-			build_high_order_vis_mesh(mesh, output_orders, gbases,
+			build_high_order_vis_mesh(mesh, output_orders, gbases, opts.boundary_only,
 									  points, elements, el_id, discr, local_points);
 		}
 
@@ -2659,7 +2437,7 @@ namespace polyfem::io
 
 		if (opts.export_field("normals"))
 			writer.add_field("normals", boundary_vis_normals);
-		if (opts.export_field("discr"))
+		if (opts.discretization_order && opts.export_field("discr"))
 			writer.add_field("discr", discr);
 		if (opts.export_field("sidesets"))
 			writer.add_field("sidesets", b_sidesets);
@@ -2851,14 +2629,18 @@ namespace polyfem::io
 		const int n = nx * ny * nz;
 
 		grid_points.resize(n, delta.cols());
+		// The points include both ends of every side; a side shorter than the spacing has only its middle.
+		const auto coordinate = [&](const int d, const int count, const int i) {
+			return count > 1 ? (delta[d] / (count - 1)) * i + min[d] : (min[d] + max[d]) / 2;
+		};
 		int index = 0;
 		for (int i = 0; i < nx; ++i)
 		{
-			const double x = (delta[0] / (nx - 1)) * i + min[0];
+			const double x = coordinate(0, nx, i);
 
 			for (int j = 0; j < ny; ++j)
 			{
-				const double y = (delta[1] / (ny - 1)) * j + min[1];
+				const double y = coordinate(1, ny, j);
 
 				if (delta.cols() <= 2)
 				{
@@ -2868,7 +2650,7 @@ namespace polyfem::io
 				{
 					for (int k = 0; k < nz; ++k)
 					{
-						const double z = (delta[2] / (nz - 1)) * k + min[2];
+						const double z = coordinate(2, nz, k);
 						grid_points.row(index++) << x, y, z;
 					}
 				}
@@ -2884,6 +2666,9 @@ namespace polyfem::io
 		bvh.init(boxes);
 
 		const double eps = 1e-6;
+
+		if (!mesh.is_simplicial())
+			logger().warn("sol_on_grid is only implemented for triangles and tetrahedra, the values in the other elements are zero.");
 
 		grid_points_to_elements.resize(grid_points.rows(), 1);
 		grid_points_to_elements.setConstant(-1);
@@ -2909,10 +2694,7 @@ namespace polyfem::io
 			for (const auto cand : candidates)
 			{
 				if (!mesh.is_simplex(cand))
-				{
-					logger().warn("Element {} is not simplex, skipping", cand);
 					continue;
-				}
 
 				Eigen::MatrixXd coords;
 				mesh.barycentric_coords(grid_points.row(i), cand, coords);
@@ -2937,7 +2719,7 @@ namespace polyfem::io
 
 	void OutStatsData::compute_mesh_size(const polyfem::mesh::Mesh &mesh_in, const std::vector<polyfem::basis::ElementBases> &bases_in, const int n_samples, const bool use_curved_mesh_size)
 	{
-		Eigen::MatrixXd samples_simplex, samples_cube, mapped, p0, p1, p;
+		Eigen::MatrixXd samples_simplex, samples_cube, samples_prism, samples_pyramid, mapped, p0, p1, p;
 
 		mesh_size = 0;
 		average_edge_length = 0;
@@ -2962,6 +2744,8 @@ namespace polyfem::io
 		{
 			utils::EdgeSampler::sample_3d_simplex(n_samples, samples_simplex);
 			utils::EdgeSampler::sample_3d_cube(n_samples, samples_cube);
+			utils::EdgeSampler::sample_3d_prism(n_samples, samples_prism);
+			utils::EdgeSampler::sample_3d_pyramid(n_samples, samples_pyramid);
 		}
 		else
 		{
@@ -2980,6 +2764,16 @@ namespace polyfem::io
 			{
 				n_edges = mesh_in.is_volume() ? 6 : 3;
 				bases_in[i].eval_geom_mapping(samples_simplex, mapped);
+			}
+			else if (mesh_in.is_prism(i))
+			{
+				n_edges = 9;
+				bases_in[i].eval_geom_mapping(samples_prism, mapped);
+			}
+			else if (mesh_in.is_pyramid(i))
+			{
+				n_edges = 8;
+				bases_in[i].eval_geom_mapping(samples_pyramid, mapped);
 			}
 			else
 			{
@@ -3004,6 +2798,13 @@ namespace polyfem::io
 				average_edge_length += current_edge;
 				++n;
 			}
+		}
+
+		if (n == 0)
+		{
+			// Only polygons or polyhedra, their edges are straight.
+			compute_mesh_size(mesh_in, bases_in, n_samples, /*use_curved_mesh_size=*/false);
+			return;
 		}
 
 		average_edge_length /= n;
@@ -3036,21 +2837,40 @@ namespace polyfem::io
 			{
 				++n_flipped;
 
-				static const std::vector<std::string> element_type_names{{
-					"Simplex",
-					"RegularInteriorCube",
-					"RegularBoundaryCube",
-					"SimpleSingularInteriorCube",
-					"MultiSingularInteriorCube",
-					"SimpleSingularBoundaryCube",
-					"InterfaceCube",
-					"MultiSingularBoundaryCube",
-					"BoundaryPolytope",
-					"InteriorPolytope",
-					"Undefined",
-				}};
+				const auto type_name = [](const ElementType type) {
+					switch (type)
+					{
+					case ElementType::SIMPLEX:
+						return "Simplex";
+					case ElementType::REGULAR_INTERIOR_CUBE:
+						return "RegularInteriorCube";
+					case ElementType::SIMPLE_SINGULAR_INTERIOR_CUBE:
+						return "SimpleSingularInteriorCube";
+					case ElementType::MULTI_SINGULAR_INTERIOR_CUBE:
+						return "MultiSingularInteriorCube";
+					case ElementType::REGULAR_BOUNDARY_CUBE:
+						return "RegularBoundaryCube";
+					case ElementType::SIMPLE_SINGULAR_BOUNDARY_CUBE:
+						return "SimpleSingularBoundaryCube";
+					case ElementType::MULTI_SINGULAR_BOUNDARY_CUBE:
+						return "MultiSingularBoundaryCube";
+					case ElementType::INTERFACE_CUBE:
+						return "InterfaceCube";
+					case ElementType::INTERIOR_POLYTOPE:
+						return "InteriorPolytope";
+					case ElementType::BOUNDARY_POLYTOPE:
+						return "BoundaryPolytope";
+					case ElementType::PRISM:
+						return "Prism";
+					case ElementType::PYRAMID:
+						return "Pyramid";
+					case ElementType::UNDEFINED:
+						break;
+					}
+					return "Undefined";
+				};
 
-				log_and_throw_error("element {} is flipped, type {}", i, element_type_names[static_cast<int>(els_tag[i])]);
+				log_and_throw_error("element {} is flipped, type {}", i, type_name(els_tag[i]));
 			}
 		}
 
@@ -3149,7 +2969,7 @@ namespace polyfem::io
 			// errors.push_back(err(i));
 
 			linf_err = std::max(linf_err, err.maxCoeff());
-			grad_max_err = std::max(linf_err, err_grad.maxCoeff());
+			grad_max_err = std::max(grad_max_err, err_grad.maxCoeff());
 
 			// {
 			// 	const auto &mesh3d = *dynamic_cast<Mesh3D *>(mesh.get());
@@ -3421,10 +3241,19 @@ namespace polyfem::io
 		if (sol_at_node_id >= 0)
 		{
 			const int node_id = sol_at_node_id;
+			const int n_nodes = std::min<int>(n_bases, sol.size() / actual_dim);
 
-			for (int d = 0; d < actual_dim; ++d)
+			if (node_id < n_nodes)
 			{
-				sol_at_node[d] = sol(node_id * actual_dim + d);
+				for (int d = 0; d < actual_dim; ++d)
+				{
+					sol_at_node[d] = sol(node_id * actual_dim + d);
+				}
+			}
+			else
+			{
+				logger().error("Cannot write the solution at node {} (sol_at_node), there are only {} nodes.", node_id, n_nodes);
+				sol_at_node.clear();
 			}
 		}
 

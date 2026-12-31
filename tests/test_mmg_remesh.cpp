@@ -5,8 +5,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <igl/PI.h>
+
 #include <Eigen/Dense>
 
+#include <cmath>
 #include <vector>
 
 using namespace polyfem::mesh;
@@ -126,6 +129,35 @@ TEST_CASE("MMG remeshes a 2D mesh following a size field", "[mmg]")
 	for (int f = 0; f < OF.rows(); ++f)
 		(OV(OF(f, 0), 0) + OV(OF(f, 1), 0) + OV(OF(f, 2), 0) < 1.5 ? left : right)++;
 	CHECK(left > right);
+}
+
+TEST_CASE("MMG remeshing does not depend on the units with a relative Hausdorff distance", "[mmg]")
+{
+	// A disk: the distance to the input boundary decides how its edges are split.
+	const int n = 24;
+	Eigen::MatrixXd V = Eigen::MatrixXd::Zero(n + 1, 2);
+	Eigen::MatrixXi F(n, 3);
+	for (int i = 0; i < n; ++i)
+	{
+		V.row(i) << std::cos(2 * igl::PI * i / n), std::sin(2 * igl::PI * i / n);
+		F.row(i) << i, (i + 1) % n, n;
+	}
+
+	std::vector<int> n_vertices;
+	// Powers of two scale the coordinates without rounding.
+	for (const double scale : {1., 1. / 1024, 1024.})
+	{
+		MmgOptions opt;
+		opt.optim = true;
+		opt.hausd *= scale;
+		Eigen::MatrixXd OV;
+		Eigen::MatrixXi OF;
+		REQUIRE(remesh_2d(V * scale, F, OV, OF, opt));
+		n_vertices.push_back(OV.rows());
+		CHECK(std::abs(checked_area(OV, OF) / (scale * scale) - igl::PI) < 0.05);
+	}
+	CHECK(n_vertices[1] == n_vertices[0]);
+	CHECK(n_vertices[2] == n_vertices[0]);
 }
 
 TEST_CASE("MMG remeshes a tet mesh", "[mmg]")

@@ -27,6 +27,7 @@ namespace polyfem::assembler
 		GenericMatParam k() const { return k_; }
 
 		std::string name() const override { return "Helmholtz"; }
+		bool is_time_dependent() const override { return k_.is_time_dependent(); }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 	private:

@@ -1,7 +1,5 @@
 #include "OgdenElasticity.hpp"
 
-#include <polyfem/autogen/auto_eigs.hpp>
-
 namespace polyfem::assembler
 {
 	UnconstrainedOgdenElasticity::UnconstrainedOgdenElasticity()
@@ -11,12 +9,11 @@ namespace polyfem::assembler
 
 	void UnconstrainedOgdenElasticity::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
 	{
-		// TODO check me
 		alphas_.add_multimaterial(index, params, "", resources);
 		mus_.add_multimaterial(index, params, units.stress(), resources);
-		Ds_.add_multimaterial(index, params, units.stress(), resources);
-		assert(alphas_.size() == mus_.size());
-		assert(alphas_.size() == Ds_.size());
+		Ds_.add_multimaterial(index, params, units.one_over_stress(), resources);
+		if (alphas_.size() != mus_.size() || alphas_.size() != Ds_.size())
+			log_and_throw_error("{}: alphas, mus and Ds must have the same number of terms, not {}, {} and {}", name(), alphas_.size(), mus_.size(), Ds_.size());
 	}
 
 	std::map<std::string, Assembler::ParamFunc> UnconstrainedOgdenElasticity::parameters() const
@@ -55,7 +52,8 @@ namespace polyfem::assembler
 		coefficients_.add_multimaterial(index, params, units.stress(), resources);
 		expoenents_.add_multimaterial(index, params, "", resources);
 		bulk_modulus_.add_multimaterial(index, params, units.stress(), resources);
-		assert(coefficients_.size() == expoenents_.size());
+		if (coefficients_.size() != expoenents_.size())
+			log_and_throw_error("{}: c and m must have the same number of terms, not {} and {}", name(), coefficients_.size(), expoenents_.size());
 	}
 
 	std::map<std::string, Assembler::ParamFunc> IncompressibleOgdenElasticity::parameters() const

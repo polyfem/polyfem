@@ -95,8 +95,8 @@ namespace polyfem::solver
 
 	void PeriodicShapeVariableToSimulation::update_state_variables(const Eigen::VectorXd &x, Eigen::VectorXd &state_variables) const
 	{
-		assert(state_variables.size() == para_out_dof());
-		state_variables = parametrization_.eval(x);
+		assert(state_variables.size() == vertex_num_ * dim_);
+		state_variables = periodic_mesh_map_->eval(parametrization_.eval(x));
 	}
 
 	Eigen::VectorXd PeriodicShapeVariableToSimulation::compute_adjoint_term(const Eigen::VectorXd &x) const

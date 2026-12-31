@@ -415,8 +415,8 @@ namespace polyfem
 			idx.element_patch = lf;
 			idx.face = cell_face(hi, lf);
 
-			if (lv >= 4)
-				lv = lv % 4;
+			if (lv >= n_face_vertices(idx.face))
+				lv = lv % n_face_vertices(idx.face);
 			idx.face_corner = lv;
 			idx.vertex = face_vertex(idx.face, idx.face_corner);
 

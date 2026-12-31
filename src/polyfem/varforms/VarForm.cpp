@@ -3,6 +3,7 @@
 #include <polyfem/assembler/AssemblerUtils.hpp>
 
 #include <polyfem/io/Evaluator.hpp>
+#include <polyfem/io/MatrixIO.hpp>
 #include <polyfem/io/OutputWriter.hpp>
 #include <polyfem/varforms/VarFormUtils.hpp>
 
@@ -33,6 +34,8 @@
 #include <fstream>
 #include <limits>
 #include <numeric>
+#include <set>
+#include <unordered_map>
 #include <spdlog/fmt/fmt.h>
 #include <paraviewo/VTMWriter.hpp>
 
@@ -40,6 +43,30 @@ namespace polyfem::varform
 {
 	namespace
 	{
+
+		/// The spline bases are quadratic and need quads or hexes, polytopes get their own bases
+		void check_spline_mesh(const mesh::Mesh &mesh, const Eigen::VectorXi &disc_orders)
+		{
+			for (int e = 0; e < mesh.n_elements(); ++e)
+			{
+				if (!mesh.is_cube(e) && !mesh.is_polytope(e))
+					log_and_throw_error("/space/basis_type Spline needs a mesh of quads or hexes, element {} is of another type. Use Lagrange.", e);
+			}
+
+			if (disc_orders.maxCoeff() > 2)
+				logger().warn("The spline bases are quadratic, /space/discr_order {} is ignored.", disc_orders.maxCoeff());
+
+			int n_interior = 0;
+			for (int i = 0; i < mesh.n_boundary_elements(); ++i)
+			{
+				const bool is_boundary = mesh.is_volume() ? mesh.is_boundary_face(i) : mesh.is_boundary_edge(i);
+				const int id = mesh.get_boundary_id(i);
+				if (!is_boundary && id > 0 && id < std::numeric_limits<int>::max()) // max is the default id
+					++n_interior;
+			}
+			if (n_interior > 0)
+				logger().warn("The surface selections contain {} interior edges or faces, the spline bases ignore them.", n_interior);
+		}
 
 		bool should_use_iso_parametric(const mesh::Mesh &mesh, const json &args)
 		{
@@ -221,6 +248,10 @@ namespace polyfem::varform
 
 		this->output_path = out_path;
 		output_sampler_initialized_ = false;
+
+		const json::json_pointer save_nl_solve_sequence("/output/advanced/save_nl_solve_sequence");
+		if (args.contains(save_nl_solve_sequence) && args[save_nl_solve_sequence].get<bool>())
+			logger().warn("save_nl_solve_sequence is not implemented, no files are written for the nonlinear iterations.");
 	}
 
 	void VarForm::validate_time_dependence() const
@@ -233,6 +264,7 @@ namespace polyfem::varform
 	void VarForm::set_mesh(std::unique_ptr<mesh::Mesh> mesh, const double loading_mesh_time)
 	{
 		flush_output();
+		clear_solve_data();
 		set_obstacle(mesh::Obstacle());
 		mesh_ = std::move(mesh);
 		timings.loading_mesh_time = loading_mesh_time;
@@ -247,6 +279,7 @@ namespace polyfem::varform
 	void VarForm::set_geometry(mesh::LoadedGeometry geometry, const double loading_mesh_time)
 	{
 		flush_output();
+		clear_solve_data();
 		set_obstacle(std::move(geometry.obstacle));
 		mesh_ = std::move(geometry.fem);
 		timings.loading_mesh_time = loading_mesh_time;
@@ -256,7 +289,11 @@ namespace polyfem::varform
 			load_mesh(*mesh_, args);
 	}
 
-	void VarForm::set_obstacle(mesh::Obstacle &&) {}
+	void VarForm::set_obstacle(mesh::Obstacle &&obstacle)
+	{
+		if (obstacle.n_vertices() > 0 || !obstacle.planes().empty())
+			logger().warn("{} ignores the obstacles of the geometry.", name());
+	}
 
 	void VarForm::init_child_varform(
 		VarForm &child,
@@ -277,6 +314,7 @@ namespace polyfem::varform
 
 		mesh_->prepare_mesh();
 		stats.compute_mesh_stats(*mesh_);
+		timings.computing_poly_basis_time = 0; // summed over the finite element spaces
 		build_basis(*mesh_, should_use_iso_parametric(*mesh_, args), args);
 		assemble_rhs(*mesh_);
 		assemble_mass_mat(*mesh_, args);
@@ -345,9 +383,14 @@ namespace polyfem::varform
 
 		const bool use_continuous_gbasis = true;
 
+		if (basis_type == "Spline")
+			check_spline_mesh(mesh, disc_orders);
+
 		if (mesh.is_volume())
 		{
 			const Mesh3D &tmp_mesh = dynamic_cast<const Mesh3D &>(mesh);
+			if (mesh.is_rational())
+				log_and_throw_error("The mesh has rational weights, a rational geometry is supported only in 2D.");
 
 			if (basis_type == "Spline")
 			{
@@ -392,7 +435,7 @@ namespace polyfem::varform
 						geom_disc_orders, false, false, has_polys,
 						!use_continuous_gbasis, use_corner_quadrature,
 						*space.geometry->bases, boundary.local_boundary, poly_edge_to_data_geom,
-						space.geometry->mesh_nodes);
+						space.geometry->mesh_nodes, true);
 
 				space.n_bases = basis::LagrangeBasis2d::build_bases(
 					tmp_mesh, space_assembler_name, quadrature_order, mass_quadrature_order,
@@ -464,10 +507,16 @@ namespace polyfem::varform
 		varform::FESpace &space,
 		varform::VarFormBoundaryState &boundary)
 	{
-		if (space.poly_edge_to_data.empty() && space.polys.empty())
-		{
-			timings.computing_poly_basis_time = 0;
+		if (!mesh.has_poly())
 			return;
+
+		const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
+		if (poly_basis_type != "MeanValue" && poly_basis_type != "Wachspress")
+		{
+			if (!linear_assembler)
+				log_and_throw_error("The harmonic bases of polygons and polyhedra need a linear material, {} is not linear. In 2D use /space/poly_basis_type MeanValue or Wachspress.", space_assembler.name());
+			if (space.poly_edge_to_data.empty())
+				log_and_throw_error("The harmonic bases of polygons and polyhedra need neighbors that are not polygons or polyhedra. In 2D use /space/poly_basis_type MeanValue or Wachspress.");
 		}
 
 		const std::string space_assembler_name = space_assembler.name();
@@ -485,8 +534,6 @@ namespace polyfem::varform
 				if (poly_basis_type == "MeanValue" || poly_basis_type == "Wachspress")
 					log_and_throw_error("Barycentric bases not supported in 3D");
 
-				const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-				assert(linear_assembler);
 				new_bases = basis::PolygonalBasis3d::build_bases(
 					*linear_assembler,
 					n_harmonic_samples,
@@ -521,8 +568,6 @@ namespace polyfem::varform
 				}
 				else
 				{
-					const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-					assert(linear_assembler);
 					new_bases = basis::PolygonalBasis2d::build_bases(
 						*linear_assembler,
 						n_harmonic_samples,
@@ -547,8 +592,6 @@ namespace polyfem::varform
 				if (poly_basis_type == "MeanValue" || poly_basis_type == "Wachspress")
 					log_and_throw_error("Barycentric bases not supported in 3D");
 
-				const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-				assert(linear_assembler);
 				new_bases = basis::PolygonalBasis3d::build_bases(
 					*linear_assembler,
 					n_harmonic_samples,
@@ -583,8 +626,6 @@ namespace polyfem::varform
 				}
 				else
 				{
-					const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-					assert(linear_assembler);
 					new_bases = basis::PolygonalBasis2d::build_bases(
 						*linear_assembler,
 						n_harmonic_samples,
@@ -602,7 +643,7 @@ namespace polyfem::varform
 		}
 
 		timer.stop();
-		timings.computing_poly_basis_time = timer.getElapsedTime();
+		timings.computing_poly_basis_time += timer.getElapsedTime();
 		logger().info(" took {}s", timings.computing_poly_basis_time);
 
 		space.n_bases += new_bases;
@@ -616,6 +657,10 @@ namespace polyfem::varform
 		prepare();
 		if (checkpoint_reader_)
 			deserialize_checkpoint(checkpoint_reader_->get(), sol);
+		if (args["output"]["stats"].get<bool>() && !writes_solver_stats())
+			logger().warn("Option output/stats is ignored, energy.csv and stats.csv are only written for transient nonlinear elasticity.");
+		if (args["output"]["paraview"]["options"]["jacobian_validity"].get<bool>() && problem->is_scalar())
+			logger().warn("Option jacobian_validity is ignored, the solution is not a displacement.");
 		bool asynchronous = args["output"]["advanced"]["save_time_sequence"].get<bool>()
 							&& args["output"]["paraview"].value("async", true);
 		if (asynchronous && args["output"]["paraview"]["options"]["use_hdf5"].get<bool>())
@@ -749,8 +794,9 @@ namespace polyfem::varform
 			else if (order_json.is_string())
 			{
 				const Eigen::MatrixXi tmp = resources_.read_int_matrix(order_json.get<std::string>());
-				assert(tmp.size() == orders.size());
-				assert(tmp.cols() == 1);
+				if (tmp.cols() != 1 || tmp.rows() != orders.size())
+					log_and_throw_error("The file {} with the discretization orders has size {}x{}, it needs one row with one order for each of the {} elements.",
+										order_json.get<std::string>(), tmp.rows(), tmp.cols(), orders.size());
 				orders = tmp;
 			}
 			else if (order_json.is_array())
@@ -758,6 +804,7 @@ namespace polyfem::varform
 				orders.setOnes();
 				std::map<int, int> body_orders;
 				bool has_matching_order = false;
+				bool has_default_order = false;
 				for (const json &entry : order_json)
 				{
 					if (entry.contains("fe_space"))
@@ -774,6 +821,7 @@ namespace polyfem::varform
 					if (!entry.contains("id") || (entry["id"].is_number_integer() && entry["id"].get<int>() < 0))
 					{
 						orders.setConstant(order);
+						has_default_order = true;
 						continue;
 					}
 
@@ -787,12 +835,17 @@ namespace polyfem::varform
 				if (!has_matching_order)
 					log_and_throw_error("Missing discretization order for FE space {}.", fe_space_id);
 
+				std::set<int> missing_ids;
 				for (int e = 0; e < mesh.n_elements(); ++e)
 				{
 					const auto order = body_orders.find(mesh.get_body_id(e));
 					if (order != body_orders.end())
 						orders[e] = order->second;
+					else if (!has_default_order)
+						missing_ids.insert(mesh.get_body_id(e));
 				}
+				if (!missing_ids.empty())
+					logger().warn("No discretization order for the volume ids {}, they get order 1.", fmt::join(missing_ids, ", "));
 			}
 			else
 			{
@@ -817,11 +870,17 @@ namespace polyfem::varform
 
 		if (max_prism_order > 0)
 		{
+			int n_raised = 0;
 			for (int e = 0; e < mesh.n_elements(); ++e)
 			{
-				if (mesh.is_simplex(e) || mesh.is_pyramid(e))
+				if ((mesh.is_simplex(e) || mesh.is_pyramid(e)) && disc_orders[e] < max_prism_order)
+				{
 					disc_orders[e] = max_prism_order;
+					++n_raised;
+				}
 			}
+			if (n_raised > 0)
+				logger().warn("The order of {} tetrahedra and pyramids is raised to {}, the highest order of the prisms.", n_raised, max_prism_order);
 		}
 
 		logger().info(
@@ -992,10 +1051,12 @@ namespace polyfem::varform
 
 	Eigen::VectorXi VarForm::checkpoint_ordering(const FESpace &space) const
 	{
-		if (!space.mesh_nodes || space.mesh_nodes->n_nodes() != space.n_bases)
+		// The obstacle vertices follow the mesh nodes in the order of the obstacle, they are never reordered.
+		const int n_nodes = space.n_bases - space.n_obstacle_nodes;
+		if (!space.mesh_nodes || space.mesh_nodes->n_nodes() != n_nodes)
 			return {};
 
-		std::vector<int> nodes(space.n_bases);
+		std::vector<int> nodes(n_nodes);
 		std::iota(nodes.begin(), nodes.end(), 0);
 		std::stable_sort(nodes.begin(), nodes.end(), [&space](const int lhs, const int rhs) {
 			const RowVectorNd left = space.mesh_nodes->node_position(lhs);
@@ -1032,7 +1093,9 @@ namespace polyfem::varform
 		const std::string path = "/checkpoint/state/orderings/" + name;
 		if (!reader.exists(path))
 		{
-			if (checkpoint_reorder_enabled() || current_ordering.size() != 0)
+			if (!checkpoint_reorder_enabled() && space.n_obstacle_nodes > 0)
+				logger().warn("The checkpoint has no {}: cannot check that the nodes are numbered in the same way.", path);
+			else if (checkpoint_reorder_enabled() || current_ordering.size() != 0)
 				log_and_throw_error("Checkpoint reordering requires {}.", path);
 			return;
 		}
@@ -1100,8 +1163,9 @@ namespace polyfem::varform
 			const std::string vtu_path = resolve_output_path(fmt::format(step_name + "{:d}.vtu", global_t));
 			const std::string vtm_path = resolve_output_path(fmt::format(step_name + "{:d}.vtm", global_t));
 			const std::string pvd_path = resolve_output_path(args["output"]["paraview"]["file_name"]);
+			const double first_time = first_output_time(t0, dt);
 			const auto opts = export_options(current_space);
-			output_writer_->enqueue([&, current_space, opts, global_t, skip_frame, step_name, vtu_path, vtm_path, pvd_path] {
+			output_writer_->enqueue([&, current_space, opts, global_t, first_time, skip_frame, step_name, vtu_path, vtm_path, pvd_path] {
 				auto space = current_space;
 				auto obstacle = space.obstacle ? std::make_shared<mesh::Obstacle>(*space.obstacle) : nullptr;
 				space.obstacle = obstacle.get();
@@ -1116,7 +1180,7 @@ namespace polyfem::varform
 				if (!fields)
 					output_geometry_.save_vtu(vtu_path, space, output_field_function(solution, opts), time, dt, opts, *vtm, "", &writes);
 				return [this, space, obstacle, fields = std::move(fields), writes = std::move(writes), vtm = std::move(vtm),
-						time, dt, t0, opts, global_t, skip_frame, step_name, vtu_path, vtm_path, pvd_path]() mutable {
+						time, dt, first_time, opts, global_t, skip_frame, step_name, vtu_path, vtm_path, pvd_path]() mutable {
 					if (fields)
 						output_geometry_.save_vtu(vtu_path, space, fields, time, dt, opts, *vtm, "");
 					else
@@ -1124,7 +1188,7 @@ namespace polyfem::varform
 							write();
 					vtm->save(vtm_path);
 					if (!pvd_path.empty())
-						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, t0, dt, skip_frame);
+						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, first_time, dt, skip_frame);
 				};
 			});
 			return;
@@ -1140,7 +1204,7 @@ namespace polyfem::varform
 		output_geometry_.save_pvd(
 			resolve_output_path(args["output"]["paraview"]["file_name"]),
 			[step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); },
-			global_t, t0, dt, args["output"]["paraview"]["skip_frame"].get<int>());
+			global_t, first_output_time(t0, dt), dt, args["output"]["paraview"]["skip_frame"].get<int>());
 	}
 
 	void VarForm::flush_output() const
@@ -1177,23 +1241,67 @@ namespace polyfem::varform
 		return true;
 	}
 
-	void VarForm::save_subsolve(const int i, const int t, const Eigen::MatrixXd &solution) const
+	void VarForm::save_subsolve(const int i, const int step, const Eigen::MatrixXd &solution) const
 	{
 		const io::OutputSpace space = output_space();
 		if (!space.mesh || !args["output"]["advanced"]["save_solve_sequence_debug"].get<bool>())
 			return;
 
 		const bool has_time = args.contains("time") && !args["time"].is_null();
-		double dt = 1;
+		double time = 1, dt = 1; // static problems are solved at time 1
 		if (has_time)
+		{
 			dt = args["time"]["dt"];
+			time = args["time"]["t0"].get<double>() + step * dt;
+		}
 
 		ensure_output_sampler();
 		const auto opts = export_options(space);
 		output_geometry_.save_vtu(
 			resolve_output_path(fmt::format("solve_{:d}.vtu", i)),
-			space, output_field_function(solution, opts), t, dt,
+			space, output_field_function(solution, opts), time, dt,
 			opts);
+	}
+
+	void VarForm::export_nodal_data(const FESpace &space, const int value_dim, const Eigen::MatrixXd &solution, const bool reorder) const
+	{
+		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
+		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
+
+		Eigen::VectorXi input_to_node; // node of every input vertex, -1 without node
+		if (reorder && !(solution_path.empty() && nodes_path.empty()))
+		{
+			const Eigen::VectorXi &map = space.space_in_node_to_node;
+			if (map.size() == 0)
+				logger().warn("The order of the input vertices is not available for this space, the solution and the nodes are written in the order of polyfem.");
+			else
+			{
+				// The map ends with the last vertex that has a node.
+				input_to_node.setConstant(std::max<int>(map.size(), mesh_->n_vertices()), -1);
+				input_to_node.head(map.size()) = map;
+			}
+		}
+
+		if (!solution_path.empty())
+		{
+			const Eigen::MatrixXd primary = solution.topRows(std::min<int>(solution.rows(), space.n_bases * value_dim));
+			if (input_to_node.size() > 0)
+				io::write_matrix(solution_path, utils::unreorder_matrix(utils::unflatten(primary, value_dim), input_to_node, input_to_node.size()));
+			else
+				io::write_matrix(solution_path, primary);
+		}
+
+		if (!nodes_path.empty())
+		{
+			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space.n_bases, mesh_->dimension());
+			for (const basis::ElementBases &element_bases : space.basis_list())
+				for (const basis::Basis &basis : element_bases.bases)
+					for (const auto &global : basis.global())
+						nodes.row(global.index) = global.node;
+			if (input_to_node.size() > 0)
+				nodes = utils::unreorder_matrix(nodes, input_to_node, input_to_node.size());
+			io::write_matrix(nodes_path, nodes);
+		}
 	}
 
 	void VarForm::notify_time_step(const int t, const int time_steps, const double t0, const double dt) const
@@ -1207,6 +1315,11 @@ namespace polyfem::varform
 		return t + output_index_offset_;
 	}
 
+	double VarForm::first_output_time(const double t0, const double dt) const
+	{
+		return t0 - output_index_offset_ * dt;
+	}
+
 	std::string VarForm::resolve_output_path(const std::string &path) const
 	{
 		if (output_path.empty() || path.empty() || std::filesystem::path(path).is_absolute())
@@ -1216,38 +1329,62 @@ namespace polyfem::varform
 		return std::filesystem::weakly_canonical(std::filesystem::path(output_path) / path).string();
 	}
 
+	double VarForm::mass_time(const assembler::Density &density, const bool has_inertia) const
+	{
+		if (!problem->is_time_dependent() || !args.contains("/time/t0"_json_pointer))
+			return 1;
+
+		const double t0 = args["time"]["t0"];
+		if (!has_inertia || !density.is_time_dependent())
+			return t0;
+
+		const auto check = [&](const int element, const double t) {
+			for (int i = 0; i < mesh_->n_cell_vertices(element); ++i)
+			{
+				const RowVectorNd point = mesh_->point(mesh_->element_vertex(element, i));
+				const double initial = density(point, point, t0, element);
+				if (std::abs(density(point, point, t, element) - initial) > 1e-12 * std::abs(initial))
+					log_and_throw_error(
+						"The density or the heat capacity of the body {} changes with time, but the inertia is only implemented for values that are constant in time.",
+						mesh_->get_body_id(element));
+			}
+		};
+
+		const double dt = args["time"]["dt"];
+		const int time_steps = args["time"]["time_steps"];
+		std::set<int> bodies;
+		for (int e = 0; e < mesh_->n_elements(); ++e)
+		{
+			if (bodies.insert(mesh_->get_body_id(e)).second)
+				for (int step = 1; step < time_steps; ++step)
+					check(e, t0 + step * dt);
+			check(e, t0 + time_steps * dt);
+		}
+		return t0;
+	}
+
 	void VarForm::rebuild_node_positions(
 		const std::vector<basis::ElementBases> &bases,
 		const std::vector<int> &node_ids,
 		std::vector<RowVectorNd> &positions)
 	{
-		positions.resize(node_ids.size());
+		positions.assign(node_ids.size(), RowVectorNd());
+
+		std::unordered_map<int, std::vector<int>> entries; // of every node in node_ids
 		for (int n = 0; n < int(node_ids.size()); ++n)
-		{
-			const int node_id = node_ids[n];
-			bool found = false;
-			for (const auto &bs : bases)
-			{
-				for (const auto &b : bs.bases)
+			entries[node_ids[n]].push_back(n);
+
+		for (const auto &bs : bases)
+			for (const auto &b : bs.bases)
+				for (const auto &lg : b.global())
 				{
-					for (const auto &lg : b.global())
-					{
-						if (lg.index == node_id)
-						{
-							positions[n] = lg.node;
-							found = true;
-							break;
-						}
-					}
-
-					if (found)
-						break;
+					const auto it = entries.find(lg.index);
+					if (it == entries.end())
+						continue;
+					for (const int n : it->second)
+						positions[n] = lg.node;
+					entries.erase(it);
 				}
-
-				if (found)
-					break;
-			}
-			assert(found);
-		}
+		assert(entries.empty());
 	}
 } // namespace polyfem::varform

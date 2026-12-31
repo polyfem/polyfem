@@ -92,7 +92,24 @@ namespace polyfem::assembler
 			OutputStress stress(deformation);
 			stress.needs_stress = need_stress;
 			stress.needs_energy = need_energy;
-			if ((need_stress || need_energy) && !compute_output_stress(data, vals, p, gradient, stress))
+			if (data.free_stretch && (need_stress || need_energy))
+			{
+				const double stretch = (*data.free_stretch)(p);
+				const MatrixNd elastic_deformation = deformation / stretch;
+				OutputStress elastic(elastic_deformation);
+				elastic.needs_stress = need_stress;
+				elastic.needs_energy = need_energy;
+				if (!compute_output_stress(data, vals, p, elastic_deformation - MatrixNd::Identity(size(), size()), elastic))
+					return false;
+				stress.energy = elastic.energy;
+				stress.has_stress = elastic.has_stress;
+				if (need_stress && elastic.has_stress)
+				{
+					stress.native = elastic.tensor(ElasticityTensorType::PK1) / stretch;
+					stress.native_type = ElasticityTensorType::PK1;
+				}
+			}
+			else if ((need_stress || need_energy) && !compute_output_stress(data, vals, p, gradient, stress))
 				return false;
 			emit(p, stress);
 		}
@@ -144,7 +161,7 @@ namespace polyfem::assembler
 		if (tensor)
 		{
 			tensor->clear();
-			for (const char *field : {"cauchy_stess", "pk1_stess", "pk2_stess", "F"})
+			for (const char *field : {"cauchy_stress", "pk1_stress", "pk2_stress", "F"})
 				tensor->emplace_back(field, Eigen::MatrixXd(data.local_pts.rows(), size() * size()));
 			tensor->emplace_back("energy", Eigen::MatrixXd(data.local_pts.rows(), 1));
 		}
@@ -238,7 +255,9 @@ namespace polyfem::assembler
 			{
 				// assert(rows == cols);
 				// cache = std::make_unique<DenseMatrixCache>();
-				cache = std::make_unique<SparseMatrixCache>();
+				auto sparse_cache = std::make_unique<SparseMatrixCache>();
+				sparse_cache->disable_mapping(); // these matrices are assembled once
+				cache = std::move(sparse_cache);
 				cache->reserve(buffer_size);
 				cache->init(rows, cols);
 			}
@@ -388,6 +407,11 @@ namespace polyfem::assembler
 		}
 
 		std::set<int> missing;
+		for (const int bid : body_ids)
+			if (materials.count(bid) == 0)
+				missing.insert(bid);
+		if (!missing.empty())
+			log_and_throw_error("Missing material parameters for the bodies {}", fmt::join(missing, ", "));
 
 		std::map<int, int> body_element_count;
 		std::vector<int> eid_to_eid_in_body(body_ids.size());
@@ -400,22 +424,9 @@ namespace polyfem::assembler
 
 		for (int e = 0; e < body_ids.size(); ++e)
 		{
-			const int bid = body_ids[e];
-			const auto it = materials.find(bid);
-			if (it == materials.end())
-			{
-				missing.insert(bid);
-				continue;
-			}
-
-			json tmp = it->second;
+			json tmp = materials.at(body_ids[e]);
 			tmp[MATERIAL_ELEMENT_INDEX] = eid_to_eid_in_body[e];
 			this->add_multimaterial(e, tmp, units, resources);
-		}
-
-		for (int bid : missing)
-		{
-			logger().warn("Missing material parameters for body {}", bid);
 		}
 	}
 
@@ -617,7 +628,7 @@ namespace polyfem::assembler
 						long int count = 0;
 						for (int k = 0; k < cache.mat().outerSize(); ++k)
 						{
-							for (Eigen::SparseMatrix<double>::InnerIterator it(cache.mat(), k); it; ++it)
+							for (StiffnessMatrix::InnerIterator it(cache.mat(), k); it; ++it)
 							{
 								assert(count < cache.mat().nonZeros());
 								triplets[offset + count++] = Eigen::Triplet<double>(it.row(), it.col(), it.value());
@@ -1075,9 +1086,8 @@ namespace polyfem::assembler
 
 						for (int j = 0; j < local_size; ++j)
 						{
+							// Keep zeros: mat_cache reuses the pattern of the first assembly.
 							const double local_value = local_hessian(i, j);
-							if (local_value == 0)
-								continue;
 
 							const std::vector<basis::Local2Global> *global_j = nullptr;
 							int component_j = -1;

@@ -25,21 +25,16 @@ namespace polyfem::assembler
 
 		void set_size(const int size) override;
 
-		void set_stiffness_tensor(int i, int j, const double val);
-		double stifness_tensor(int i, int j) const;
-
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 
 		std::string name() const override { return "SaintVenant"; }
-		bool allow_inversion() const override { return true; }
 		std::map<std::string, ParamFunc> parameters() const override;
 
 		bool compute_output_stress(const OutputData &data, const ElementAssemblyValues &vals,
 								   Eigen::Index point, const MatrixNd &displacement_gradient, OutputStress &stress) const override;
 
 	private:
-		ElasticityTensor elasticity_tensor_;
-		FiberDirection fiber_direction_;
+		ElasticityTensorField elasticity_tensor_;
 
 		template <typename T, unsigned long N>
 		T stress(const ElasticityTensor &elasticity_tensor, const std::array<T, N> &strain, const int j) const;

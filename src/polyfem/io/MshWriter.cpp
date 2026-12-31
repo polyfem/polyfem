@@ -1,9 +1,64 @@
 #include "MshWriter.hpp"
 
+#include <polyfem/utils/Logger.hpp>
+
 #include <mshio/mshio.h>
+
+#include <algorithm>
+#include <fstream>
+#include <map>
+#include <sstream>
 
 namespace polyfem::io
 {
+	namespace
+	{
+		/// Gmsh type of a linear element
+		int gmsh_element_type(const bool is_volume, const int n_vertices)
+		{
+			if (!is_volume && n_vertices == 3)
+				return 2; // triangle
+			if (!is_volume && n_vertices == 4)
+				return 3; // quad
+			if (is_volume && n_vertices == 4)
+				return 4; // tet
+			if (is_volume && n_vertices == 8)
+				return 5; // hex
+			if (is_volume && n_vertices == 6)
+				return 6; // prism
+			if (is_volume && n_vertices == 5)
+				return 7; // pyramid
+			log_and_throw_error("Cannot write a {} element with {} vertices to a Gmsh file.", is_volume ? "3D" : "2D", n_vertices);
+		}
+
+		/// The section with the surfaces and volumes of a binary file. The library writes 8 bytes for every
+		/// physical group, but the format has 4 bytes.
+		std::string binary_entities(const mshio::Entities &entities)
+		{
+			std::string section = "$Entities\n";
+			const auto append = [&](const auto &value) { section.append(reinterpret_cast<const char *>(&value), sizeof(value)); };
+			const auto append_all = [&](const auto &list) {
+				for (const auto &entity : list)
+				{
+					append(entity.tag);
+					for (const double bound : {entity.min_x, entity.min_y, entity.min_z, entity.max_x, entity.max_y, entity.max_z})
+						append(bound);
+					append(entity.physical_group_tags.size());
+					for (const int tag : entity.physical_group_tags)
+						append(tag);
+					append(size_t(0)); // boundaries
+				}
+			};
+			append(size_t(0)); // points
+			append(size_t(0)); // curves
+			append(entities.surfaces.size());
+			append(entities.volumes.size());
+			append_all(entities.surfaces);
+			append_all(entities.volumes);
+			return section + "\n$EndEntities\n";
+		}
+	} // namespace
+
 	void MshWriter::write(
 		const std::string &path,
 		const mesh::Mesh &mesh,
@@ -11,7 +66,7 @@ namespace polyfem::io
 	{
 		Eigen::MatrixXd points(mesh.n_vertices(), mesh.dimension());
 		for (int i = 0; i < mesh.n_vertices(); ++i)
-			points.col(i) = mesh.point(i);
+			points.row(i) = mesh.point(i);
 
 		std::vector<std::vector<int>> cells(mesh.n_elements());
 		for (int i = 0; i < mesh.n_elements(); ++i)
@@ -57,6 +112,38 @@ namespace polyfem::io
 		format.file_type = binary ? 1 : 0; // 0: ASCII, 1: binary.
 		format.data_size = sizeof(size_t); // Size of data, defined as sizeof(size_t) = 8.
 
+		// One entity per body, whose physical group is the body id. Without a physical group the id is 0.
+		const bool has_ids = std::any_of(body_ids.begin(), body_ids.end(), [](const int id) { return id != 0; });
+		std::map<int, int> entity_tags;
+		if (has_ids)
+		{
+			for (const int id : body_ids)
+				entity_tags.emplace(id, 0);
+			const Eigen::RowVectorXd min = points.colwise().minCoeff(), max = points.colwise().maxCoeff();
+			const auto add_entity = [&](auto &entities, const int tag, const int id) {
+				entities.emplace_back();
+				auto &entity = entities.back();
+				entity.tag = tag;
+				entity.min_x = min(0);
+				entity.min_y = min(1);
+				entity.min_z = is_volume ? min(2) : 0;
+				entity.max_x = max(0);
+				entity.max_y = max(1);
+				entity.max_z = is_volume ? max(2) : 0;
+				if (id != 0)
+					entity.physical_group_tags.push_back(id);
+			};
+			int n_entities = 0;
+			for (auto &[id, tag] : entity_tags)
+			{
+				tag = ++n_entities;
+				if (points.cols() == 3)
+					add_entity(out.entities.volumes, tag, id);
+				else
+					add_entity(out.entities.surfaces, tag, id);
+			}
+		}
+
 		auto &nodes = out.nodes;
 		nodes.num_entity_blocks = 1;     // Number of node blocks.
 		nodes.num_nodes = points.rows(); // Total number of nodes.
@@ -90,43 +177,36 @@ namespace polyfem::io
 		for (int i = 0; i < cells.size(); ++i)
 		{
 			auto &block = elements.entity_blocks[i];
-			block.entity_dim = points.cols(); // The dimension of the elements.
-			block.entity_tag = 1;             // The entity these elements belongs to.
+			block.entity_dim = points.cols();                             // The dimension of the elements.
+			block.entity_tag = has_ids ? entity_tags.at(body_ids[i]) : 1; // The entity these elements belongs to.
 			const int n_local_v = cells[i].size();
-			// only tet and tri for the moment
-			assert(n_local_v == 3 || n_local_v == 4);
 
-			block.element_type = n_local_v == 3 ? 2 : 4; // See element type table below.
-			block.num_elements_in_block = 1;             // The number of elements in this block.
+			block.element_type = gmsh_element_type(is_volume, n_local_v);
+			block.num_elements_in_block = 1; // The number of elements in this block.
 			block.data.push_back(i + 1);
 			for (int j = 0; j < n_local_v; ++j)
 				block.data.push_back(cells[i][j] + 1); // See more detail below.
-
-			// block.entity_tag = body_ids.empty() ? 0 : body_ids[i];
 		}
 
-		// Add physical groups based on body ids
-		// std::vector<int> unique_body_ids = body_ids;
-		// if (unique_body_ids.size() == 0)
-		// 	unique_body_ids.push_back(0); // default body id
-		// std::sort(unique_body_ids.begin(), unique_body_ids.end());
-		// unique_body_ids.erase(std::unique(unique_body_ids.begin(), unique_body_ids.end()), unique_body_ids.end());
-		// for (const int body_id : body_ids)
-		// {
-		// 	if (points.cols() == 2)
-		// 	{
-		// 		out.entities.surfaces.emplace_back();
-		// 		out.entities.surfaces.back().tag = body_id;
-		// 		out.entities.surfaces.back().physical_group_tags.push_back(body_id);
-		// 	}
-		// 	else
-		// 	{
-		// 		out.entities.volumes.emplace_back();
-		// 		out.entities.volumes.back().tag = body_id;
-		// 		out.entities.volumes.back().physical_group_tags.push_back(body_id);
-		// 	}
-		// }
+		if (!binary || !has_ids)
+		{
+			mshio::save_msh(path, out);
+			return;
+		}
 
-		mshio::save_msh(path, out);
+		// The entities are between the format and the nodes.
+		const std::string entities = binary_entities(out.entities);
+		out.entities = mshio::Entities();
+		std::ostringstream content;
+		mshio::save_msh(content, out);
+		mshio::MshSpec format_only;
+		format_only.mesh_format = out.mesh_format;
+		std::ostringstream header;
+		mshio::save_msh(header, format_only);
+
+		std::ofstream file(path, std::ios::binary);
+		file << header.str() << entities << content.str().substr(header.str().size());
+		if (!file.good())
+			log_and_throw_error("Unable to write the mesh {}", path);
 	}
 } // namespace polyfem::io

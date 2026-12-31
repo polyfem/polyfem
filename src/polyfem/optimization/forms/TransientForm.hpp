@@ -14,7 +14,7 @@ namespace polyfem::solver
 	class TransientForm : public AdjointForm
 	{
 	public:
-		TransientForm(const VariableToSimulationGroup &variable_to_simulations, const int time_steps, const double dt, const std::string &transient_integral_type, const std::vector<int> &steps, const std::shared_ptr<StaticForm> &obj) : AdjointForm(variable_to_simulations), time_steps_(time_steps), dt_(dt), steps_(steps), obj_(obj), transient_integral_type_(transient_integral_type) {}
+		TransientForm(const VariableToSimulationGroup &variable_to_simulations, const int time_steps, const double dt, const std::string &transient_integral_type, const std::vector<int> &steps, const std::shared_ptr<StaticForm> &obj);
 		virtual ~TransientForm() = default;
 
 		virtual Eigen::MatrixXd compute_adjoint_rhs(const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const override;
@@ -42,10 +42,12 @@ namespace polyfem::solver
 		std::string transient_integral_type_;
 	};
 
+	/// @brief Harmonic sum 1 / (1 / J_1 + 1 / J_2 + ...) of a static objective at some time steps, a smooth
+	/// replacement of the minimum.
 	class ProxyTransientForm : public TransientForm
 	{
 	public:
-		ProxyTransientForm(const VariableToSimulationGroup &variable_to_simulations, const int time_steps, const double dt, const std::string &transient_integral_type, const std::vector<int> &steps, const std::shared_ptr<StaticForm> &obj) : TransientForm(variable_to_simulations, time_steps, dt, transient_integral_type, steps, obj) {}
+		ProxyTransientForm(const VariableToSimulationGroup &variable_to_simulations, const int time_steps, const double dt, const std::vector<int> &steps, const std::shared_ptr<StaticForm> &obj) : TransientForm(variable_to_simulations, time_steps, dt, "steps", steps, obj) {}
 		virtual ~ProxyTransientForm() = default;
 
 		Eigen::MatrixXd compute_adjoint_rhs(const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const override;

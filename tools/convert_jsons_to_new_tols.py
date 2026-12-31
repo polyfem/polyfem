@@ -150,7 +150,7 @@ def update_json(in_json_path, out_json_path, is_common_file):
 
             old_al_derivative_along_delta_x_tol = get_old_tol(sim_config, "derivative_along_delta_x", in_json_path, "augmented_lagrangian")
             if old_al_derivative_along_delta_x_tol[1] and old_al_derivative_along_delta_x_tol[0] * old_scale != 0:
-                update_field(sim_config, ["solver", "augmented_lagrangian", "nonlinear", "advanced", "derivative_along_delta_x"], old_al_derivative_along_delta_x_tol[0] * old_scale, create_new=True)
+                update_field(sim_config, ["solver", "augmented_lagrangian", "nonlinear", "advanced", "derivative_along_delta_x_tol"], old_al_derivative_along_delta_x_tol[0] * old_scale, create_new=True)
 
             old_al_use_grad_norm_tol = get_old_tol(sim_config, "use_grad_norm_tol", in_json_path, "augmented_lagrangian")
             if old_al_use_grad_norm_tol[1] and old_al_use_grad_norm_tol[0] * old_scale != 1e-6:

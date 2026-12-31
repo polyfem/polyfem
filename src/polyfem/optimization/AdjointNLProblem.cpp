@@ -4,6 +4,7 @@
 #include <polyfem/Common.hpp>
 #include <polyfem/optimization/VarFormDiff.hpp>
 #include <polyfem/optimization/DiffCache.hpp>
+#include <polyfem/optimization/var2sims/ShapeVariableToSimulation.hpp>
 #ifdef POLYFEM_WITH_INFLATOR
 #include <polyfem/optimization/var2sims/InflatedPeriodicShapeVariableToSimulation.hpp>
 #endif
@@ -43,6 +44,38 @@ namespace polyfem::solver
 			variables_to_simulation.compute_state_variable(ParameterType::PeriodicShape, *current_varform, x, X);
 
 			return X;
+		}
+
+		/// Whether some vertices of an optimized shape are not set by the shape variables.
+		bool has_free_vertices(
+			const VariableToSimulationGroup &variables_to_simulation,
+			const std::vector<std::shared_ptr<varform::DifferentiableVarForm>> &all_varforms)
+		{
+			for (const auto &varform : all_varforms)
+			{
+				bool has_shape = false;
+				Eigen::VectorXi is_set = Eigen::VectorXi::Zero(varform->get_mesh().n_vertices() * varform->get_mesh().dimension());
+				for (const auto &mapping : variables_to_simulation.data)
+				{
+					if (!mapping->affects_varform(*varform))
+						continue;
+					if (mapping->parameter_type() == ParameterType::PeriodicShape)
+					{
+						has_shape = true;
+						is_set.setOnes();
+					}
+					else if (const auto *shape = dynamic_cast<const ShapeVariableToSimulation *>(mapping.get()))
+					{
+						has_shape = true;
+						for (const int vertex : shape->active_geometry_nodes())
+							for (const int d : shape->active_dimensions())
+								is_set(vertex * varform->get_mesh().dimension() + d) = 1;
+					}
+				}
+				if (has_shape && is_set.minCoeff() == 0)
+					return true;
+			}
+			return false;
 		}
 
 		// Class to represent a graph
@@ -134,7 +167,6 @@ namespace polyfem::solver
 		  all_diff_caches_(all_diff_caches),
 		  save_freq(args["output"]["save_frequency"]),
 		  enable_slim(args["solver"]["advanced"]["enable_slim"]),
-		  smooth_line_search(args["solver"]["advanced"]["smooth_line_search"]),
 		  solve_in_parallel(args["solver"]["advanced"]["solve_in_parallel"]),
 		  remeshing_trigger_(std::move(remeshing_trigger))
 	{
@@ -143,18 +175,24 @@ namespace polyfem::solver
 		// Inflation can change connectivity, so fixed-connectivity mesh smoothing cannot be applied.
 		for (const auto &mapping : variables_to_simulation_.data)
 		{
-			if (dynamic_cast<InflatedPeriodicShapeVariableToSimulation *>(mapping.get()) && (enable_slim || smooth_line_search))
+			if (dynamic_cast<InflatedPeriodicShapeVariableToSimulation *>(mapping.get()) && enable_slim)
 			{
-				log_and_throw_adjoint_error("Inflated meshes require enable_slim=false and smooth_line_search=false.");
+				log_and_throw_adjoint_error("Inflated meshes require enable_slim=false.");
 			}
 		}
 #endif
 
+		if (enable_slim && !has_free_vertices(variables_to_simulation_, all_varforms_))
+		{
+			adjoint_logger().warn("enable_slim has no effect, because the shape variables set the positions of all vertices. Select only a part of the vertices with active_geometry_nodes, for example the boundary.");
+			enable_slim = false;
+		}
+
 		if (enable_slim && args["solver"]["nonlinear"]["advanced"]["apply_gradient_fd"] != "None")
 			adjoint_logger().warn("SLIM may affect the finite difference result!");
 
-		if (enable_slim && smooth_line_search)
-			adjoint_logger().warn("Both in-line-search SLIM and after-line-search SLIM are ON!");
+		if (args["solver"]["advanced"]["smooth_line_search"])
+			adjoint_logger().warn("The option smooth_line_search has no effect. Use enable_slim to smooth the mesh after each step.");
 
 		if (args["output"]["solution"] != "")
 		{
@@ -171,9 +209,25 @@ namespace polyfem::solver
 		for (int index = 0; index < all_varforms.size(); ++index)
 		{
 			int source = args["states"][index]["initial_guess"].get<int>();
+			if (source < -1 || source >= int(all_varforms.size()))
+				log_and_throw_adjoint_error(
+					"\"initial_guess\" of state {} must be the index of a state or -1, but it is {} and there are {} state(s).",
+					index, source, all_varforms.size());
+			if (source >= 0 && solve_in_parallel)
+				log_and_throw_adjoint_error(
+					"State {} uses \"initial_guess\", which requires \"solve_in_parallel\" to be false.", index);
 			initial_guess_sources_[index] = source;
 		}
 		{
+			// Each state has at most one source, so a chain that is longer than the number of states is a cycle.
+			for (int index = 0; index < all_varforms.size(); ++index)
+			{
+				int length = 0;
+				for (int source = initial_guess_sources_[index]; source >= 0; source = initial_guess_sources_[source])
+					if (++length > all_varforms.size())
+						log_and_throw_adjoint_error("The \"initial_guess\" of state {} depends on itself.", index);
+			}
+
 			Graph G(all_varforms.size());
 			for (int k = 0; k < all_varforms.size(); k++)
 			{
@@ -200,7 +254,17 @@ namespace polyfem::solver
 		// A changed initial guess can select a different equilibrium branch even if the target's parameters are unchanged.
 		for (const int index : solve_in_order)
 			if (initial_guess_sources_[index] >= 0 && active_varform_mask[initial_guess_sources_[index]])
+			{
 				active_varform_mask[index] = true;
+				// The equilibrium itself depends on the start with friction and with the normals of the previous solution.
+				const json &state = all_varforms_[index]->get_args();
+				const json &contact = state["contact"];
+				const bool has_friction = contact["enabled"].get<bool>() && contact["friction_coefficient"] != 0;
+				if (has_friction || !state["boundary_conditions"]["normal_aligned_neumann_boundary"].empty())
+					log_and_throw_adjoint_error(
+						"The \"initial_guess\" of state {} depends on the variables. This is not supported with {}.",
+						index, has_friction ? "friction (contact/friction_coefficient)" : "boundary_conditions/normal_aligned_neumann_boundary");
+			}
 	}
 
 	AdjointNLProblem::AdjointNLProblem(
@@ -238,8 +302,10 @@ namespace polyfem::solver
 
 			{
 				POLYFEM_SCOPED_TIMER("adjoint solve");
+				// Only the variables read the adjoints, each one those of the states that it affects.
 				for (int i = 0; i < all_varforms_.size(); i++)
-					solve_adjoint_cached(*all_varforms_[i], *all_diff_caches_[i], form_->compute_reduced_adjoint_rhs(x, *all_varforms_[i], *all_diff_caches_[i]));
+					if (active_varform_mask[i])
+						solve_adjoint_cached(*all_varforms_[i], *all_diff_caches_[i], form_->compute_reduced_adjoint_rhs(x, *all_varforms_[i], *all_diff_caches_[i]));
 			}
 
 			{
@@ -258,46 +324,6 @@ namespace polyfem::solver
 
 	bool AdjointNLProblem::is_step_valid(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1)
 	{
-		bool need_rebuild_basis = false;
-
-		// update to new parameter and check if the new parameter is valid to solve
-		for (const auto &v : variables_to_simulation_.data)
-			if (v->parameter_type() == ParameterType::Shape || v->parameter_type() == ParameterType::PeriodicShape)
-				need_rebuild_basis = true;
-
-		if (need_rebuild_basis && smooth_line_search)
-		{
-			Eigen::MatrixXd X, V0, V1;
-			Eigen::MatrixXi F;
-
-			for (auto varform : all_varforms_)
-			{
-
-				V1 = utils::unflatten(
-					get_updated_mesh_nodes(variables_to_simulation_, varform, x1),
-					varform->get_mesh().dimension());
-				varform->get_vertices(V0);
-				varform->get_elements(F);
-
-				Eigen::MatrixXd V_smooth;
-				bool slim_success = polyfem::mesh::apply_slim(V0, F, V1, V_smooth);
-				if (!slim_success)
-				{
-					adjoint_logger().info("SLIM failed, step not valid!");
-					return false;
-				}
-
-				V1 = V_smooth;
-
-				bool flipped = utils::is_flipped(V1, F);
-				if (flipped)
-				{
-					adjoint_logger().info("Found flipped element in LS, step not valid!");
-					return false;
-				}
-			}
-		}
-
 		return form_->is_step_valid(x0, x1);
 	}
 
@@ -359,10 +385,13 @@ namespace polyfem::solver
 				continue;
 			adjoint_logger().debug("Save final vtu to file {} ...", vis_mesh_path);
 
-			double tend = varform->get_args().value("tend", 1.0);
+			double tend = 1;
 			double dt = 1;
 			if (!varform->get_args()["time"].is_null())
+			{
+				tend = varform->get_args()["time"]["tend"];
 				dt = varform->get_args()["time"]["dt"];
+			}
 
 			Eigen::MatrixXd sol = diff_cache->u(-1);
 
@@ -378,7 +407,7 @@ namespace polyfem::solver
 			varform->get_vertices(V);
 			varform->get_elements(F);
 			if (varform->get_mesh().is_volume())
-				io::MshWriter::write(rest_mesh_path, V, F, varform->get_mesh().get_body_ids(), true, false);
+				io::MshWriter::write(rest_mesh_path, V, F, varform->get_mesh().get_body_ids(), /*is_volume=*/true, /*binary=*/true);
 			else
 				io::OBJWriter::write(rest_mesh_path, V, F);
 		}
@@ -406,8 +435,6 @@ namespace polyfem::solver
 		solve_pde();
 
 		form_->solution_changed(newX);
-
-		curr_x = newX;
 	}
 
 	bool AdjointNLProblem::after_line_search_custom_operation(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1)
@@ -456,6 +483,8 @@ namespace polyfem::solver
 
 	void AdjointNLProblem::solve_pde()
 	{
+		cur_grad.resize(0);
+
 		if (solve_in_parallel)
 		{
 			adjoint_logger().info("Run simulations in parallel...");
@@ -465,14 +494,16 @@ namespace polyfem::solver
 				{
 					auto &varform = all_varforms_[i];
 					auto &diff_cache = all_diff_caches_[i];
-					if (active_varform_mask[i] || diff_cache->size() == 0)
+					if (active_varform_mask[i] || !diff_cache->is_current(*varform))
 					{
+						diff_cache->clear();
 						const auto *initial_conditions = diff_cache->initial_condition_override ? &*diff_cache->initial_condition_override : nullptr;
 						const varform::ForwardStepCallback post_step = [varform, diff_cache](const int step, const Eigen::MatrixXd &solution) {
 							diff_cache->cache_transient(step, *varform, solution, nullptr);
 						};
 						Eigen::MatrixXd solution;
 						varform->solve(solution, initial_conditions, post_step, true);
+						diff_cache->set_complete(*varform);
 					}
 				}
 			});
@@ -481,15 +512,18 @@ namespace polyfem::solver
 		{
 			adjoint_logger().info("Run simulations in serial...");
 
+			std::vector<bool> is_solved(all_varforms_.size(), false);
 			for (int i : solve_in_order)
 			{
 				auto &varform = all_varforms_[i];
 				auto &diff_cache = all_diff_caches_[i];
-				if (active_varform_mask[i] || diff_cache->size() == 0)
+				const int source = initial_guess_sources_[i];
+				if (active_varform_mask[i] || !diff_cache->is_current(*varform) || (source >= 0 && is_solved[source]))
 				{
+					diff_cache->clear();
+					is_solved[i] = true;
 					const auto *initial_conditions = diff_cache->initial_condition_override ? &*diff_cache->initial_condition_override : nullptr;
 					varform::InitialConditionOverride continuation;
-					const int source = initial_guess_sources_[i];
 					if (source >= 0)
 					{
 						Eigen::MatrixXd target_vertices;
@@ -516,11 +550,10 @@ namespace polyfem::solver
 					};
 					Eigen::MatrixXd solution;
 					varform->solve(solution, initial_conditions, post_step, true);
+					diff_cache->set_complete(*varform);
 				}
 			}
 		}
-
-		cur_grad.resize(0);
 	}
 
 	bool AdjointNLProblem::stop(const TVector &x)

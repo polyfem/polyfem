@@ -13,6 +13,7 @@
 
 #include <string>
 #include <algorithm>
+#include <map>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -78,7 +79,8 @@ namespace polyfem::solver
 		{
 			log_and_throw_adjoint_error("Fail to construct dirichlet boundary variable to simulation. Reason: {}", reason);
 		}
-		if (!is_active_time_slices_valid(active_time_slices_, varforms_, reason))
+		if (!is_active_time_slices_valid(active_time_slices_, varforms_, reason)
+			|| !is_boundary_time_valid(active_boundary_ids_, "dirichlet_boundary", varforms_, reason))
 		{
 			log_and_throw_adjoint_error("Fail to construct dirichlet boundary variable to simulation. Reason: {}", reason);
 		}
@@ -149,7 +151,7 @@ namespace polyfem::solver
 			Eigen::MatrixXd adjoint_nu = get_adjoint_mat(*varform, *diff_cache, 1);
 
 			Eigen::VectorXd node_term;
-			AdjointTools::dJ_dirichlet_transient_adjoint_term(*varform, adjoint_nu, adjoint_p, node_term);
+			AdjointTools::dJ_dirichlet_transient_adjoint_term(*varform, *diff_cache, adjoint_nu, adjoint_p, node_term);
 
 			int boundary_node_num = varform->boundary_state().boundary_nodes.size();
 			assert(node_term.size() == time_steps_ * boundary_node_num);
@@ -194,7 +196,7 @@ namespace polyfem::solver
 		for (int bi = 0; bi < active_boundary_ids_.size(); ++bi)
 		{
 			int boundary_id = active_boundary_ids_(bi);
-			auto pred = [boundary_id](const json &bc) { return bc["id"].get<int>() == boundary_id; };
+			auto pred = [boundary_id](const json &bc) { return bc.is_object() && has_boundary_id(bc, boundary_id); };
 			auto iter = std::find_if(boundary_jsons.begin(), boundary_jsons.end(), pred);
 			if (iter == boundary_jsons.end())
 			{
@@ -202,22 +204,16 @@ namespace polyfem::solver
 			}
 
 			// User can specify dirichlet boundary value via list of value, const value, expression, or file.
-			// We only support list of value.
+			// We only support list of value and const value.
 			const json &value = (*iter)["value"];
-			Eigen::MatrixXd dirichlet_mat;
-			try
+			Eigen::MatrixXd dirichlet_mat = Eigen::MatrixXd::Zero(time_steps_ + 1, dim_);
+			for (int c = 0; c < dim_; ++c)
 			{
-				dirichlet_mat = value;
-			}
-			catch (std::exception &err)
-			{
-			}
-
-			int required_cols = time_steps_ + 1;
-			if (dirichlet_mat.rows() != dim_ || dirichlet_mat.cols() != required_cols)
-			{
-				logger().warn("Unsupported value type for dirichlet boundary id {}; inverse_eval falling back to zero.", boundary_id);
-				dirichlet_mat = Eigen::MatrixXd::Zero(dim_, time_steps_ + 1);
+				Eigen::VectorXd values;
+				if (value.is_array() && c < value.size() && time_step_values(value[c], time_steps_ + 1, values))
+					dirichlet_mat.col(c) = values;
+				else
+					logger().warn("Unsupported value type for component {} of dirichlet boundary id {}; inverse_eval falling back to zero.", c, boundary_id);
 			}
 
 			for (int ti = 0; ti < active_time_slices_.size(); ++ti)
@@ -226,7 +222,7 @@ namespace polyfem::solver
 				for (int c = 0; c < dim_; ++c)
 				{
 					int boundary_count = ti * active_boundary_ids_.size() + bi;
-					y(boundary_count * dim_ + c) = dirichlet_mat(c, slice + 1);
+					y(boundary_count * dim_ + c) = dirichlet_mat(slice + 1, c);
 				}
 			}
 		}
@@ -276,11 +272,16 @@ namespace polyfem::solver
 			// - Basis maps each geometric node to FE dof.
 			// - boundary_nodes stores all boundary dof in FE space.
 			//
+			// A FE dof can belong to several primitives, but it must be counted once. As in the forward solve,
+			// the last primitive in local_boundary defines its value, followed by the conditions of the points
+			// (ids of point_selection and values of single nodes).
+			//
 			// So to map boundary id to offsets in boundary_nodes, we have to
-			// 1. Find primitives selected by boundary id.
-			// 2. Map primitives to geoemtric nodes.
-			// 3. Map geometric nodes to FE dof.
-			// 4. Map FE dof to offset in boundary_nodes.
+			// 1. Map primitives to geometric nodes.
+			// 2. Map geometric nodes to FE dof and store the boundary id that defines its value.
+			// 3. Map the FE dof of the active boundary ids to offset in boundary_nodes.
+			const auto &problem = varform.get_problem();
+			std::map<int, int> boundary_id_of_dof;
 			for (auto &lb : varform.boundary_state().local_boundary)
 			{
 				int e = lb.element_id();
@@ -291,34 +292,46 @@ namespace polyfem::solver
 					int primitive_global_id = lb.global_primitive_id(i);
 					int boundary_id = varform.get_mesh().get_boundary_id(primitive_global_id);
 
-					// 1. Find primitives selected by active boundary id.
-					auto iter = active_boundary_id_offset.find(boundary_id);
-					if (iter == active_boundary_id_offset.end())
-					{
-						continue;
-					}
-					int boundary_offset = iter->second;
-
-					// 2. Map primitives to geometric nodes.
+					// 1. Map primitives to geometric nodes.
 					Eigen::VectorXi geom_nodes = bs.local_nodes_for_primitive(primitive_global_id, varform.get_mesh());
 					for (int geom_node : geom_nodes)
 					{
-						// 3. Map geometric nodes to FE dof.
-						auto &local_to_globals = bs.bases[geom_node].global();
-						for (auto &lg : local_to_globals)
+						// 2. Map geometric nodes to FE dof.
+						for (auto &lg : bs.bases[geom_node].global())
 						{
 							for (int c = 0; c < dim_; ++c)
 							{
-								int fe_dof = lg.index * dim_ + c;
-
-								// 4. Map FE dof to offset in boundary_nodes.
-								auto iter = boundary_node_offset.find(fe_dof);
-								assert(iter != boundary_node_offset.end() && "Expect boundary dof to exist in boundary_nodes");
-								map[boundary_offset][c].push_back(iter->second);
+								if (problem.is_dimension_dirichet(boundary_id, c))
+									boundary_id_of_dof[lg.index * dim_ + c] = boundary_id;
 							}
 						}
 					}
 				}
+			}
+			const auto boundary_conditions = varform.boundary_conditions_ids("dirichlet_boundary");
+			for (int node : varform.boundary_state().dirichlet_nodes)
+			{
+				const int tag = varform.primary_space().node_tag(node);
+				for (int c = 0; c < dim_; ++c)
+				{
+					if (!problem.is_nodal_dimension_dirichlet(node, tag, c))
+						continue;
+					// The condition with the id of the point is used before the values of single nodes.
+					if (boundary_conditions.count(tag))
+						boundary_id_of_dof[node * dim_ + c] = tag;
+					else
+						boundary_id_of_dof.erase(node * dim_ + c);
+				}
+			}
+
+			// 3. Map FE dof to offset in boundary_nodes.
+			for (const auto &[fe_dof, boundary_id] : boundary_id_of_dof)
+			{
+				auto iter = active_boundary_id_offset.find(boundary_id);
+				if (iter == active_boundary_id_offset.end())
+					continue;
+				assert(boundary_node_offset.count(fe_dof) && "Expect boundary dof to exist in boundary_nodes");
+				map[iter->second][fe_dof % dim_].push_back(boundary_node_offset.at(fe_dof));
 			}
 
 			boundary_node_maps_[si] = std::move(map);

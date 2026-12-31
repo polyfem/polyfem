@@ -9,6 +9,8 @@
 
 #include <polyfem/utils/RefElementSampler.hpp>
 
+#include <functional>
+
 namespace polyfem::io
 {
 	class Evaluator
@@ -35,6 +37,9 @@ namespace polyfem::io
 		/// @param[in] fun function to use
 		/// @param[out] result output displacement
 		/// @param[out] von_mises output von mises
+		/// @param[in] pressure_bases bases of the pressure of a mixed formulation
+		/// @param[in] pressure pressure of a mixed formulation
+		/// @param[in] free_stretch stretch without stress at local points of an element, see assembler::OutputData
 		static void compute_stress_at_quadrature_points(
 			const mesh::Mesh &mesh,
 			const bool is_problem_scalar,
@@ -46,7 +51,10 @@ namespace polyfem::io
 			const Eigen::MatrixXd &fun,
 			const double t,
 			Eigen::MatrixXd &result,
-			Eigen::VectorXd &von_mises);
+			Eigen::VectorXd &von_mises,
+			const std::vector<basis::ElementBases> *pressure_bases = nullptr,
+			const Eigen::MatrixXd *pressure = nullptr,
+			const std::function<Eigen::VectorXd(const int, const Eigen::MatrixXd &)> &free_stretch = {});
 
 		/// interpolate the function fun.
 		/// @param[in] mesh mesh
@@ -74,21 +82,6 @@ namespace polyfem::io
 			const int n_points,
 			const Eigen::MatrixXd &fun,
 			Eigen::MatrixXd &result,
-			const bool use_sampler,
-			const bool boundary_only);
-
-		static void mark_flipped_cells(
-			const mesh::Mesh &mesh,
-			const std::vector<basis::ElementBases> &gbasis,
-			const std::vector<basis::ElementBases> &basis,
-			const Eigen::VectorXi &disc_orders,
-			const Eigen::VectorXi &disc_ordersq,
-			const std::map<int, Eigen::MatrixXd> &polys,
-			const std::map<int, std::pair<Eigen::MatrixXd, Eigen::MatrixXi>> &polys_3d,
-			const utils::RefElementSampler &sampler,
-			const int n_points,
-			const Eigen::MatrixXd &fun,
-			Eigen::Vector<bool, -1> &result,
 			const bool use_sampler,
 			const bool boundary_only);
 
@@ -173,37 +166,6 @@ namespace polyfem::io
 			Eigen::MatrixXd &result,
 			Eigen::MatrixXd &result_grad);
 
-		/// checks if mises are not nan
-		/// @param[in] mesh mesh
-		/// @param[in] is_problem_scalar if problem is scalar
-		/// @param[in] bases bases
-		/// @param[in] gbases geom bases
-		/// @param[in] disc_orders discretization orders
-		/// @param[in] disc_ordersq discretization orders
-		/// @param[in] polys polygons
-		/// @param[in] polys_3d polyhedra
-		/// @param[in] assembler assembler
-		/// @param[in] sampler sampler for the local element
-		/// @param[in] fun function to used
-		/// @param[in] use_sampler uses the sampler or not
-		/// @param[in] boundary_only interpolates only at boundary elements
-		/// @return if mises are nan
-		bool check_scalar_value(
-			const mesh::Mesh &mesh,
-			const bool is_problem_scalar,
-			const std::vector<basis::ElementBases> &bases,
-			const std::vector<basis::ElementBases> &gbases,
-			const Eigen::VectorXi &disc_orders,
-			const Eigen::VectorXi &disc_ordersq,
-			const std::map<int, Eigen::MatrixXd> &polys,
-			const std::map<int, std::pair<Eigen::MatrixXd, Eigen::MatrixXi>> &polys_3d,
-			const assembler::Assembler &assembler,
-			const utils::RefElementSampler &sampler,
-			const Eigen::MatrixXd &fun,
-			const double t,
-			const bool use_sampler,
-			const bool boundary_only);
-
 		/// computes scalar quantity of funtion (ie von mises for elasticity and norm of velocity for fluid)
 		/// @param[in] mesh mesh
 		/// @param[in] is_problem_scalar if problem is scalar
@@ -235,46 +197,6 @@ namespace polyfem::io
 			const Eigen::MatrixXd &fun,
 			const double t,
 			std::vector<assembler::Assembler::NamedMatrix> &result,
-			const bool use_sampler,
-			const bool boundary_only);
-
-		/// calls compute_scalar_value (i.e von mises for elasticity and norm of velocity for fluid) and compute_tensor_value of funtion using the assembler
-		/// the values are averaged around every node and interpolated using the bases to make them continuous.
-		/// the averaging is done over the full volume of the neighborhood elements and not just the voronoi/barycentric cell around the node.
-		/// @param[in] mesh mesh
-		/// @param[in] is_problem_scalar if problem is scalar
-		/// @param[in] n_bases number of bases
-		/// @param[in] bases bases
-		/// @param[in] gbases geom bases
-		/// @param[in] disc_orders discretization orders
-		/// @param[in] disc_ordersq discretization orders
-		/// @param[in] polys polygons
-		/// @param[in] polys_3d polyhedra
-		/// @param[in] assembler assembler
-		/// @param[in] sampler sampler for the local element
-		/// @param[in] n_points is the size of the output.
-		/// @param[in] fun function to be used
-		/// @param[out] result_scalar scalar value
-		/// @param[out] result_tensor tensor value
-		/// @param[in] use_sampler uses the sampler or not
-		/// @param[in] boundary_only interpolates only at boundary elements
-		static void average_grad_based_function(
-			const mesh::Mesh &mesh,
-			const bool is_problem_scalar,
-			const int n_bases,
-			const std::vector<basis::ElementBases> &bases,
-			const std::vector<basis::ElementBases> &gbases,
-			const Eigen::VectorXi &disc_orders,
-			const Eigen::VectorXi &disc_ordersq,
-			const std::map<int, Eigen::MatrixXd> &polys,
-			const std::map<int, std::pair<Eigen::MatrixXd, Eigen::MatrixXi>> &polys_3d,
-			const assembler::Assembler &assembler,
-			const utils::RefElementSampler &sampler,
-			const double t,
-			const int n_points,
-			const Eigen::MatrixXd &fun,
-			std::vector<assembler::Assembler::NamedMatrix> &result_scalar,
-			std::vector<assembler::Assembler::NamedMatrix> &result_tensor,
 			const bool use_sampler,
 			const bool boundary_only);
 

@@ -15,7 +15,7 @@ namespace polyfem::mesh
 	};
 
 	/// Local facets of a standard cell: for each facet, its local vertices,
-	/// ordered so that the facet normal points outside the cell.
+	/// ordered so that the facet normal points inside a cell of positive volume.
 	struct CellDescriptor
 	{
 		int n_vertices;
@@ -52,8 +52,9 @@ namespace polyfem::mesh
 	///
 	/// @brief      Computes cell-to-cell adjacency across facets.
 	///
-	/// Two cell facets are glued when they have the same vertices in opposite
-	/// orientation. The traversal order (and therefore the choice made for
+	/// Two cell facets are glued when they have the same vertices in the same or
+	/// in the opposite cyclic order (in a mesh of tets: only in the opposite
+	/// one). The traversal order (and therefore the choice made for
 	/// non-manifold facets) reproduces geogram's MeshCells::connect(): tet meshes
 	/// chain tet corners around vertices, other meshes chain cells around
 	/// vertices, and candidates are visited from the most recently created cell

@@ -39,9 +39,12 @@ namespace polyfem::mesh
 			bool non_conforming = false) const;
 
 		/// Load and prepare one configured surface/codimensional geometry entry.
+		/// @param reference_dimensions if not null, the bounding box size that "transformation/dimensions" is
+		///                             relative to; if it is empty, it is set to the one of this surface
 		SurfaceMesh load_surface(
 			const json &geometry,
-			int dimension) const;
+			int dimension,
+			VectorNd *reference_dimensions = nullptr) const;
 
 		Obstacle load_obstacles(
 			const json &geometry,

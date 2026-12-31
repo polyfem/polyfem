@@ -38,6 +38,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <set>
 
 using namespace polyfem;
 
@@ -280,6 +281,27 @@ TEST_CASE("growth_law_off_keeps_prescribed_mode", "[growth][growth_law]")
 	const Eigen::VectorXd theta = solve_growth(args, nv);
 	for (int a = 0; a < nv; ++a)
 		CHECK(theta(a) == theta_v2);
+
+	SECTION("the errors use the time of the solve")
+	{
+		State state;
+		state.init(args, /*strict_validation=*/true);
+		state.set_max_threads(1);
+		state.load_mesh();
+		Eigen::MatrixXd sol;
+		state.solve(sol);
+		const Eigen::Vector3d stretch = sol.block(3 * (nv - 1), 0, 3, 1); // displacement of the corner (1, 1, 1)
+		const auto text = [](const double v, const std::string &x) { return "(" + fmt::format("{:.16g}", v) + ")*t*" + x; };
+		args["output"]["reference"] = {{"solution", {text(stretch(0), "x"), text(stretch(1), "y"), text(stretch(2), "z")}}};
+		State with_reference;
+		with_reference.init(args, /*strict_validation=*/true);
+		with_reference.set_max_threads(1);
+		with_reference.load_mesh();
+		with_reference.solve(sol);
+		const io::OutStatsData errors = with_reference.variational_formulation->compute_errors(sol);
+		CHECK(stretch.norm() > 0.1);
+		CHECK(errors.linf_err < 1e-4);
+	}
 
 	SECTION("settings without a threshold are refused, not ignored")
 	{
@@ -839,11 +861,11 @@ TEST_CASE("growth_law_stress_output", "[growth][growth_stress]")
 	{
 		for (int i = 0; i < n_el; ++i)
 		{
-			const Eigen::Matrix3d s = tensor_at("cauchy_stess" + suffix, i);
+			const Eigen::Matrix3d s = tensor_at("cauchy_stress" + suffix, i);
 			CHECK(std::abs(s(2, 2)) < tol * s_ref.cwiseAbs().maxCoeff());
 			check_close(s, s_ref, tol);
-			check_close(tensor_at("pk1_stess" + suffix, i), P_ref, tol);
-			check_close(tensor_at("pk2_stess" + suffix, i), S_ref, tol);
+			check_close(tensor_at("pk1_stress" + suffix, i), P_ref, tol);
+			check_close(tensor_at("pk2_stress" + suffix, i), S_ref, tol);
 			check_close(tensor_at("F" + suffix, i), F, tol);
 			CHECK(field("von_mises" + suffix)(i, 0) == Catch::Approx(von_mises_stress_for_stress_tensor(s_ref)).epsilon(tol));
 			CHECK(field("energy" + suffix)(i, 0) == Catch::Approx(w_ref).epsilon(tol));
@@ -862,7 +884,7 @@ TEST_CASE("growth_law_stress_output", "[growth][growth_stress]")
 		const auto exported_activation = read_vtu_field(path, "growth_activation_step", 1);
 		const auto exported_energy = read_vtu_field(path, "energy", 1);
 		const auto exported_energy_avg = read_vtu_field(path, "energy_avg", 1);
-		const auto exported_stress = read_vtu_field(path, "cauchy_stess_3", 3);
+		const auto exported_stress = read_vtu_field(path, "cauchy_stress_3", 3);
 		REQUIRE(exported_growth.rows() > 0);
 		REQUIRE(exported_activation.rows() == exported_growth.rows());
 		REQUIRE(exported_energy.rows() == exported_growth.rows());
@@ -878,6 +900,100 @@ TEST_CASE("growth_law_stress_output", "[growth][growth_stress]")
 				  < tol * std::max(1.0, s_ref.cwiseAbs().maxCoeff()));
 		}
 	}
+}
+
+TEST_CASE("growth_output_fields_and_reference_solution", "[growth][growth_stress]")
+{
+	const int n = 2;
+	const int nv = (n + 1) * (n + 1) * (n + 1);
+	const int n_el = 6 * n * n * n;
+	const std::string mesh = write_cube_mesh(scratch_dir(), n);
+	const double phi = 469.0, lambda = std::sqrt(1.5);
+	const double b = bisect([&](double bb) { return dpsi_db(std::sqrt(activation_stretch(phi)), bb); }, 0.3, 1.8);
+
+	// The full stretch is reached at the end time 2 of the growth law.
+	json args = cube_args(mesh, lambda, phi, 2, 2.0, "t/2");
+	const std::string c = "(" + std::to_string(lambda - 1) + ")*t/2", d = "(" + std::to_string(b - 1) + ")*t/2";
+	args["output"]["reference"] = {{"solution", {c + "*x", c + "*y", d + "*z"}}, {"gradient", {c, "0", "0", "0", c, "0", "0", "0", d}}};
+	State state;
+	state.init(args, /*strict_validation=*/true);
+	state.set_max_threads(1);
+	state.load_mesh();
+	Eigen::MatrixXd sol;
+	state.solve(sol);
+	const auto vf = std::dynamic_pointer_cast<varform::GrowthElasticVarForm>(state.variational_formulation);
+	REQUIRE(vf);
+	const io::OutStatsData errors = vf->compute_errors(sol);
+	CHECK(errors.linf_err < 1e-4);
+	CHECK(errors.l2_err < 1e-4);
+
+	// Four points per element, the elements in two parts, with stresses that vary.
+	for (int i = 0; i < 3 * nv; ++i)
+		sol(i) += 1e-2 * std::sin(3. * i);
+	for (int i = 3 * nv; i < sol.rows(); ++i)
+		sol(i) += 1e-2 * std::cos(2. * i);
+	io::OutputSample sample;
+	sample.domain = io::OutputSample::Domain::Volume;
+	sample.local_points.resize(4 * n_el, 3);
+	sample.element_ids.resize(4 * n_el);
+	for (int i = 0; i < 4 * n_el; ++i)
+	{
+		const int k = i % 4;
+		sample.local_points.row(i) << (k == 1 ? 0.7 : 0.1), (k == 2 ? 0.7 : 0.1), (k == 3 ? 0.7 : 0.1);
+		sample.element_ids(i) = (i / 2) % n_el;
+	}
+	sample.points = Eigen::MatrixXd::Zero(4 * n_el, 3);
+	const std::vector<io::OutputField> fields = vf->output_fields(sample, sol, io::OutputFieldOptions{});
+	std::set<std::string> names;
+	for (const io::OutputField &field : fields)
+	{
+		CAPTURE(field.name);
+		CHECK(names.insert(field.name).second);
+	}
+	CHECK(names.count("displacement") == 1);
+	CHECK(names.count("solution") == 0);
+	for (const std::string name : {"energy", "von_mises", "cauchy_stress_1", "pk1_stress_2", "pk2_stress_3", "von_mises_avg", "cauchy_stress_avg_1"})
+		CHECK(names.count(name) == 1);
+
+	// The values do not depend on which points are evaluated together.
+	Eigen::VectorXd energy_sum = Eigen::VectorXd::Zero(n_el);
+	Eigen::VectorXd energy_avg(4 * n_el);
+	for (int i = 0; i < 4 * n_el; ++i)
+	{
+		io::OutputSample single;
+		single.domain = sample.domain;
+		single.local_points = sample.local_points.row(i);
+		single.element_ids = sample.element_ids.segment(i, 1);
+		single.points = Eigen::MatrixXd::Zero(1, 3);
+		// Every point has the energy, some points all fields.
+		const bool all = i % 37 == 0;
+		const std::vector<io::OutputField> expected = vf->output_fields(single, sol, all ? io::OutputFieldOptions{} : io::OutputFieldOptions{{"energy"}});
+		for (const io::OutputField &field : fields)
+		{
+			if (field.association != io::OutputField::Association::Point)
+				continue;
+			const auto it = std::find_if(expected.begin(), expected.end(), [&](const io::OutputField &f) { return f.name == field.name; });
+			CAPTURE(field.name, i);
+			if (field.name == "energy_avg")
+				energy_avg(i) = field.values(i);
+			if (it == expected.end())
+			{
+				CHECK_FALSE(all);
+				continue;
+			}
+			if (field.name == "energy")
+				energy_sum(sample.element_ids(i)) += it->values(0);
+			if (field.name != "energy_avg" && field.values.rows() == 4 * n_el)
+				CHECK((field.values.row(i) - it->values.row(0)).norm() <= 1e-9 * (1 + it->values.row(0).norm()));
+		}
+	}
+	for (int i = 0; i < 4 * n_el; ++i)
+		CHECK(energy_avg(i) == Catch::Approx(energy_sum(sample.element_ids(i)) / 4).epsilon(1e-10));
+
+	// An explicit request keeps the name solution.
+	const std::vector<io::OutputField> requested = vf->output_fields(sample, sol, io::OutputFieldOptions{{"solution"}});
+	REQUIRE(requested.size() == 1);
+	CHECK(requested[0].name == "solution");
 }
 
 TEST_CASE("growth_solver_info", "[growth][growth_law]")

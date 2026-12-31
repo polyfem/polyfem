@@ -14,8 +14,9 @@ ExternalProject_Add(
     polyfem_polyspline_download
     PREFIX ${FETCHCONTENT_BASE_DIR}/polyfem-test-polyspline
     SOURCE_DIR ${POLYFEM_POLYSPLINE_DIR}
-    GIT_REPOSITORY https://github.com/polyfem/Poly-Spline-Finite-Element-Method
-    GIT_TAG 720caee64fb3131fa64af7b90643016b4fffd37f
+    # The fork until the pull request with these values is merged into polyfem/Poly-Spline-Finite-Element-Method
+    GIT_REPOSITORY https://github.com/danielepanozzo/Poly-Spline-Finite-Element-Method
+    GIT_TAG 0a6ceece1e2574ec87ccdee09f3679af4ad9e17a
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""
     INSTALL_COMMAND ""

@@ -29,6 +29,12 @@ namespace polyfem::solver
 
 		double dot(const Eigen::MatrixXd &A, const Eigen::MatrixXd &B) { return (A.array() * B.array()).sum(); }
 
+		/// The gradient of |s|^power is this factor times s; it is 0 for s = 0, where pow() may be infinite.
+		double norm_power_factor(const double squared_norm, const double power)
+		{
+			return squared_norm > 0 ? power * pow(squared_norm, power / 2. - 1.) : 0;
+		}
+
 		Eigen::VectorXd reduced_to_full_shape_derivative(
 			const StiffnessMatrix &basis_nodes_to_gbasis_nodes,
 			const Eigen::MatrixXd &disp_grad,
@@ -192,7 +198,7 @@ namespace polyfem::solver
 		IntegrableFunctional j;
 
 		const std::string formulation = varform_->primary_assembler().name();
-		const int power = in_power_;
+		const double power = in_power_;
 
 		j.set_j([formulation, power, varform = varform_.get()](const Eigen::MatrixXd &local_pts, const Eigen::MatrixXd &pts, const Eigen::MatrixXd &u, const Eigen::MatrixXd &grad_u, const Eigen::VectorXd &lambda, const Eigen::VectorXd &mu, const Eigen::MatrixXd &reference_normals, const assembler::ElementAssemblyValues &vals, const IntegrableFunctional::ParameterType &params, Eigen::MatrixXd &val) {
 			val.setZero(grad_u.rows(), 1);
@@ -206,7 +212,6 @@ namespace polyfem::solver
 					stress = grad_u.row(q);
 				else if (formulation == "Electrostatics")
 				{
-					assert(power == 2);
 					double epsilon = varform->primary_assembler().parameters().at("epsilon")(quadrature.points.row(q), vals.val.row(q), 0, params.elem);
 					stress = pow(epsilon, 1. / power) * grad_u.row(q);
 				}
@@ -229,13 +234,12 @@ namespace polyfem::solver
 			{
 				for (int q = 0; q < grad_u.rows(); q++)
 				{
-					const double coef = power * pow(grad_u.row(q).squaredNorm(), power / 2. - 1.);
+					const double coef = norm_power_factor(grad_u.row(q).squaredNorm(), power);
 					val.row(q) = coef * grad_u.row(q);
 				}
 			}
 			else if (formulation == "Electrostatics")
 			{
-				assert(power == 2);
 				for (int q = 0; q < grad_u.rows(); q++)
 				{
 					double epsilon = varform->primary_assembler().parameters().at("epsilon")(quadrature.points.row(q), vals.val.row(q), 0, params.elem);
@@ -250,7 +254,7 @@ namespace polyfem::solver
 					vector2matrix(grad_u.row(q), grad_u_q);
 					varform->primary_assembler().compute_stress_grad_multiply_stress(OptAssemblerData(params.t, dt, params.elem, local_pts.row(q), pts.row(q), grad_u_q), stress, stress_dstress);
 
-					const double coef = power * pow(stress.squaredNorm(), power / 2. - 1.);
+					const double coef = norm_power_factor(stress.squaredNorm(), power);
 					val.row(q) = coef * utils::flatten(stress_dstress);
 				}
 			}
@@ -354,16 +358,19 @@ namespace polyfem::solver
 	void ComplianceForm::compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
 		const double dt = varform_->get_problem().is_time_dependent() ? varform_->get_args()["time"]["dt"].get<double>() : 0;
-		const double t = varform_->get_problem().is_time_dependent() ? dt * time_step + varform_->get_args()["time"]["t0"].get<double>() : 0;
+		const double t = varform_->solution_time(time_step);
 
 		SpatialIntegralForm::compute_partial_gradient_step(time_step, x, gradv);
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::LameParameter, *varform_, x, [this, t, dt, time_step, &x]() {
+		gradv += weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::LameParameter, *varform_, x, [this, t, dt, time_step, &x]() {
 			const auto &bases = varform_->primary_space().basis_list();
 			Eigen::VectorXd term = Eigen::VectorXd::Zero(bases.size() * 2);
 			const int dim = varform_->get_mesh().dimension();
 
 			for (int e = 0; e < bases.size(); e++)
 			{
+				if (!ids_.empty() && ids_.count(varform_->get_mesh().get_body_id(e)) == 0)
+					continue;
+
 				assembler::ElementAssemblyValues vals;
 				varform_->assembly_cache().compute(e, varform_->get_mesh().is_volume(), bases[e], varform_->primary_space().geometry_basis_list()[e], vals);
 

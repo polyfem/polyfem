@@ -16,7 +16,8 @@ namespace polyfem
 		class ThermodynamicProcess
 		{
 		public:
-			ThermodynamicProcess() {}
+			/// @param atmospheric Atmospheric pressure in the units of the simulation, input pressures are relative to it
+			ThermodynamicProcess(const double atmospheric) : atmospheric(atmospheric) {}
 			virtual ~ThermodynamicProcess() {};
 			virtual double pressure(const double start_pressure, const double v0, const double v1) const { return 0; }
 			virtual double first_derivative(const double start_pressure, const double v0, const double v1) const { return 0; }
@@ -24,12 +25,14 @@ namespace polyfem
 			virtual double energy(const double start_pressure, const double v0, const double v1) const { return 0; }
 
 		protected:
-			const double atmospheric = 101.3e3;
+			const double atmospheric;
 		};
 
 		class IsothermalProcess : public ThermodynamicProcess
 		{
 		public:
+			using ThermodynamicProcess::ThermodynamicProcess;
+
 			virtual double pressure(const double start_pressure, const double v0, const double v1) const override
 			{
 				return ((start_pressure + atmospheric) * v0) / v1 - atmospheric;
@@ -51,6 +54,8 @@ namespace polyfem
 		class AdiabaticProcess : public ThermodynamicProcess
 		{
 		public:
+			using ThermodynamicProcess::ThermodynamicProcess;
+
 			virtual double pressure(const double start_pressure, const double v0, const double v1) const override
 			{
 				return ((start_pressure + atmospheric) * std::pow(v0 / v1, gamma_)) - atmospheric;
@@ -83,9 +88,9 @@ namespace polyfem
 							  const std::vector<mesh::LocalBoundary> &local_pressure_boundary,
 							  const std::unordered_map<int, std::vector<mesh::LocalBoundary>> &local_pressure_cavity,
 							  const std::vector<int> &dirichlet_nodes,
-							  const std::vector<int> &primitive_to_nodes, const std::vector<int> &node_to_primitives,
 							  const int n_basis, const int size,
-							  const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Problem &problem);
+							  const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Problem &problem,
+							  const double atmospheric_pressure);
 
 			double compute_energy(
 				const Eigen::MatrixXd &displacement,
@@ -128,6 +133,14 @@ namespace polyfem
 				const double t,
 				const bool project_to_psd,
 				StiffnessMatrix &hess) const;
+
+			/// Whether the energy is the potential of the forces: the pressure has to be constant on every
+			/// face, and may change from one face to the next only where the nodes in between are fixed.
+			bool has_potential(
+				const std::vector<mesh::LocalBoundary> &local_pressure_boundary,
+				const std::vector<int> &dirichlet_nodes,
+				const QuadratureOrders &resolution,
+				const double t) const;
 
 			void compute_force_jacobian(
 				const Eigen::MatrixXd &displacement,
@@ -173,16 +186,21 @@ namespace polyfem
 				const std::vector<int> &dirichlet_nodes,
 				const QuadratureOrders &resolution,
 				StiffnessMatrix &hess,
-				const double t = 0,
-				const bool multiply_pressure = false) const;
+				const double t,
+				const bool multiply_pressure,
+				const int psd_sign) const; // if not 0: make psd_sign times the Hessian of each primitive positive semidefinite
 			void compute_hess_volume_2d(
 				const Eigen::MatrixXd &displacement,
 				const std::vector<mesh::LocalBoundary> &local_boundary,
 				const std::vector<int> &dirichlet_nodes,
 				const QuadratureOrders &resolution,
 				StiffnessMatrix &hess,
-				const double t = 0,
-				const bool multiply_pressure = false) const;
+				const double t,
+				const bool multiply_pressure,
+				const int psd_sign) const; // if not 0: make psd_sign times the Hessian of each primitive positive semidefinite
+
+			/// The nodes on each vertex (2D) or edge (3D) of the i-th primitive of lb
+			std::vector<std::set<int>> rim_nodes(const mesh::LocalBoundary &lb, const int i) const;
 
 			bool is_closed_or_boundary_fixed(
 				const std::vector<mesh::LocalBoundary> &local_boundary,
@@ -201,8 +219,6 @@ namespace polyfem
 			std::unordered_map<int, double> starting_volumes_;
 			std::unique_ptr<ThermodynamicProcess> cavity_thermodynamics_;
 
-			const std::vector<int> primitive_to_nodes_;
-			const std::vector<int> node_to_primitives_;
 			std::set<int> relevant_pressure_nodes_;
 		};
 	} // namespace assembler

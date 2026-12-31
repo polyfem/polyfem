@@ -18,69 +18,6 @@
 
 namespace polyfem::solver
 {
-	namespace
-	{
-		void scaled_jacobian(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, Eigen::VectorXd &quality)
-		{
-			const int dim = F.cols() - 1;
-
-			quality.setZero(F.rows());
-			if (dim == 2)
-			{
-				for (int i = 0; i < F.rows(); i++)
-				{
-					Eigen::RowVector3d e0;
-					e0(2) = 0;
-					e0.head(2) = V.row(F(i, 2)) - V.row(F(i, 1));
-					Eigen::RowVector3d e1;
-					e1(2) = 0;
-					e1.head(2) = V.row(F(i, 0)) - V.row(F(i, 2));
-					Eigen::RowVector3d e2;
-					e2(2) = 0;
-					e2.head(2) = V.row(F(i, 1)) - V.row(F(i, 0));
-
-					double l0 = e0.norm();
-					double l1 = e1.norm();
-					double l2 = e2.norm();
-
-					double A = 0.5 * (e0.cross(e1)).norm();
-					double Lmax = std::max(l0 * l1, std::max(l1 * l2, l0 * l2));
-
-					quality(i) = 2 * A * (2 / sqrt(3)) / Lmax;
-				}
-			}
-			else
-			{
-				for (int i = 0; i < F.rows(); i++)
-				{
-					Eigen::RowVector3d e0 = V.row(F(i, 1)) - V.row(F(i, 0));
-					Eigen::RowVector3d e1 = V.row(F(i, 2)) - V.row(F(i, 1));
-					Eigen::RowVector3d e2 = V.row(F(i, 0)) - V.row(F(i, 2));
-					Eigen::RowVector3d e3 = V.row(F(i, 3)) - V.row(F(i, 0));
-					Eigen::RowVector3d e4 = V.row(F(i, 3)) - V.row(F(i, 1));
-					Eigen::RowVector3d e5 = V.row(F(i, 3)) - V.row(F(i, 2));
-
-					double l0 = e0.norm();
-					double l1 = e1.norm();
-					double l2 = e2.norm();
-					double l3 = e3.norm();
-					double l4 = e4.norm();
-					double l5 = e5.norm();
-
-					double J = std::abs((e0.cross(e3)).dot(e2));
-
-					double a1 = l0 * l2 * l3;
-					double a2 = l0 * l1 * l4;
-					double a3 = l1 * l2 * l5;
-					double a4 = l3 * l4 * l5;
-
-					double a = std::max({a1, a2, a3, a4, J});
-					quality(i) = J * sqrt(2) / a;
-				}
-			}
-		}
-	} // namespace
-
 	double MinJacobianForm::value_unweighted(const Eigen::VectorXd &x) const
 	{
 		const bool is_volume = varform_->get_mesh().is_volume();
@@ -147,7 +84,8 @@ namespace polyfem::solver
 	AMIPSForm::AMIPSForm(
 		const VariableToSimulationGroup &variable_to_simulation,
 		std::shared_ptr<const varform::DifferentiableVarForm> varform,
-		const io::ResourceIO &resources)
+		const io::ResourceIO &resources,
+		const std::vector<int> &volume_selection)
 		: AdjointForm(variable_to_simulation),
 		  varform_(std::move(varform))
 	{
@@ -165,7 +103,12 @@ namespace polyfem::solver
 		varform_->get_vertices(V);
 		varform_->get_elements(F);
 		X_rest = utils::flatten(V);
-		init_geom_bases_ = varform_->primary_space().geometry_basis_list();
+
+		const std::set<int> volume_ids(volume_selection.begin(), volume_selection.end());
+		const auto &gbases = varform_->primary_space().geometry_basis_list();
+		for (int e = 0; e < gbases.size(); ++e)
+			if (volume_ids.empty() || volume_ids.count(varform_->get_mesh().get_body_id(e)) > 0)
+				init_geom_bases_.push_back(gbases[e]);
 	}
 
 	double AMIPSForm::value_unweighted(const Eigen::VectorXd &x) const
@@ -177,12 +120,12 @@ namespace polyfem::solver
 
 	void AMIPSForm::compute_partial_gradient(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [this, &x]() {
-			const Eigen::VectorXd X = get_updated_mesh_nodes(x);
-			Eigen::MatrixXd grad;
-			amips_energy_->assemble_gradient(varform_->get_mesh().is_volume(), varform_->primary_space().geometry->n_bases, init_geom_bases_, init_geom_bases_, init_ass_vals_cache_, 0, 0, AdjointTools::map_primitive_to_node_order(*varform_, X - X_rest), Eigen::VectorXd(), grad); // grad wrt. gbases
-			return AdjointTools::map_node_to_primitive_order(*varform_, grad);
-		});
+		gradv = weight() * apply_shape_jacobian(*varform_, x, [this, &x]() {
+					const Eigen::VectorXd X = get_updated_mesh_nodes(x);
+					Eigen::MatrixXd grad;
+					amips_energy_->assemble_gradient(varform_->get_mesh().is_volume(), varform_->primary_space().geometry->n_bases, init_geom_bases_, init_geom_bases_, init_ass_vals_cache_, 0, 0, AdjointTools::map_primitive_to_node_order(*varform_, X - X_rest), Eigen::VectorXd(), grad); // grad wrt. gbases
+					return AdjointTools::map_node_to_primitive_order(*varform_, grad);
+				});
 	}
 
 	bool AMIPSForm::is_step_valid(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const

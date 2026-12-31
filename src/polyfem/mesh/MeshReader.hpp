@@ -32,6 +32,9 @@ namespace polyfem::mesh
 		///        and index the boundary faces into the full vertex set.
 		static SurfaceMeshData read_msh_surface(const std::filesystem::path &path, bool keep_volume = false);
 		static SurfaceMeshData read_obj_surface(const std::filesystem::path &path);
+		/// Reads the boundary of the tets of a MEDIT .mesh file, or its triangles if it has no tets.
+		/// @param keep_volume as in read_msh_surface
+		static SurfaceMeshData read_medit_surface(const std::filesystem::path &path, bool keep_volume = false);
 		static bool read_triangle_surface(const std::filesystem::path &path, SurfaceMeshData &result);
 	};
 } // namespace polyfem::mesh

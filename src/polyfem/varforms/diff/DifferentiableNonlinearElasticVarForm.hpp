@@ -48,16 +48,22 @@ namespace polyfem::varform
 		/// that convert graph based representation to periodic mesh. Thus requiring an API to update mesh.
 		void replace_mesh(const std::string &path) override;
 
+		/// The friction form is kept from now on also for a coefficient of 0, because its derivative is needed.
+		void set_friction_coefficient(double coefficient) override;
+
 	protected:
 		mesh::Mesh &mutable_mesh() override;
+		void clear_solve_data() override;
 		void invalidate_after_geometry_update() override;
 		void invalidate_after_parameter_update() override;
 		QuadratureOrders boundary_samples(int discr_order, int discr_orderq, int geometry_discr_order) const override;
 		void init_forms(const json &args, int dim, Eigen::MatrixXd &solution, double time) override;
 		void solve_tensor_nonlinear(int step, Eigen::MatrixXd &solution, bool init_lagging = true) override;
+		bool iterates_lagging() const override { return !differentiable_mode_; }
 
 	private:
 		bool differentiable_mode_ = false;
+		bool is_friction_variable_ = false;
 	};
 
 	class DifferentiableNonlinearElasticStaticVarForm final : public DifferentiableNonlinearElasticVarForm
@@ -80,6 +86,7 @@ namespace polyfem::varform
 		std::string name() const override { return "NonlinearElasticTransient"; }
 
 	private:
+		bool writes_solver_stats() const override { return true; }
 		void solve_problem(
 			Eigen::MatrixXd &solution,
 			const InitialConditionOverride *initial_condition_override,

@@ -1,8 +1,10 @@
 #include "NavierStokesFSIForm.hpp"
 
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/utils/MaybeParallelFor.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 
 namespace polyfem::solver
@@ -53,6 +55,15 @@ namespace polyfem::solver
 		assert(total_size_ == multiplier_offset_ + 1);
 		assert(pressure_bases_.size() == mesh_displacement_bases_.size());
 		assert(pressure_bases_.size() == geom_bases_.size());
+
+		reference_volume_ = 0;
+		assembler::ElementAssemblyValues scratch;
+		for (int e = 0; e < int(geom_bases_.size()); ++e)
+		{
+			const auto &values = pressure_cache_.get_or_compute(e, is_volume_, pressure_bases_[e], geom_bases_[e], scratch);
+			reference_volume_ += values.det.dot(values.quadrature.weights);
+		}
+		assert(reference_volume_ > 0);
 	}
 
 	double NavierStokesFSIAveragePressureForm::value_unweighted(const Eigen::VectorXd &) const
@@ -63,14 +74,10 @@ namespace polyfem::solver
 	void NavierStokesFSIAveragePressureForm::compute_constraint(
 		const Eigen::VectorXd &x,
 		Eigen::VectorXd &weights,
-		Eigen::MatrixXd &weight_derivative) const
+		std::vector<Eigen::Triplet<double>> *weight_derivative) const
 	{
 		assert(x.size() == total_size_);
-		const int mesh_ndof = n_mesh_displacement_bases_ * dim_;
 		weights = Eigen::VectorXd::Zero(n_pressure_bases_);
-		weight_derivative = Eigen::MatrixXd::Zero(n_pressure_bases_, mesh_ndof);
-		Eigen::VectorXd volume_derivative = Eigen::VectorXd::Zero(mesh_ndof);
-		double volume = 0;
 
 		for (int e = 0; e < int(geom_bases_.size()); ++e)
 		{
@@ -105,6 +112,11 @@ namespace polyfem::solver
 						local_displacement(a * dim_ + c) +=
 							global.val * x(mesh_displacement_offset_ + global.index * dim_ + c);
 
+			// derivatives of the local integrals wrt the local displacement
+			Eigen::MatrixXd local_derivative;
+			if (weight_derivative)
+				local_derivative.setZero(pressure_vals.basis_values.size(), local_displacement.size());
+
 			for (int q = 0; q < quadrature.weights.size(); ++q)
 			{
 				Eigen::MatrixXd F = Eigen::MatrixXd::Identity(dim_, dim_);
@@ -117,50 +129,47 @@ namespace polyfem::solver
 				}
 				const double J = F.determinant();
 				assert(J > 0);
-				const Eigen::MatrixXd F_inv = F.inverse();
-				const double reference_weight = pressure_vals.det(q) * quadrature.weights(q);
-				volume += reference_weight * J;
-
-				for (int a = 0; a < int(displacement_vals.basis_values.size()); ++a)
-				{
-					const Eigen::RowVectorXd spatial_grad =
-						displacement_vals.basis_values[a].grad.row(q) * displacement_vals.jac_it[q] * F_inv;
-					for (int c = 0; c < dim_; ++c)
-					{
-						const double local_dJ = J * spatial_grad(c);
-						for (const auto &displacement_global : displacement_vals.basis_values[a].global)
-						{
-							const int displacement_dof = displacement_global.index * dim_ + c;
-							const double dJ = displacement_global.val * local_dJ;
-							volume_derivative(displacement_dof) += reference_weight * dJ;
-							for (int i = 0; i < int(pressure_vals.basis_values.size()); ++i)
-								for (const auto &pressure_global : pressure_vals.basis_values[i].global)
-									weight_derivative(pressure_global.index, displacement_dof) +=
-										pressure_global.val * pressure_vals.basis_values[i].val(q)
-										* reference_weight * dJ;
-						}
-					}
-				}
+				const double reference_weight = pressure_vals.det(q) * quadrature.weights(q) / reference_volume_;
 
 				for (int i = 0; i < int(pressure_vals.basis_values.size()); ++i)
 					for (const auto &pressure_global : pressure_vals.basis_values[i].global)
 						weights(pressure_global.index) += pressure_global.val
 														  * pressure_vals.basis_values[i].val(q) * reference_weight * J;
-			}
-		}
 
-		assert(volume > 0);
-		weight_derivative =
-			(weight_derivative * volume - weights * volume_derivative.transpose()) / (volume * volume);
-		weights /= volume;
+				if (!weight_derivative)
+					continue;
+
+				const Eigen::MatrixXd F_inv = F.inverse();
+				for (int a = 0; a < int(displacement_vals.basis_values.size()); ++a)
+				{
+					const Eigen::RowVectorXd spatial_grad =
+						displacement_vals.basis_values[a].grad.row(q) * displacement_vals.jac_it[q] * F_inv;
+					for (int c = 0; c < dim_; ++c)
+						for (int i = 0; i < int(pressure_vals.basis_values.size()); ++i)
+							local_derivative(i, a * dim_ + c) +=
+								pressure_vals.basis_values[i].val(q) * reference_weight * J * spatial_grad(c);
+				}
+			}
+
+			if (!weight_derivative)
+				continue;
+
+			for (int i = 0; i < int(pressure_vals.basis_values.size()); ++i)
+				for (const auto &pressure_global : pressure_vals.basis_values[i].global)
+					for (int a = 0; a < int(displacement_vals.basis_values.size()); ++a)
+						for (const auto &displacement_global : displacement_vals.basis_values[a].global)
+							for (int c = 0; c < dim_; ++c)
+								weight_derivative->emplace_back(
+									pressure_global.index, displacement_global.index * dim_ + c,
+									pressure_global.val * displacement_global.val * local_derivative(i, a * dim_ + c));
+		}
 	}
 
 	void NavierStokesFSIAveragePressureForm::first_derivative_unweighted(
 		const Eigen::VectorXd &x, Eigen::VectorXd &residual) const
 	{
 		Eigen::VectorXd weights;
-		Eigen::MatrixXd weight_derivative;
-		compute_constraint(x, weights, weight_derivative);
+		compute_constraint(x, weights, nullptr);
 		const Eigen::VectorXd pressure = x.segment(pressure_offset_, n_pressure_bases_);
 		const double multiplier = x(multiplier_offset_);
 		residual = Eigen::VectorXd::Zero(total_size_);
@@ -172,30 +181,22 @@ namespace polyfem::solver
 		const Eigen::VectorXd &x, StiffnessMatrix &jacobian) const
 	{
 		Eigen::VectorXd weights;
-		Eigen::MatrixXd weight_derivative;
-		compute_constraint(x, weights, weight_derivative);
+		std::vector<Eigen::Triplet<double>> weight_derivative;
+		compute_constraint(x, weights, &weight_derivative);
 		const Eigen::VectorXd pressure = x.segment(pressure_offset_, n_pressure_bases_);
 		const double multiplier = x(multiplier_offset_);
 		std::vector<Eigen::Triplet<double>> entries;
-		entries.reserve(2 * n_pressure_bases_
-						+ n_pressure_bases_ * n_mesh_displacement_bases_ * dim_
-						+ n_mesh_displacement_bases_ * dim_);
+		entries.reserve(2 * n_pressure_bases_ + 2 * weight_derivative.size());
 		for (int i = 0; i < n_pressure_bases_; ++i)
 		{
 			entries.emplace_back(pressure_offset_ + i, multiplier_offset_, weights(i));
 			entries.emplace_back(multiplier_offset_, pressure_offset_ + i, weights(i));
-			for (int j = 0; j < n_mesh_displacement_bases_ * dim_; ++j)
-			{
-				const double value = weight_derivative(i, j);
-				if (value != 0)
-					entries.emplace_back(pressure_offset_ + i, mesh_displacement_offset_ + j, multiplier * value);
-			}
 		}
-		for (int j = 0; j < n_mesh_displacement_bases_ * dim_; ++j)
+		for (const Eigen::Triplet<double> &entry : weight_derivative)
 		{
-			const double value = pressure.dot(weight_derivative.col(j));
-			if (value != 0)
-				entries.emplace_back(multiplier_offset_, mesh_displacement_offset_ + j, value);
+			const int column = mesh_displacement_offset_ + entry.col();
+			entries.emplace_back(pressure_offset_ + entry.row(), column, multiplier * entry.value());
+			entries.emplace_back(multiplier_offset_, column, pressure(entry.row()) * entry.value());
 		}
 		jacobian.resize(total_size_, total_size_);
 		jacobian.setFromTriplets(entries.begin(), entries.end());
@@ -357,36 +358,38 @@ namespace polyfem::solver
 
 		Eigen::VectorXd velocity_tilde = Eigen::VectorXd::Zero(velocity_ndof());
 		if (velocity_time_integrator_)
-		{
 			velocity_tilde = velocity_time_integrator_->x_tilde();
-			if (velocity_tilde_updater_)
-				velocity_tilde_updater_(t_, x.segment(global_offsets_[0], global_sizes_[0]), velocity_tilde);
-		}
 		Eigen::VectorXd mesh_velocity = Eigen::VectorXd::Zero(mesh_displacement_ndof());
 		if (mesh_displacement_time_integrator_)
 			mesh_velocity = mesh_displacement_time_integrator_->compute_velocity(
 				x.segment(global_offsets_[2], global_sizes_[2]));
 
-		for (int e = 0; e < int(geom_bases_.size()); ++e)
-		{
-			std::array<assembler::ElementAssemblyValues, 3> scratch;
-			QuadratureVector da;
-			const SpaceValues vals = compute_element_values(e, scratch, da);
-			LocalCoefficients local_x, local_prev;
-			for (int s = 0; s < 3; ++s)
+		auto storage = utils::create_thread_storage<Eigen::VectorXd>(residual);
+		utils::maybe_parallel_for(int(geom_bases_.size()), [&](int start, int end, int thread_id) {
+			Eigen::VectorXd &thread_residual = utils::get_local_thread_storage(storage, thread_id);
+			for (int e = start; e < end; ++e)
 			{
-				local_x[s] = gather(x, *vals[s], components_[s], global_offsets_[s]);
-				local_prev[s] = gather(x_prev_, *vals[s], components_[s], global_offsets_[s]);
+				std::array<assembler::ElementAssemblyValues, 3> scratch;
+				QuadratureVector da;
+				const SpaceValues vals = compute_element_values(e, scratch, da);
+				LocalCoefficients local_x, local_prev;
+				for (int s = 0; s < 3; ++s)
+				{
+					local_x[s] = gather(x, *vals[s], components_[s], global_offsets_[s]);
+					local_prev[s] = gather(x_prev_, *vals[s], components_[s], global_offsets_[s]);
+				}
+				const Eigen::VectorXd local_velocity_tilde = gather(velocity_tilde, *vals[0], dim_, 0);
+				const Eigen::VectorXd local_mesh_velocity = gather(mesh_velocity, *vals[2], dim_, 0);
+				const auto data = make_data(vals, local_x, local_prev, da, local_velocity_tilde, local_mesh_velocity);
+				Eigen::VectorXd local_residual = Eigen::VectorXd::Zero(
+					local_x[0].size() + local_x[1].size() + local_x[2].size());
+				for (const auto &assembler : assemblers_)
+					local_residual += assembler->assemble_gradient(data);
+				scatter_local_residual(vals, local_residual, thread_residual);
 			}
-			const Eigen::VectorXd local_velocity_tilde = gather(velocity_tilde, *vals[0], dim_, 0);
-			const Eigen::VectorXd local_mesh_velocity = gather(mesh_velocity, *vals[2], dim_, 0);
-			const auto data = make_data(vals, local_x, local_prev, da, local_velocity_tilde, local_mesh_velocity);
-			Eigen::VectorXd local_residual = Eigen::VectorXd::Zero(
-				local_x[0].size() + local_x[1].size() + local_x[2].size());
-			for (const auto &assembler : assemblers_)
-				local_residual += assembler->assemble_gradient(data);
-			scatter_local_residual(vals, local_residual, residual);
-		}
+		});
+		for (const Eigen::VectorXd &thread_residual : storage)
+			residual += thread_residual;
 	}
 
 	double NavierStokesFSIForm::value_unweighted(const Eigen::VectorXd &x) const
@@ -400,50 +403,55 @@ namespace polyfem::solver
 		const Eigen::VectorXd &x, StiffnessMatrix &jacobian) const
 	{
 		assert(x.size() == total_size_);
-		std::vector<Eigen::Triplet<double>> entries;
-		assembler::LocalHessian block, contribution;
-
 		Eigen::VectorXd velocity_tilde = Eigen::VectorXd::Zero(velocity_ndof());
 		if (velocity_time_integrator_)
-		{
 			velocity_tilde = velocity_time_integrator_->x_tilde();
-			if (velocity_tilde_updater_)
-				velocity_tilde_updater_(t_, x.segment(global_offsets_[0], global_sizes_[0]), velocity_tilde);
-		}
 		Eigen::VectorXd mesh_velocity = Eigen::VectorXd::Zero(mesh_displacement_ndof());
 		if (mesh_displacement_time_integrator_)
 			mesh_velocity = mesh_displacement_time_integrator_->compute_velocity(
 				x.segment(global_offsets_[2], global_sizes_[2]));
 
-		for (int e = 0; e < int(geom_bases_.size()); ++e)
-		{
-			std::array<assembler::ElementAssemblyValues, 3> scratch;
-			QuadratureVector da;
-			const SpaceValues vals = compute_element_values(e, scratch, da);
-			LocalCoefficients local_x, local_prev;
-			for (int s = 0; s < 3; ++s)
+		auto storage = utils::create_thread_storage(std::vector<Eigen::Triplet<double>>());
+		utils::maybe_parallel_for(int(geom_bases_.size()), [&](int start, int end, int thread_id) {
+			std::vector<Eigen::Triplet<double>> &thread_entries = utils::get_local_thread_storage(storage, thread_id);
+			assembler::LocalHessian block, contribution;
+			for (int e = start; e < end; ++e)
 			{
-				local_x[s] = gather(x, *vals[s], components_[s], global_offsets_[s]);
-				local_prev[s] = gather(x_prev_, *vals[s], components_[s], global_offsets_[s]);
-			}
-			const Eigen::VectorXd local_velocity_tilde = gather(velocity_tilde, *vals[0], dim_, 0);
-			const Eigen::VectorXd local_mesh_velocity = gather(mesh_velocity, *vals[2], dim_, 0);
-			const auto data = make_data(vals, local_x, local_prev, da, local_velocity_tilde, local_mesh_velocity);
-
-			for (const int row_space : {0, 1})
-				for (const int col_space : {0, 1, 2})
+				std::array<assembler::ElementAssemblyValues, 3> scratch;
+				QuadratureVector da;
+				const SpaceValues vals = compute_element_values(e, scratch, da);
+				LocalCoefficients local_x, local_prev;
+				for (int s = 0; s < 3; ++s)
 				{
-					block.resize(local_x[row_space].size(), local_x[col_space].size());
-					block.visit([&](auto &H) {
-						H.setZero();
-						for (const auto &assembler : assemblers_)
-						{
-							assembler->assemble_hessian(data, row_space, col_space, contribution);
-							contribution.visit([&](const auto &term) { H += term; });
-						}
-						scatter_local_block(vals, row_space, col_space, H, entries);
-					});
+					local_x[s] = gather(x, *vals[s], components_[s], global_offsets_[s]);
+					local_prev[s] = gather(x_prev_, *vals[s], components_[s], global_offsets_[s]);
 				}
+				const Eigen::VectorXd local_velocity_tilde = gather(velocity_tilde, *vals[0], dim_, 0);
+				const Eigen::VectorXd local_mesh_velocity = gather(mesh_velocity, *vals[2], dim_, 0);
+				const auto data = make_data(vals, local_x, local_prev, da, local_velocity_tilde, local_mesh_velocity);
+
+				for (const int row_space : {0, 1})
+					for (const int col_space : {0, 1, 2})
+					{
+						block.resize(local_x[row_space].size(), local_x[col_space].size());
+						block.visit([&](auto &H) {
+							H.setZero();
+							for (const auto &assembler : assemblers_)
+							{
+								assembler->assemble_hessian(data, row_space, col_space, contribution);
+								contribution.visit([&](const auto &term) { H += term; });
+							}
+							scatter_local_block(vals, row_space, col_space, H, thread_entries);
+						});
+					}
+			}
+		});
+
+		std::vector<Eigen::Triplet<double>> entries;
+		for (std::vector<Eigen::Triplet<double>> &thread_entries : storage)
+		{
+			entries.insert(entries.end(), thread_entries.begin(), thread_entries.end());
+			thread_entries = {};
 		}
 
 		jacobian.resize(total_size_, total_size_);
@@ -460,8 +468,10 @@ namespace polyfem::solver
 
 	bool NavierStokesFSIForm::has_valid_ale_mapping(const Eigen::VectorXd &x) const
 	{
-		for (int e = 0; e < int(geom_bases_.size()); ++e)
-		{
+		std::atomic<bool> valid = true;
+		utils::maybe_parallel_for(int(geom_bases_.size()), [&](int e) {
+			if (!valid)
+				return;
 			std::array<assembler::ElementAssemblyValues, 3> scratch;
 			QuadratureVector da;
 			const SpaceValues vals = compute_element_values(e, scratch, da);
@@ -476,10 +486,13 @@ namespace polyfem::solver
 						F.row(c) += local_d(a * dim_ + c) * grad;
 				}
 				if (!(F.determinant() > 1e-8))
-					return false;
+				{
+					valid = false;
+					return;
+				}
 			}
-		}
-		return true;
+		});
+		return valid;
 	}
 
 	bool NavierStokesFSIForm::is_step_valid(const Eigen::VectorXd &, const Eigen::VectorXd &x1) const

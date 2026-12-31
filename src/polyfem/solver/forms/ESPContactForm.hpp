@@ -67,6 +67,11 @@ namespace polyfem::solver
 		void update_collision_set(const Eigen::MatrixXd &displaced_surface) override;
 
 	private:
+		/// @brief Collision set of a displaced surface
+		/// @param displaced_surface Vertex positions of the collision mesh
+		/// @param storage Used for a new set if the stored one belongs to other positions
+		const ipc::ESPCollisions &collision_set_at(const Eigen::MatrixXd &displaced_surface, ipc::ESPCollisions &storage) const;
+
 		ipc::ESPParameters params;
 
 		/// @brief Cached constraint set for the current solution

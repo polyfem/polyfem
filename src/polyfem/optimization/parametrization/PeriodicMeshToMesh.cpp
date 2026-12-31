@@ -128,7 +128,9 @@ namespace polyfem::solver
 		for (int i = 0; i < dependent_map.size(); i++)
 			x.segment(dependent_map(i) * dim_, dim_) = z.segment(i * dim_, dim_).array() / scale.array();
 
-		if ((y - eval(x)).norm() > 1e-5)
+		// The constructor pairs nodes with this tolerance, and a node depends on at most one pair per direction.
+		const double eps = 1e-4 * scale.maxCoeff();
+		if ((y - eval(x)).lpNorm<Eigen::Infinity>() > 2 * dim_ * eps)
 			log_and_throw_adjoint_error("Non-periodic mesh detected!");
 
 		return x;

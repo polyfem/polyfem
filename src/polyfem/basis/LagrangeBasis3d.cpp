@@ -14,11 +14,14 @@
 #include <polyfem/autogen/auto_q_bases.hpp>
 #include <polyfem/autogen/prism_bases.hpp>
 #include <polyfem/autogen/auto_pyramid_bases.hpp>
+#include <polyfem/autogen/auto_b_bases.hpp>
 
+#include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MaybeParallelFor.hpp>
 
 #include <cassert>
 #include <array>
+#include <functional>
 ////////////////////////////////////////////////////////////////////////////////
 
 using namespace polyfem;
@@ -255,6 +258,104 @@ namespace
 		return discr_ordersp(cid);
 	};
 
+	/// Throws if there are no basis functions for the orders of an element.
+	void check_available_orders(const Mesh3D &mesh, const Eigen::VectorXi &discr_ordersp, const Eigen::VectorXi &discr_ordersq, const bool bernstein, const bool serendipity)
+	{
+		for (int c = 0; c < mesh.n_cells(); ++c)
+		{
+			const int p = discr_ordersp(c), q = discr_ordersq(c);
+			if (mesh.is_cube(c))
+			{
+				if (serendipity ? p != 2 : (p < 0 || p > autogen::MAX_Q_BASES))
+					log_and_throw_error("Order {} is not available for {}hexahedra, use {}.", p, serendipity ? "serendipity " : "", serendipity ? "2" : fmt::format("0 to {}", autogen::MAX_Q_BASES));
+			}
+			else if (mesh.is_simplex(c))
+			{
+				if (p < 0 || (bernstein && p > autogen::MAX_B_BASES))
+					log_and_throw_error("Order {} is not available for {}tetrahedra{}.", p, bernstein ? "Bernstein " : "", bernstein ? fmt::format(", use 0 to {}", autogen::MAX_B_BASES) : "");
+			}
+			else if (mesh.is_prism(c))
+			{
+				constexpr int max_q = 6; // of autogen::q_basis_value_1d
+				if (p < 0 || q < 0 || q > max_q || (p == 0) != (q == 0))
+					log_and_throw_error("Orders p={}, q={} are not available for prisms, use p>=1 and q from 1 to {}, or 0 for both.", p, q, max_q);
+			}
+			else if (mesh.is_pyramid(c))
+			{
+				if (p < 0 || p > autogen::MAX_Pyramid_BASES)
+					log_and_throw_error("Order {} is not available for pyramids, use 0 to {}.", p, autogen::MAX_Pyramid_BASES);
+			}
+		}
+	}
+
+	/// Throws if elements of different orders touch and the one with the higher order cannot be constrained
+	/// to the other. Only tetrahedra (to tetrahedra and prisms) and the base of pyramids (to prisms) can be.
+	/// It is enough to look at the edges: they determine the order on the faces.
+	void check_mixed_orders(const Mesh3D &mesh, const Eigen::VectorXi &discr_ordersp, const Eigen::VectorXi &discr_ordersq)
+	{
+		const int order = discr_ordersp(0);
+		bool is_uniform = (discr_ordersp.array() == order).all();
+		for (int c = 0; is_uniform && c < mesh.n_cells(); ++c)
+			is_uniform = !mesh.is_prism(c) || discr_ordersq(c) == order;
+		if (is_uniform)
+			return;
+
+		for (int c = 0; c < mesh.n_cells(); ++c)
+		{
+			if (mesh.is_polytope(c))
+				continue;
+
+			int apex = -1;
+			if (mesh.is_pyramid(c))
+				apex = pyramid_vertices_local_to_global(mesh, c)[4];
+
+			for (int le = 0; le < mesh.n_cell_edges(c); ++le)
+			{
+				const int edge = mesh.cell_edge(c, le);
+				const int edge_order = prism_edge_order(c, edge, discr_ordersp, discr_ordersq, mesh);
+				if (edge_order <= 1)
+					continue; // no nodes on the edge
+
+				const bool is_slanted = mesh.edge_vertex(edge, 0) == apex || mesh.edge_vertex(edge, 1) == apex;
+
+				for (const int other : mesh.edge_neighs(edge))
+				{
+					const int other_order = prism_edge_order(other, edge, discr_ordersp, discr_ordersq, mesh);
+					if (other_order >= edge_order)
+						continue;
+
+					const bool is_supported =
+						other_order > 0
+						&& ((mesh.is_simplex(c) && (mesh.is_simplex(other) || mesh.is_prism(other)))
+							|| (mesh.is_pyramid(c) && !is_slanted && mesh.is_prism(other)));
+					if (!is_supported)
+						log_and_throw_error(
+							"Elements {} and {} share an edge and have orders {} and {} on it. Different orders are only supported between tetrahedra, "
+							"and next to prisms of lower order for tetrahedra and the base of pyramids; use the same order for these elements.",
+							c, other, edge_order, other_order);
+				}
+			}
+		}
+	}
+
+	/// Throws if Bernstein bases would not be continuous.
+	void check_bernstein(const Mesh3D &mesh, const Eigen::VectorXi &discr_ordersp)
+	{
+		if (discr_ordersp.maxCoeff() <= 1)
+			return; // same as Lagrange
+
+		bool has_tets = false, has_others = false;
+		for (int c = 0; c < mesh.n_cells(); ++c)
+			(mesh.is_simplex(c) ? has_tets : has_others) = true;
+
+		if (!has_tets)
+			logger().warn("Bernstein bases are only available for tetrahedra, using Lagrange bases.");
+		else if (has_others)
+			log_and_throw_error("Bernstein bases are only available for tetrahedra and do not match the Lagrange bases of the other elements of this mesh; use Lagrange.");
+		else if (!mesh.is_conforming() || discr_ordersp.minCoeff() != discr_ordersp.maxCoeff())
+			log_and_throw_error("Bernstein bases need a conforming mesh and the same order for all elements; use Lagrange.");
+	}
+
 	int lowest_order_elem_on_edge(const polyfem::mesh::NCMesh3D &mesh, const Eigen::VectorXi &discr_orders, const int eid)
 	{
 		auto elem_list = mesh.edge_neighs(eid);
@@ -266,7 +367,78 @@ namespace
 		return elem;
 	}
 
-	void tet_local_to_global(const bool is_geom_bases, const int p, const Mesh3D &mesh, int c, const Eigen::VectorXi &discr_order, const Eigen::VectorXi &edge_orders, const Eigen::VectorXi &face_orders, std::vector<int> &res, polyfem::mesh::MeshNodes &nodes, std::vector<std::vector<int>> &edge_virtual_nodes, std::vector<std::vector<int>> &face_virtual_nodes)
+	/// Puts the global nodes of an element in the order of its basis functions, by comparing positions.
+	/// MeshNodes lists the nodes on edges, faces and cells in the direction of the mesh traversal,
+	/// which depends on the element, while the order of the basis functions is fixed.
+	/// @param[in]     ref_nodes  reference positions of the nodes of the basis functions
+	/// @param[in]     ref_to_phys multilinear map of the element
+	/// @param[in]     nodes      global nodes with their positions
+	/// @param[in,out] res        global ids of the nodes of the element
+	void sort_nodes_by_position(
+		const Eigen::MatrixXd &ref_nodes,
+		const std::function<Eigen::RowVector3d(const Eigen::RowVector3d &)> &ref_to_phys,
+		const MeshNodes &nodes,
+		std::vector<int> &res)
+	{
+		assert(ref_nodes.rows() == (int)res.size());
+
+		std::vector<int> reordered(res.size(), -1);
+		std::vector<bool> used(res.size(), false);
+
+		for (int i = 0; i < ref_nodes.rows(); ++i)
+		{
+			const Eigen::RowVector3d target = ref_to_phys(ref_nodes.row(i));
+			double best = std::numeric_limits<double>::infinity();
+			int best_j = -1;
+			for (int j = 0; j < (int)res.size(); ++j)
+			{
+				if (used[j])
+					continue;
+				const double d2 = (nodes.node_position(res[j]) - target).squaredNorm();
+				if (d2 < best)
+				{
+					best = d2;
+					best_j = j;
+				}
+			}
+			assert(best_j >= 0);
+			reordered[i] = res[best_j];
+			used[best_j] = true;
+		}
+
+		res.swap(reordered);
+	}
+
+	/// Appends the local ids of the interior nodes of a quad face, ordered as a grid that starts
+	/// at the first corner; the direction from corner 0 to corner 3 runs fastest.
+	/// @param[in]     ref_nodes reference positions of all nodes of the element
+	/// @param[in]     corners   local ids of the corners, in the order of the face traversal
+	/// @param[in]     start     local id of the first interior node of the face
+	/// @param[in]     n0, n1    number of nodes in the directions of corner 1 and corner 3
+	/// @param[in,out] result    list of local ids, written from position ii
+	void append_quad_face_nodes(
+		const Eigen::MatrixXd &ref_nodes, const Eigen::Vector4i &corners,
+		const int start, const int n0, const int n1, Eigen::VectorXi &result, int &ii)
+	{
+		// reference faces are parallelograms
+		const Eigen::RowVector3d origin = ref_nodes.row(corners(0));
+		const Eigen::RowVector3d d0 = ref_nodes.row(corners(1)) - origin;
+		const Eigen::RowVector3d d1 = ref_nodes.row(corners(3)) - origin;
+
+		for (int i = 1; i <= n0; ++i)
+		{
+			for (int j = 1; j <= n1; ++j)
+			{
+				const Eigen::RowVector3d target = origin + double(i) / (n0 + 1) * d0 + double(j) / (n1 + 1) * d1;
+				int n;
+				const double d2 = (ref_nodes.middleRows(start, n0 * n1).rowwise() - target).rowwise().squaredNorm().minCoeff(&n);
+				assert(d2 < 1e-12);
+				result[ii++] = start + n;
+			}
+		}
+	}
+
+	void tet_local_to_global(const bool is_geom_bases, const int p, const Mesh3D &mesh, int c, const Eigen::VectorXi &discr_order, const Eigen::VectorXi &discr_ordersq, const Eigen::VectorXi &edge_orders, const Eigen::VectorXi &face_orders, std::vector<int> &res, polyfem::mesh::MeshNodes &nodes, std::vector<std::vector<int>> &edge_virtual_nodes, std::vector<std::vector<int>> &face_virtual_nodes)
 	{
 		const int n_edge_nodes = p > 1 ? ((p - 1) * 6) : 0;
 		const int nn = p > 2 ? (p - 2) : 0;
@@ -378,7 +550,7 @@ namespace
 				{
 					for (auto cid : neighs)
 					{
-						min_p = std::min(min_p, discr_order.size() > 0 ? discr_order(cid) : 0);
+						min_p = std::min(min_p, discr_order.size() > 0 ? prism_edge_order(cid, index.edge, discr_order, discr_ordersq, mesh) : 0);
 					}
 
 					if (discr_order.size() > 0 && discr_order(c) > min_p)
@@ -584,6 +756,21 @@ namespace
 		}
 
 		assert(res.size() == size_t(8 + n_edge_nodes + n_face_nodes + n_cell_nodes));
+
+		// With one node per edge, face and cell the order is already right.
+		if (q > 2)
+		{
+			Eigen::MatrixXd ref_nodes;
+			autogen::q_nodes_3d(q, ref_nodes);
+
+			const auto trilinear_map = [&mesh, &v](const Eigen::RowVector3d &uvw) -> Eigen::RowVector3d {
+				const double x = uvw(0), y = uvw(1), z = uvw(2);
+				const Eigen::RowVector3d bottom = (1 - x) * (1 - y) * mesh.point(v[0]) + x * (1 - y) * mesh.point(v[1]) + x * y * mesh.point(v[2]) + (1 - x) * y * mesh.point(v[3]);
+				const Eigen::RowVector3d top = (1 - x) * (1 - y) * mesh.point(v[4]) + x * (1 - y) * mesh.point(v[5]) + x * y * mesh.point(v[6]) + (1 - x) * y * mesh.point(v[7]);
+				return (1 - z) * bottom + z * top;
+			};
+			sort_nodes_by_position(ref_nodes, trilinear_map, nodes, res);
+		}
 	}
 
 	void prism_local_to_global(const int p, const int q, const Mesh3D &mesh, int c, const Eigen::VectorXi &discr_order, std::vector<int> &res, MeshNodes &nodes)
@@ -687,9 +874,10 @@ namespace
 		{
 			const auto index = f[0];
 
-			auto node_ids = nodes.node_ids_from_cell(index, q - 1);
+			auto node_ids = nodes.node_ids_from_cell(index, p - 2, q - 1);
 			res.insert(res.end(), node_ids.begin(), node_ids.end());
 		}
+		assert(res.size() == size_t(6 + n_edge_nodes + n_face_nodes + n_cell_nodes));
 
 		// Prism local-node ordering from MeshNodes primitive traversal can differ
 		// from autogen prism basis local ordering, especially for higher q.
@@ -697,7 +885,6 @@ namespace
 		{
 			Eigen::MatrixXd local_nodes;
 			autogen::prism_nodes_3d(p, q, local_nodes);
-			assert(local_nodes.rows() == (int)res.size());
 
 			auto map_ref_to_phys = [&mesh, &v](const Eigen::RowVector3d &uvw) -> Eigen::RowVector3d {
 				const double u = uvw(0);
@@ -714,34 +901,8 @@ namespace
 				return N0 * mesh.point(v[0]) + N1 * mesh.point(v[1]) + N2 * mesh.point(v[2]) + N3 * mesh.point(v[3]) + N4 * mesh.point(v[4]) + N5 * mesh.point(v[5]);
 			};
 
-			std::vector<int> reordered(res.size(), -1);
-			std::vector<bool> used(res.size(), false);
-
-			for (int i = 0; i < local_nodes.rows(); ++i)
-			{
-				const Eigen::RowVector3d target = map_ref_to_phys(local_nodes.row(i));
-				double best = std::numeric_limits<double>::infinity();
-				int best_j = -1;
-				for (int j = 0; j < (int)res.size(); ++j)
-				{
-					if (used[j])
-						continue;
-					const double d2 = (nodes.node_position(res[j]) - target).squaredNorm();
-					if (d2 < best)
-					{
-						best = d2;
-						best_j = j;
-					}
-				}
-				assert(best_j >= 0);
-				reordered[i] = res[best_j];
-				used[best_j] = true;
-			}
-
-			res.swap(reordered);
+			sort_nodes_by_position(local_nodes, map_ref_to_phys, nodes, res);
 		}
-
-		assert(res.size() == size_t(6 + n_edge_nodes + n_face_nodes + n_cell_nodes));
 	}
 
 	void pyramid_local_to_global(const bool is_geom_bases, const int p, const Mesh3D &mesh, int c, const Eigen::VectorXi &discr_order, const Eigen::VectorXi &discr_ordersq, std::vector<int> &res, MeshNodes &nodes)
@@ -961,7 +1122,7 @@ namespace
 				{
 					const int f = find_quad_face(mesh, c, fv(i, 0), fv(i, 1), fv(i, 2), fv(i, 3)).face;
 
-					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) > 0)
+					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) >= 0)
 					{
 						lb.add_boundary_primitive(f, i);
 					}
@@ -973,7 +1134,7 @@ namespace
 			else if (mesh.is_simplex(c))
 			{
 				// element_nodes_id[c] = polyfem::LagrangeBasis3d::tet_local_to_global(discr_order, mesh, c, discr_orders, nodes);
-				tet_local_to_global(is_geom_bases, discr_order, mesh, c, discr_ordersp, edge_orders, face_orders, element_nodes_id[c], nodes, edge_virtual_nodes, face_virtual_nodes);
+				tet_local_to_global(is_geom_bases, discr_order, mesh, c, discr_ordersp, discr_ordersq, edge_orders, face_orders, element_nodes_id[c], nodes, edge_virtual_nodes, face_virtual_nodes);
 
 				auto v = tet_vertices_local_to_global(mesh, c);
 				Eigen::Matrix<int, 4, 3> fv;
@@ -987,7 +1148,7 @@ namespace
 				{
 					const int f = mesh.get_index_from_element_face(c, fv(i, 0), fv(i, 1), fv(i, 2)).face;
 
-					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) > 0)
+					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) >= 0)
 					{
 						lb.add_boundary_primitive(f, i);
 					}
@@ -1011,7 +1172,7 @@ namespace
 				{
 					const int f = mesh.get_index_from_element_face(c, fvt(i, 0), fvt(i, 1), fvt(i, 2)).face;
 
-					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) > 0)
+					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) >= 0)
 					{
 						lb.add_boundary_primitive(f, i);
 					}
@@ -1026,7 +1187,7 @@ namespace
 				{
 					const int f = find_quad_face(mesh, c, fvq(i, 0), fvq(i, 1), fvq(i, 2), fvq(i, 3)).face;
 
-					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) > 0)
+					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) >= 0)
 					{
 						lb.add_boundary_primitive(f, i + 2);
 					}
@@ -1053,7 +1214,7 @@ namespace
 				{
 					const int f = mesh.get_index_from_element_face(c, fvt(i, 0), fvt(i, 1), fvt(i, 2)).face;
 
-					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) > 0)
+					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) >= 0)
 					{
 						lb.add_boundary_primitive(f, i + 1);
 					}
@@ -1066,7 +1227,7 @@ namespace
 				{
 					const int f = find_quad_face(mesh, c, fvq(i, 0), fvq(i, 1), fvq(i, 2), fvq(i, 3)).face;
 
-					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) > 0)
+					if (mesh.is_boundary_face(f) || mesh.get_boundary_id(f) >= 0)
 					{
 						lb.add_boundary_primitive(f, 0);
 					}
@@ -1095,7 +1256,8 @@ namespace
 				auto index = mesh.get_index_from_element(c, lf, 0);
 				auto index2 = mesh.switch_element(index);
 				int c2 = index2.element;
-				assert(c2 >= 0);
+				if (c2 < 0)
+					continue;
 
 				const int discr_order = discr_ordersp(c2);
 				const int discr_orderq = discr_ordersq(c2);
@@ -1678,9 +1840,10 @@ Eigen::VectorXi LagrangeBasis3d::hex_face_local_nodes(const bool serendipity, co
 	ev.row(2) << l2g[2], l2g[3];
 	ev.row(3) << l2g[3], l2g[0];
 	ev.row(4) << l2g[0], l2g[4];
-	ev.row(5) << l2g[1], l2g[5];
-	ev.row(6) << l2g[2], l2g[6];
-	ev.row(7) << l2g[3], l2g[7];
+	// the basis functions on these three edges are numbered from top to bottom (see q_bases.py)
+	ev.row(5) << l2g[5], l2g[1];
+	ev.row(6) << l2g[6], l2g[2];
+	ev.row(7) << l2g[7], l2g[3];
 	ev.row(8) << l2g[4], l2g[5];
 	ev.row(9) << l2g[5], l2g[6];
 	ev.row(10) << l2g[6], l2g[7];
@@ -2148,7 +2311,7 @@ Eigen::VectorXi LagrangeBasis3d::prism_face_local_nodes(const int p, const int q
 	{
 		const int n_edge_nodes = 2 * (p - 1) + 2 * (q - 1); // 4 edges
 		const int n_face_nodes = (p - 1) * (q - 1);
-		const int n_tri_face_nodes = p > 2 ? (p - 2) : 0;
+		const int n_tri_face_nodes = (p - 1) * (p - 2) / 2;
 
 		// Extract requested interface
 		Eigen::VectorXi result(4 + n_edge_nodes + n_face_nodes);
@@ -2264,145 +2427,17 @@ Eigen::VectorXi LagrangeBasis3d::prism_face_local_nodes(const int p, const int q
 
 		assert(lf < fv.rows());
 
-		if (n_face_nodes == 1)
-		{
-			result[ii++] = 6 + global_n_edges_nodes + lf;
-		}
-		else if (n_face_nodes == 2)
+		if (n_face_nodes > 0)
 		{
 			Eigen::MatrixXd nodes;
 			autogen::prism_nodes_3d(p, q, nodes);
 
-			std::array<int, 4> idx; // local node id of the 4 face vertices
-			for (int lv = 0; lv < 4; ++lv)
-			{
-				idx[lv] = find_index(l2g.begin(), l2g.end(), index.vertex);
-				index = mesh.next_around_face(index);
-			}
-
-			Eigen::Matrix<double, 4, 3> pos(4, 3); // local (on ref) coordinates of the 4 face corner nodes
-			int cnt = 0;
-			for (int i : idx)
-			{
-				pos.row(cnt++) = nodes.row(i);
-			}
-
-			const Eigen::RowVector3d bary = pos.colwise().mean();
-
-			const int offset = 6 + global_n_edges_nodes;
-
-			bool found = false;
-			for (int lff = 0; lff < 3; ++lff)
-			{
-				int start_row = offset + lff * n_face_nodes + 2 * n_tri_face_nodes; // skip tri face nodes
-
-				Eigen::MatrixXd loc_nodes = nodes.block(start_row, 0, n_face_nodes, 3);
-				Eigen::RowVector3d node_bary = loc_nodes.colwise().mean();
-
-				double dist = (node_bary - bary).norm();
-
-				if (dist < 1e-10) // find which quad face
-				{
-					auto t = pos.row(0);
-					int min_n = -1;
-					double min_dis = 10000;
-					for (int n = 0; n < n_face_nodes; ++n)
-					{
-						double dis = (loc_nodes.row(n) - t).squaredNorm();
-						if (dis < min_dis)
-						{
-							min_dis = dis;
-							min_n = n;
-						}
-					}
-
-					assert(min_n >= 0);
-					assert(min_n < n_face_nodes);
-
-					int final_idx = 6 + global_n_edges_nodes + min_n + lf * n_face_nodes + 2 * n_tri_face_nodes;
-					result[ii++] = final_idx;
-
-					final_idx = 6 + global_n_edges_nodes + (min_n + 1) % 2 + lf * n_face_nodes + 2 * n_tri_face_nodes;
-					result[ii++] = final_idx;
-
-					found = true;
-					assert(lff == lf);
-				}
-
-				if (found)
-					break;
-			}
-
-			assert(found);
-		}
-		else if (n_face_nodes == 4)
-		{
-			assert(p == 3 && q == 3);
-
-			Eigen::MatrixXd nodes;
-			autogen::prism_nodes_3d(p, q, nodes);
-
-			std::array<int, 4> idx;
-			Navigation3D::Index idx_it = index;
-			for (int lv = 0; lv < 4; ++lv)
-			{
-				idx[lv] = find_index(l2g.begin(), l2g.end(), idx_it.vertex);
-				idx_it = mesh.next_around_face(idx_it);
-			}
-
-			Eigen::Matrix<double, 4, 3> pos;
-			for (int lv = 0; lv < 4; ++lv)
-				pos.row(lv) = nodes.row(idx[lv]);
-
-			const int start_row = 6 + global_n_edges_nodes + lf * n_face_nodes + 2 * n_tri_face_nodes;
-			Eigen::MatrixXd loc_nodes = nodes.block(start_row, 0, n_face_nodes, 3);
-
-			const std::array<Eigen::Vector2d, 4> uv = {{
-				Eigen::Vector2d(1.0 / 3.0, 1.0 / 3.0),
-				Eigen::Vector2d(1.0 / 3.0, 2.0 / 3.0),
-				Eigen::Vector2d(2.0 / 3.0, 1.0 / 3.0),
-				Eigen::Vector2d(2.0 / 3.0, 2.0 / 3.0),
-			}};
-
-			std::array<bool, 4> used = {{false, false, false, false}};
-
-			for (const auto &st : uv)
-			{
-				const double s = st(0);
-				const double t = st(1);
-
-				const Eigen::RowVector3d target =
-					(1.0 - s) * (1.0 - t) * pos.row(0)
-					+ s * (1.0 - t) * pos.row(1)
-					+ s * t * pos.row(2)
-					+ (1.0 - s) * t * pos.row(3);
-
-				int best_n = -1;
-				double best = std::numeric_limits<double>::infinity();
-
-				for (int n = 0; n < n_face_nodes; ++n)
-				{
-					if (used[n])
-						continue;
-
-					const double d = (loc_nodes.row(n) - target).squaredNorm();
-					if (d < best)
-					{
-						best = d;
-						best_n = n;
-					}
-				}
-
-				assert(best_n >= 0);
-				assert(best < 1e-12);
-
-				used[best_n] = true;
-				result[ii++] = start_row + best_n;
-			}
-		}
-		else
-		{
-			assert(n_face_nodes == 0);
+			const bool is_first_edge_vertical = std::abs(result[0] - result[1]) == 3;
+			const int start = 6 + global_n_edges_nodes + 2 * n_tri_face_nodes + lf * n_face_nodes;
+			append_quad_face_nodes(
+				nodes, result.head<4>(), start,
+				(is_first_edge_vertical ? q : p) - 1, (is_first_edge_vertical ? p : q) - 1,
+				result, ii);
 		}
 		assert(ii == result.size());
 		return result;
@@ -2534,8 +2569,12 @@ Eigen::VectorXi LagrangeBasis3d::pyramid_face_local_nodes(const int p, const Mes
 		}
 
 		// quad face interior nodes (all belong to the single quad face)
-		for (int q = 0; q < nfi_quad; ++q)
-			result[ii++] = quad_face_start + q;
+		if (nfi_quad > 0)
+		{
+			Eigen::MatrixXd nodes;
+			autogen::pyramid_nodes_3d(p, nodes);
+			append_quad_face_nodes(nodes, result.head<4>(), quad_face_start, nei, nei, result, ii);
+		}
 
 		assert(ii == result.size());
 		return result;
@@ -2588,6 +2627,12 @@ int LagrangeBasis3d::build_bases(
 	assert(mesh.is_volume());
 	assert(discr_ordersp.size() == mesh.n_cells());
 	assert(discr_ordersq.size() == mesh.n_cells());
+
+	check_available_orders(mesh, discr_ordersp, discr_ordersq, bernstein, serendipity);
+	if (bernstein)
+		check_bernstein(mesh, discr_ordersp);
+	if (mesh.is_conforming())
+		check_mixed_orders(mesh, discr_ordersp, discr_ordersq);
 
 	// Navigation3D::get_index_from_element_face_time = 0;
 	// Navigation3D::switch_vertex_time = 0;
@@ -2714,9 +2759,6 @@ int LagrangeBasis3d::build_bases(
 				assert(index.face == primitive_id);
 				return tet_face_local_nodes(discr_order, mesh3d, index);
 			});
-
-			const bool rational = is_geom_bases && mesh.is_rational() && !mesh.cell_weights(e).empty();
-			assert(!rational);
 
 			for (int j = 0; j < n_el_bases; ++j)
 			{
@@ -3298,7 +3340,7 @@ int LagrangeBasis3d::build_bases(
 		}
 		else
 		{
-			for (int pp = 2; pp <= autogen::MAX_P_BASES; ++pp)
+			for (int pp = 2; pp <= max_p; ++pp)
 			{
 				for (int e : interface_elements)
 				{
@@ -3312,8 +3354,7 @@ int LagrangeBasis3d::build_bases(
 
 					if (mesh.is_cube(e) || mesh.is_prism(e))
 					{
-						// TODO
-						assert(false);
+						assert(false); // rejected by check_mixed_orders
 					}
 					else if (mesh.is_simplex(e))
 					{
@@ -3380,18 +3421,20 @@ int LagrangeBasis3d::build_bases(
 
 									for (auto cid : neighs)
 									{
-										if (discr_ordersp[cid] < min_p)
+										const int cid_order =
+											prism_edge_order(cid, edge_index.edge, discr_ordersp, discr_ordersq, mesh);
+
+										if (cid_order < min_p)
 										{
-											min_p = discr_ordersp[cid];
+											min_p = cid_order;
 											min_cell = cid;
 										}
 									}
 
-									bool found = false;
-
 									// check min neighbour cell type
 									if (mesh.is_simplex(min_cell))
 									{
+										bool found = false;
 										for (int lf = 0; lf < 4; ++lf)
 										{
 											for (int lv = 0; lv < 4; ++lv)
@@ -3419,42 +3462,12 @@ int LagrangeBasis3d::build_bases(
 												break;
 										}
 									}
-									else if (mesh.is_prism(min_cell))
+									else
 									{
-										for (int lf = 0; lf < 5; ++lf) // loop only 2 faces
-										{
-											for (int lv = 0; lv < 5; ++lv) // quad face 4 vertices + 1 dummmy
-											{
-												index = mesh.get_index_from_element(min_cell, lf, lv); // correct for all elem types
-												if (index.vertex == edge_index.vertex)
-												{
-													if (index.edge != edge_index.edge)
-													{
-														auto tmp = index;
-														index = mesh.switch_edge(tmp);
-
-														if (index.edge != edge_index.edge)
-														{
-															index = mesh.switch_edge(mesh.switch_face(tmp));
-														}
-													}
-													found = true;
-													break;
-												}
-											}
-										}
-
-										if (mesh.n_face_vertices(index.face) == 4)
-											index = mesh.switch_face(index); // switch to tri face
-
-										assert(mesh.n_face_vertices(index.face) == 3);
-										assert(found);
-										assert(index.vertex == edge_index.vertex && index.edge == edge_index.edge);
-										assert(index.element != edge_index.element);
-									}
-									else if (mesh.is_pyramid(min_cell))
-									{
-										assert(false);
+										// Only the element is used: the node is placed
+										// between the two shared vertices below.
+										assert(mesh.is_prism(min_cell));
+										index = mesh.get_index_from_element_edge(min_cell, ev(le, 0), ev(le, 1));
 									}
 								}
 								else
@@ -3487,8 +3500,8 @@ int LagrangeBasis3d::build_bases(
 								}
 								else if (mesh.is_prism(other_cell))
 								{
-									assert(discr_order > discr_ordersp(other_cell));
-									indices = prism_face_local_nodes(discr_order, discr_order, mesh, index);
+									if (global_index > -10)
+										indices = prism_face_local_nodes(discr_order, discr_order, mesh, index);
 									autogen::prism_nodes_3d(discr_order, discr_order, lnodes);
 								}
 								else
@@ -3503,13 +3516,9 @@ int LagrangeBasis3d::build_bases(
 									if (mesh.is_prism(other_cell))
 									{
 										// Locate the shared edge node directly from its two
-										// endpoint vertices in the prism reference frame.  The
-										// prism-face navigation used below mis-selects the
-										// triangular face for anisotropic prisms (p != q),
-										// placing the node on the wrong z-face and flipping the
-										// tet.  The endpoints are shared prism vertices, so this
-										// is unambiguous; evaluate_bases then handles the prism's
-										// actual (possibly lower) order along the edge.
+										// endpoint vertices in the prism reference frame;
+										// evaluate_bases then handles the prism's actual
+										// (possibly lower) order along the edge.
 										static const int tet_edge_v[6][2] =
 											{{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
 										const int le2 = -(global_index + 10);
@@ -3617,46 +3626,10 @@ int LagrangeBasis3d::build_bases(
 										}
 									}
 
-									bool found = false;
-									if (mesh.is_prism(min_cell))
-									{
-										for (int lf = 0; lf < 5; ++lf) // loop only 2 faces
-										{
-											for (int lv = 0; lv < 5; ++lv) // quad face 4 vertices + 1 dummmy
-											{
-												index = mesh.get_index_from_element(min_cell, lf, lv); // correct for all elem types
-												if (index.vertex == edge_index.vertex)
-												{
-													if (index.edge != edge_index.edge)
-													{
-														auto tmp = index;
-														index = mesh.switch_edge(tmp);
-
-														if (index.edge != edge_index.edge)
-														{
-															index = mesh.switch_edge(mesh.switch_face(tmp));
-														}
-													}
-													found = true;
-													break;
-												}
-											}
-											if (found)
-												break;
-										}
-
-										if (mesh.n_face_vertices(index.face) == 3)
-											index = mesh.switch_face(index); // switch to quad face
-
-										assert(mesh.n_face_vertices(index.face) == 4);
-										assert(found);
-										assert(index.vertex == edge_index.vertex && index.edge == edge_index.edge);
-										assert(index.element != edge_index.element);
-									}
-									else
-									{
-										assert(false);
-									}
+									// Only the element is used: the node is placed
+									// between the two shared vertices below.
+									assert(mesh.is_prism(min_cell));
+									index = mesh.get_index_from_element_edge(min_cell, ev(le, 0), ev(le, 1));
 								}
 								else
 								{
@@ -3675,11 +3648,8 @@ int LagrangeBasis3d::build_bases(
 
 								if (mesh.is_prism(other_cell))
 								{
-									assert(
-										(global_index <= -10 && discr_order > prism_edge_order(other_cell, index.edge, discr_ordersp, discr_ordersq, mesh))
-										|| (global_index > -10 && (discr_order > discr_ordersp(other_cell) || discr_order > discr_ordersq(other_cell))));
-
-									indices = prism_face_local_nodes(discr_order, discr_order, mesh, index);
+									if (global_index > -10)
+										indices = prism_face_local_nodes(discr_order, discr_order, mesh, index);
 									autogen::prism_nodes_3d(discr_order, discr_order, lnodes);
 								}
 								else
@@ -3703,10 +3673,7 @@ int LagrangeBasis3d::build_bases(
 									{
 										// Endpoint-based placement (see tet branch): locate the
 										// shared edge node from its two endpoint vertices in the
-										// prism reference frame.  The prism-face navigation
-										// mis-selects the face for anisotropic prisms (p != q),
-										// which for q < p corrupts the prism/pyramid quad-face
-										// interface.
+										// prism reference frame.
 										static const int pyr_edge_v[4][2] =
 											{{0, 1}, {1, 2}, {2, 3}, {3, 0}};
 										const auto pl2g = prism_vertices_local_to_global(mesh, other_cell);

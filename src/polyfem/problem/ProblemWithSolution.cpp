@@ -102,7 +102,16 @@ namespace polyfem
 
 		void BilaplacianProblemWithSolution::exact_grad(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
 		{
-			val.resize(pts.rows(), pts.cols());
+			val.setZero(pts.rows(), pts.cols());
+
+			// The solution is q(x) q(y) with q(s) = s^2 (1 - s)^2.
+			const auto q = [](const double s) { return s * s * (1 - s) * (1 - s); };
+			const auto dq = [](const double s) { return 2 * s * (1 - s) * (1 - 2 * s); };
+			for (long i = 0; i < pts.rows(); ++i)
+			{
+				val(i, 0) = dq(pts(i, 0)) * q(pts(i, 1));
+				val(i, 1) = q(pts(i, 0)) * dq(pts(i, 1));
+			}
 		}
 	} // namespace problem
 } // namespace polyfem

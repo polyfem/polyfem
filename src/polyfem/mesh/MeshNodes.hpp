@@ -36,6 +36,8 @@ namespace polyfem
 			std::vector<int> node_ids_from_face(const Navigation3D::Index &index, const int n_new_nodes);
 			std::vector<int> node_ids_from_face(const Navigation3D::Index &index, const int n_new_nodes, const int n_new_nodesq);
 			std::vector<int> node_ids_from_cell(const Navigation3D::Index &index, const int n_new_nodes);
+			/// Interior nodes of a prism: n_new_nodesq layers with a triangle of n_new_nodes nodes per side.
+			std::vector<int> node_ids_from_cell(const Navigation3D::Index &index, const int n_new_nodes, const int n_new_nodesq);
 
 			// Packed id of the first slot of a primitive (each edge/face/cell owns
 			// max_nodes_per_* consecutive slots)
@@ -96,6 +98,14 @@ namespace polyfem
 
 		private:
 			int count_nonnegative_nodes(int start_i, int end_i) const;
+
+			// Elements that share an edge or a face compute the same node positions up to rounding, in a different
+			// order. These functions compare positions by distance and do not need a tolerance.
+
+			/// Whether p is the first and not the last of the n primitives from start on.
+			bool starts_at(const int start, const int n, const RowVectorNd &p) const;
+			/// Node closest to p among the n primitives from start on.
+			int closest_node(const int start, const int n, const RowVectorNd &p) const;
 
 			const Mesh &mesh_;
 			const bool connect_nodes_;

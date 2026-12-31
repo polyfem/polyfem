@@ -73,3 +73,29 @@ TEST_CASE("piecewise cubic interpolation", "[interpolation]")
 		CHECK(interp->eval(points[i]) == Catch::Approx(values[i]));
 	}
 }
+
+TEST_CASE("invalid interpolation tables are rejected", "[interpolation]")
+{
+	const auto build = [](const std::string &type, const std::vector<double> &points, const std::vector<double> &values, const std::string &extend = "constant") {
+		return Interpolation::build({{"type", type}, {"points", points}, {"values", values}, {"extend", extend}});
+	};
+
+	for (const std::string type : {"piecewise_constant", "piecewise_linear", "piecewise_cubic"})
+	{
+		CAPTURE(type);
+		CHECK_THROWS(build(type, {0, 1, 2}, {1, 2})); // fewer values than points
+		CHECK_THROWS(build(type, {0, 1}, {1, 2, 3}));
+		CHECK_THROWS(build(type, {}, {}));
+		CHECK_THROWS(build(type, {0, 2, 1}, {1, 2, 3})); // not sorted
+		CHECK_THROWS(build(type, {1}, {4}, "repeat"));   // no period
+	}
+	CHECK_THROWS(build("piecewise_cubic", {1}, {4}));
+	CHECK_THROWS(build("piecewise_cubic", {0, 1, 1, 2}, {1, 2, 3, 4}));
+
+	// A single point is a constant, and a repeated point is a jump.
+	CHECK(build("piecewise_linear", {1}, {4})->eval(0) == 4);
+	CHECK(build("piecewise_constant", {1}, {4})->eval(3) == 4);
+	const auto jump = build("piecewise_linear", {0, 1, 1, 2}, {0, 1, 5, 6});
+	CHECK(jump->eval(0.5) == Catch::Approx(0.5));
+	CHECK(jump->eval(1.5) == Catch::Approx(5.5));
+}

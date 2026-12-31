@@ -64,6 +64,10 @@ namespace polyfem::varform
 		/// Number of globally indexed scalar basis functions in the space.
 		int n_bases = 0;
 
+		/// Number of obstacle vertices at the end of the n_bases nodes. They have
+		/// values in the solution, but no basis functions and no mesh nodes.
+		int n_obstacle_nodes = 0;
+
 		/// Per-element basis data.
 		std::shared_ptr<std::vector<basis::ElementBases>> bases;
 
@@ -127,6 +131,7 @@ namespace polyfem::varform
 		{
 			value_dim = 1;
 			n_bases = 0;
+			n_obstacle_nodes = 0;
 			bases = nullptr;
 			disc_orders.resize(0);
 			disc_ordersq.resize(0);

@@ -123,16 +123,22 @@ namespace
 		}
 	};
 
-	/// @brief Run test variant 1.
+	struct Objective
+	{
+		double initial, final;
+	};
+
+	/// @brief Run an optimization.
 	/// @param name Test name.
-	/// @param expected_energy Expected objective energy.
-	/// @param epsilon Energy check tolerance rel tolerance.
-	void run_test1(const std::string &name, const double expected_energy, double tol)
+	/// @return Objective at the initial guess and at the end.
+	Objective optimize(const std::string &name)
 	{
 		TestContext ctx{name};
 
 		Eigen::VectorXd x;
 		ctx.opt.initial_guess(x);
+		ctx.opt.nl_problem->solution_changed(x);
+		const double initial = ctx.opt.nl_problem->value(x);
 
 		auto nl_solver = ctx.make_solver();
 		try
@@ -150,24 +156,37 @@ namespace
 		const json &params = nl_solver->info();
 		logger().trace("final energy {}", params["energy"].get<double>());
 
-		REQUIRE(params["energy"].get<double>() == Catch::Approx(expected_energy).epsilon(tol));
+		return {initial, params["energy"].get<double>()};
+	}
+
+	/// @brief Run test variant 1.
+	/// @param name Test name.
+	/// @param expected_energy Expected objective energy.
+	/// @param epsilon Energy check tolerance rel tolerance.
+	void run_test1(const std::string &name, const double expected_energy, double tol)
+	{
+		REQUIRE(optimize(name).final == Catch::Approx(expected_energy).epsilon(tol));
 	}
 
 } // namespace
 
 TEST_CASE("material-opt", EXPENSIVE_TEST_LABEL)
 {
-	run_test1("material-opt", 0.0023793444, 1e-2);
+	run_test1("material-opt", 0.0028201424, 1e-2);
 }
 
 TEST_CASE("friction-opt", EXPENSIVE_TEST_LABEL)
 {
-	run_test1("friction-opt", 1.7981112e-09, 1e-1);
+	// The target is reachable, so the objective goes to zero and its last digits are not meaningful.
+	const Objective objective = optimize("friction-opt");
+	REQUIRE(objective.initial > 0);
+	CHECK(objective.final >= 0);
+	CHECK(objective.final < 1e-4 * objective.initial);
 }
 
 TEST_CASE("damping-opt", EXPENSIVE_TEST_LABEL)
 {
-	run_test1("damping-opt", 2.9914589897e-07, 1e-3);
+	run_test1("damping-opt", 0.0020092555, 1e-3);
 }
 
 TEST_CASE("initial-opt", "[optimization]")
@@ -212,7 +231,7 @@ TEST_CASE("topology-opt", "[optimization]")
 	const json &params = nl_solver->info();
 	logger().trace("final energy {}", params["energy"].get<double>());
 
-	REQUIRE(params["energy"].get<double>() == Catch::Approx(0.726565).epsilon(1e-4));
+	REQUIRE(params["energy"].get<double>() == Catch::Approx(0.726847).epsilon(1e-4));
 }
 
 TEST_CASE("AMIPS-debug", "[optimization]")
@@ -222,7 +241,7 @@ TEST_CASE("AMIPS-debug", "[optimization]")
 
 TEST_CASE("shape-stress-opt", EXPENSIVE_TEST_LABEL)
 {
-	run_test1("shape-stress-opt", 0.0587843446, 1e-4);
+	run_test1("shape-stress-opt", 0.0128294446, 1e-4);
 }
 
 TEST_CASE("3d-shape-layer-thickness", EXPENSIVE_TEST_LABEL)

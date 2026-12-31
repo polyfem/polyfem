@@ -149,6 +149,8 @@ namespace polyfem::solver
 		  conservative_max_iter_(conservative_max_iter),
 		  dt_(dt)
 	{
+		if (jacobian_threshold_ != 0)
+			log_and_throw_error("solver/advanced/jacobian_threshold must be 0, the inversion check only tells whether the Jacobian is positive");
 		if (assembler_.is_linear())
 			compute_cached_stiffness();
 		// mat_cache_ = std::make_unique<utils::DenseMatrixCache>();
@@ -233,8 +235,6 @@ namespace polyfem::solver
 
 	void ElasticForm::finish()
 	{
-		for (auto &t : quadrature_hierarchy_)
-			t = Tree();
 		pending_refinement_.reset();
 	}
 
@@ -253,7 +253,7 @@ namespace polyfem::solver
 			double transient_check_time = 0;
 			{
 				POLYFEM_SCOPED_TIMER("Transient Jacobian Check", transient_check_time);
-				std::tie(step, invalidID, invalidStep, subdivision_tree) = max_time_step(dim, bases_, geom_bases_, x0, x1, .25, 0., conservative_max_iter_);
+				std::tie(step, invalidID, invalidStep, subdivision_tree) = max_time_step(dim, bases_, geom_bases_, x0, x1, .25, jacobian_threshold_, conservative_max_iter_);
 			}
 
 			logger().log(step == 0 ? spdlog::level::err : (step == 1. ? spdlog::level::trace : spdlog::level::debug),
@@ -289,7 +289,7 @@ namespace polyfem::solver
 		if (check_inversion_ == ElementInversionCheck::Discrete)
 			return true;
 
-		const auto [isvalid, id, tree] = is_valid(is_volume_ ? 3 : 2, bases_, geom_bases_, x1, 0., conservative_max_iter_);
+		const auto [isvalid, id, tree] = is_valid(is_volume_ ? 3 : 2, bases_, geom_bases_, x1, jacobian_threshold_, conservative_max_iter_);
 		return isvalid;
 	}
 
@@ -302,14 +302,6 @@ namespace polyfem::solver
 			return false;
 
 		return true;
-
-		// Check the scalar field in the output does not contain NANs.
-		// WARNING: Does not work because the energy is not evaluated at the same quadrature points.
-		//          This causes small step lengths in the LS.
-		// TVector x1_full;
-		// reduced_to_full(x1, x1_full);
-		// return state_.check_scalar_value(x1_full, true, false);
-		// return true;
 	}
 
 	void ElasticForm::post_step(const polysolve::nonlinear::PostStepData &data)
@@ -334,6 +326,19 @@ namespace polyfem::solver
 			auto &bs = bases_[id];
 			auto &gbs = geom_bases_[id];
 			update_quadrature(id, dim, quadrature_hierarchy_[id], quadrature_order_, bs, gbs, ass_vals_cache_);
+		}
+	}
+
+	void ElasticForm::update_quantities(const double t, const Eigen::VectorXd &x)
+	{
+		const bool outdated_stiffness = t != t_ && assembler_.is_linear() && assembler_.is_time_dependent();
+		t_ = t;
+		x_prev_ = x;
+
+		if (outdated_stiffness)
+		{
+			cached_stiffness_.resize(0, 0);
+			compute_cached_stiffness();
 		}
 	}
 

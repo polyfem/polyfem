@@ -38,11 +38,10 @@ namespace polyfem::solver
 		const Eigen::VectorXd &x, const bool picard, StiffnessMatrix &jacobian) const
 	{
 		navier_stokes_assembler_.set_picard(picard);
-		utils::SparseMatrixCache cache;
 		navier_stokes_assembler_.assemble_hessian(
 			is_volume_, n_bases_, /*project_to_psd=*/false,
 			bases_, geom_bases_, ass_vals_cache_, t_, /*dt=*/0,
-			x, Eigen::MatrixXd(), cache, jacobian);
+			x, Eigen::MatrixXd(), convection_cache_, jacobian);
 	}
 
 	double NavierStokesForm::value_unweighted(const Eigen::VectorXd &) const

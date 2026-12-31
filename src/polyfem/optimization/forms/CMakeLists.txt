@@ -21,6 +21,8 @@ set(SOURCES
 	BarrierForms.cpp
 	SmoothingForms.hpp
 	SmoothingForms.cpp
+	SurfaceCollisionMesh.hpp
+	SurfaceCollisionMesh.cpp
 	SurfaceTractionForms.hpp
 	SurfaceTractionForms.cpp
 	TargetForms.hpp

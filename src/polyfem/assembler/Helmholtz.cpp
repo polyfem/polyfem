@@ -42,9 +42,8 @@ namespace polyfem::assembler
 	{
 		Eigen::Matrix<double, 1, 1> result;
 		assert(pt.size() == 1);
-		const RowVectorNd val = zero_point(pt(0).getHessian().rows());
 
-		const double tmp = k_(val, 0, 0);
+		const double tmp = k_.uniform(name());
 		result(0) = pt(0).getHessian().trace() + tmp * tmp * pt(0).getValue();
 		return result;
 	}

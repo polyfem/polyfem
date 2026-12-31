@@ -132,7 +132,7 @@
         "pointer": "/tests/err_lp",
         "default": 0,
         "type": "float",
-        "doc": "Reference $L^8$ solution's gradient norm."
+        "doc": "Reference $L^8$ solution's norm."
     },
     {
         "pointer": "/tests/margin",
@@ -224,7 +224,7 @@
             "is_obstacle"
         ],
         "type_name": "plane",
-        "doc": "Plane geometry object defined by its origin and normal."
+        "doc": "Plane obstacle through a point, with the normal on the side of the simulated bodies. In 2D, it is a segment centered at the projection of the mesh on the line, which extends on each side by ten times the diagonal of the bounding box of the mesh."
     },
     {
         "pointer": "/geometry/*",
@@ -238,7 +238,7 @@
             "is_obstacle"
         ],
         "type_name": "ground",
-        "doc": "Plane orthogonal to gravity defined by its height."
+        "doc": "Plane obstacle y = height with the simulated bodies above it, in 2D and 3D, for any direction of gravity."
     },
     {
         "pointer": "/geometry/*",
@@ -270,7 +270,7 @@
             ".ply",
             ".mesh"
         ],
-        "doc": "Path of the mesh file to load."
+        "doc": "Path of the mesh file to load. Simulated meshes: .msh, .hybrid or .obj. Obstacles: .msh, .obj, .mesh, .stl, .ply, .off or .wrl."
     },
     {
         "pointer": "/geometry/*/type",
@@ -283,7 +283,7 @@
             "mesh_array"
         ],
         "default": "mesh",
-        "doc": "Type of geometry, currently only one supported. In future we will add stuff like planes, spheres, etc."
+        "doc": "Type of geometry. mesh: a mesh file; mesh_array: copies of a mesh on a grid; plane: an infinite plane; ground: the plane y = height; mesh_sequence: an animated mesh with one file per frame. plane, ground and mesh_sequence are only for obstacles."
     },
     {
         "pointer": "/geometry/*/extract",
@@ -295,7 +295,7 @@
             "surface"
         ],
         "default": "volume",
-        "doc": "Used to extract stuff from the mesh. Eg extract surface extracts the surface from a tet mesh."
+        "doc": "Part of an obstacle that takes part in the contact: surface (the boundary edges in 2D), edges or points. volume, the default, means surface for obstacles. Simulated meshes need volume."
     },
     {
         "pointer": "/geometry/*/unit",
@@ -320,7 +320,7 @@
         "pointer": "/geometry/*/transformation/rotation_mode",
         "type": "string",
         "default": "xyz",
-        "doc": "Type of rotation, supported are any permutation of [xyz]+, axis_angle, quaternion, or rotation_vector."
+        "doc": "Type of rotation in 3D: a sequence of the letters x, y, z (rotations about the fixed axes, applied from left to right), axis_angle, quaternion, or rotation_vector."
     },
     {
         "pointer": "/geometry/*/transformation/translation",
@@ -332,24 +332,19 @@
         "pointer": "/geometry/*/transformation/rotation",
         "type": "list",
         "default": [],
-        "doc": "Rotate, in 2D, one number, the rotation angle, in 3D, three or four Euler angles, axis+angle, or a unit quaternion. Depends on rotation mode."
+        "doc": "Rotate. In 2D, the angle in degrees. In 3D, it depends on rotation_mode: for a sequence of axes, the angles [x, y, z] in degrees about each axis (in this order for every sequence), or one angle if the mode is a single axis; for axis_angle, [angle in degrees, x, y, z]; for quaternion, [x, y, z, w]; for rotation_vector, the axis times the angle in degrees."
     },
     {
         "pointer": "/geometry/*/transformation/scale",
         "type": "list",
         "default": [],
-        "doc": "Scale by specified factors along axes (two entries for 2D problems or three entries for 3D problems)."
-    },
-    {
-        "pointer": "/geometry/*/transformation/dimensions",
-        "type": "float",
-        "default": 1,
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
+        "doc": "Scale by specified factors along axes (two entries for 2D problems or three entries for 3D problems), or by one number along all of them. The factors of a simulated mesh must be positive."
     },
     {
         "pointer": "/geometry/*/transformation/dimensions",
         "type": "list",
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
+        "default": [],
+        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems. It replaces scale; for a mesh sequence, it is the size of the first mesh, and the others are scaled by the same factors."
     },
     {
         "pointer": "/geometry/*/transformation/dimensions/*",
@@ -400,7 +395,7 @@
         "pointer": "/geometry/*/volume_selection",
         "type": "include",
         "spec_file": "selection.json",
-        "doc": "Selection of volume elements"
+        "doc": "Selection of volume elements. Ignored for obstacles."
     },
     {
         "pointer": "/geometry/*/volume_selection",
@@ -427,7 +422,7 @@
         "pointer": "/geometry/*/surface_selection",
         "type": "include",
         "spec_file": "selection.json",
-        "doc": "Selection of surface elements"
+        "doc": "Selection of surface elements. For an obstacle, only a single integer: the ID of its displacement in boundary_conditions/obstacle_displacements or boundary_conditions/dirichlet_boundary."
     },
     {
         "pointer": "/geometry/*/surface_selection",
@@ -446,7 +441,7 @@
         ],
         "default": null,
         "#type_name": "box_side",
-        "doc": "Assigns ids to sides touching the bbox of the model using a threshold. Assigns 1+offset to left, 2+offset to bottom, 3+offset to right, 4+offset to top, 5+offset to front, 6+offset to back, 7+offset to everything else."
+        "doc": "Assigns ids to the sides of the bounding box of the geometry: 1 + id_offset at the minimum of x (left), 2 at the minimum of y (bottom), 3 at the maximum of x (right), 4 at the maximum of y (top), in 3D 5 at the minimum of z (back) and 6 at the maximum of z (front), and 7 for all the others. A primitive is on a side if its barycenter is closer to it than threshold; the first side in this order counts."
     },
     {
         "pointer": "/geometry/*/point_selection/*/id_offset",
@@ -458,13 +453,13 @@
         "pointer": "/geometry/*/curve_selection",
         "type": "object",
         "default": null,
-        "doc": "Selection of curves"
+        "doc": "Not available, accepted for old input files: any value except null is an error for a simulated mesh and ignored for an obstacle."
     },
     {
         "pointer": "/geometry/*/point_selection",
         "type": "include",
         "spec_file": "selection.json",
-        "doc": "Selection of points"
+        "doc": "Selection of points. Ignored for obstacles."
     },
     {
         "pointer": "/geometry/*/point_selection",
@@ -483,7 +478,7 @@
         ],
         "default": null,
         "#type_name": "box_side",
-        "doc": "Assigns ids to sides touching the bbox of the model using a threshold. Assigns 1+offset to left, 2+offset to bottom, 3+offset to right, 4+offset to top, 5+offset to front, 6+offset to back, 7+offset to everything else."
+        "doc": "Assigns ids to the sides of the bounding box of the geometry: 1 + id_offset at the minimum of x (left), 2 at the minimum of y (bottom), 3 at the maximum of x (right), 4 at the maximum of y (top), in 3D 5 at the minimum of z (back) and 6 at the maximum of z (front), and 7 for all the others. A primitive is on a side if its barycenter is closer to it than threshold; the first side in this order counts."
     },
     {
         "pointer": "/geometry/*/surface_selection/*/id_offset",
@@ -495,7 +490,7 @@
         "pointer": "/geometry/*/n_refs",
         "type": "int",
         "default": 0,
-        "doc": "number of uniform refinements"
+        "doc": "Number of uniform refinements. A tetrahedral mesh is split into tetrahedra; in every other 3D mesh, the cells that are not hexahedra are split into hexahedra around a polyhedron."
     },
     {
         "pointer": "/geometry/*/advanced",
@@ -513,25 +508,25 @@
         "pointer": "/geometry/*/advanced/normalize_mesh",
         "type": "bool",
         "default": false,
-        "doc": "Rescale the mesh to it fits in the biunit cube"
+        "doc": "Translate and scale the mesh uniformly before all other transformations, so that the minimum corner of its bounding box is the origin and its longest side is 1. Ignored for obstacles."
     },
     {
         "pointer": "/geometry/*/advanced/force_linear_geometry",
         "type": "bool",
         "default": false,
-        "doc": "Discard high-order nodes for curved geometries"
+        "doc": "Not available, accepted for old input files: true is an error for a simulated mesh and ignored for an obstacle."
     },
     {
         "pointer": "/geometry/*/advanced/refinement_location",
         "type": "float",
         "default": 0.5,
-        "doc": "parametric location of the refinement"
+        "doc": "parametric location of the refinement; only used for polygons with more than four sides and for the edges of 2D obstacles, all other cells are split in the middle"
     },
     {
         "pointer": "/geometry/*/advanced/min_component",
         "type": "int",
         "default": -1,
-        "doc": "Size of the minimum component for collision"
+        "doc": "Not available, accepted for old input files: any value except -1 is an error for a simulated mesh and ignored for an obstacle."
     },
     {
         "pointer": "/geometry/*/is_obstacle",
@@ -588,7 +583,7 @@
             ".ply",
             ".mesh"
         ],
-        "doc": "Path of the mesh file to load."
+        "doc": "Path of the mesh of one frame: .msh, .obj, .mesh, .stl, .ply, .off or .wrl."
     },
     {
         "pointer": "/geometry/*/fps",
@@ -648,13 +643,13 @@
         "pointer": "/space/discr_orderq",
         "type": "include",
         "spec_file": "discr_order.json",
-        "doc": "Lagrange element order at height dimension for the space for the main unknown, for prism."
+        "doc": "Lagrange element order at height dimension for the space for the main unknown, for prism, at most 6."
     },
     {
         "pointer": "/space/discr_order",
         "type": "include",
         "spec_file": "discr_order.json",
-        "doc": "Lagrange element order for the space for the main unknown, for all elements."
+        "doc": "Lagrange element order for the space for the main unknown, for all elements. The highest order is 3 for quads/hexes and 4 for pyramids. If the mesh has prisms, the order of tets and pyramids is raised to the highest order of the prisms. Elements of different orders can touch only if the one with the higher order is a triangle or a tet (next to triangles, quads, tets, or prisms)."
     },
     {
         "pointer": "/space/basis_type",
@@ -666,7 +661,7 @@
             "Bernstein"
         ],
         "type": "string",
-        "doc": "Type of basis to use for non polygonal element, one of Lagrange, Spline, or Serendipity. Spline or Serendipity work only for quad/hex meshes"
+        "doc": "Type of basis to use for non polygonal element, one of Lagrange, Spline, Serendipity, or Bernstein. Spline works only for quad/hex meshes (with polygons or polyhedra) and is always quadratic, Serendipity needs discr_order 2 on quads/hexes. Bernstein works only for triangle/tet meshes with one discr_order."
     },
     {
         "pointer": "/space/poly_basis_type",
@@ -677,7 +672,7 @@
             "Wachspress"
         ],
         "type": "string",
-        "doc": "Type of basis to use for a polygonal element, one of MFSHarmonic, MeanValue, or Wachspress see 'PolySpline..' paper for details."
+        "doc": "Type of basis to use for a polygonal element, one of MFSHarmonic, MeanValue, or Wachspress see 'PolySpline..' paper for details. MFSHarmonic needs a linear material and triangles or quads (hexahedra in 3D) on all sides of the polygon, MeanValue and Wachspress are only for 2D and need discr_order 1 next to the polygon."
     },
     {
         "pointer": "/space/use_p_ref",
@@ -698,7 +693,7 @@
             "local_relaxation",
             "type"
         ],
-        "doc": "Settings for adaptive remeshing"
+        "doc": "Not available, accepted for old input files: adaptive remeshing of the simulated mesh was removed, enabled: true is an error and the other settings have no effect."
     },
     {
         "pointer": "/space/remesh/enabled",
@@ -938,7 +933,7 @@
         "pointer": "/space/advanced/discr_order_max",
         "default": 4,
         "type": "int",
-        "doc": "Maximal discretization order in adaptive p-refinement and hp-refinement"
+        "doc": "Highest order that the a priori p-refinement (use_p_ref) assigns to an element, at most 4."
     },
     {
         "pointer": "/space/advanced/isoparametric",
@@ -960,13 +955,13 @@
         "pointer": "/space/advanced/n_boundary_samples",
         "default": -1,
         "type": "int",
-        "doc": "Per-element number of boundary samples for analytic Dirichlet and Neumann boundary conditions."
+        "doc": "Quadrature order for integrals over the boundary (Neumann conditions, pressures, and Dirichlet conditions with bc_method lsq); on edges and along the sides of quads it is the number of points. The larger one of this value and 2p+1 is used, where p is the highest order of the solution and of the geometry."
     },
     {
         "pointer": "/space/advanced/quadrature_order",
         "default": -1,
         "type": "int",
-        "doc": "Minimal quadrature order to use in matrix and rhs assembly; the actual order is determined as min(2*(p-1)+1,quadrature_order)."
+        "doc": "Quadrature order for matrices and right-hand sides; on quads, hexes and along the height of prisms it is the number of points per direction. If it is > 0, it replaces the automatic order for all elements. The automatic one is max(2(p-1), 1) on triangles and tets (max(2p-1, 1) for Navier-Stokes) and 2p on quads, hexes, prisms and pyramids of order p. Polyhedra use at least 4."
     },
     {
         "pointer": "/space/advanced/use_corner_quadrature",
@@ -978,37 +973,37 @@
         "pointer": "/space/advanced/mass_quadrature_order",
         "default": -1,
         "type": "int",
-        "doc": "Minimal quadrature order to use in mass matrix assembler; the actual order is determined as min(2*p+1,quadrature_order)"
+        "doc": "Quadrature order for mass matrices, with the same meaning as quadrature_order. If it is > 0, it replaces the automatic order 2p for elements of order p."
     },
     {
         "pointer": "/space/advanced/integral_constraints",
         "default": 2,
         "type": "int",
-        "doc": "Number of constraints for non-conforming polygonal basis;  0, 1, or 2; see 'PolySpline..' paper for details."
+        "doc": "Number of constraints for non-conforming polygonal basis;  0, 1, or 2; see 'PolySpline..' paper for details. In 2D the constraints of order 2 need the same constant material in all elements. In 3D the constraints of order 2 are for the Laplacian, also with other materials."
     },
     {
         "pointer": "/space/advanced/n_harmonic_samples",
         "default": 10,
         "type": "int",
-        "doc": "If MFSHarmonics is used for a polygonal element, number of collocation samples used in the basis construction;see 'PolySpline..' paper for details."
+        "doc": "If MFSHarmonics is used for a polygonal element, number of collocation samples per edge used in the basis construction, at least 4; see 'PolySpline..' paper for details. Not used in 3D."
     },
     {
         "pointer": "/space/advanced/force_no_ref_for_harmonic",
         "default": false,
         "type": "bool",
-        "doc": "If true, do not do uniform global refinement if the mesh contains polygonal elements."
+        "doc": "Not available, accepted for old input files: it has no effect. Meshes with polygons are never refined automatically, use n_refs of the geometry."
     },
     {
         "pointer": "/space/advanced/B",
         "default": 3,
-        "type": "int",
-        "doc": "The target deviation of the error on elements from perfect element error, for a priori geometry-dependent p-refinement, see 'Decoupling .. ' paper."
+        "type": "float",
+        "doc": "Factor of the error allowed for an element in the a priori p-refinement (use_p_ref), relative to the error of a regular element with the average edge length: smaller values raise the order of more elements. See the paper 'Decoupling Simulation Accuracy from Mesh Quality'."
     },
     {
         "pointer": "/space/advanced/h1_formula",
         "default": false,
         "type": "bool",
-        "doc": ""
+        "doc": "Use the estimate of the $H^1$ error instead of the one of the $L^2$ error in the a priori p-refinement (use_p_ref)."
     },
     {
         "pointer": "/space/advanced/count_flipped_els",
@@ -1072,11 +1067,31 @@
         "doc": "The time parameters: start time `t0`, end time `tend`, number of time steps."
     },
     {
+        "pointer": "/time",
+        "type": "object",
+        "required": [
+            "time_steps",
+            "tend",
+            "dt"
+        ],
+        "optional": [
+            "t0",
+            "integrator",
+            "quasistatic"
+        ],
+        "doc": "The time parameters: start time `t0`, end time `tend`, time step `dt`, number of time steps. The values must be consistent."
+    },
+    {
         "pointer": "/time/t0",
         "type": "float",
         "min": 0,
         "default": 0,
         "doc": "Startning time"
+    },
+    {
+        "pointer": "/time/t0",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
     },
     {
         "pointer": "/time/tend",
@@ -1085,10 +1100,20 @@
         "doc": "Ending time"
     },
     {
+        "pointer": "/time/tend",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
+    },
+    {
         "pointer": "/time/dt",
         "type": "float",
         "min": 0,
         "doc": "Time step size $\\Delta t$"
+    },
+    {
+        "pointer": "/time/dt",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
     },
     {
         "pointer": "/time/time_steps",
@@ -1252,13 +1277,18 @@
         "default": 0.001,
         "min": 0,
         "type": "float",
-        "doc": "Contact barrier activation distance."
+        "doc": "Contact barrier activation distance. If it is not given and the default is longer than the shortest edge of the collision mesh, dhat_percentage times that edge is used."
+    },
+    {
+        "pointer": "/contact/dhat",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
     },
     {
         "pointer": "/contact/dhat_percentage",
         "default": 0.8,
         "type": "float",
-        "doc": "$\\hat{d}$ as percentage of the diagonal of the bounding box"
+        "doc": "Fraction of the shortest edge of the collision mesh that replaces the default dhat when the default is longer than this edge. Not used if dhat is given."
     },
     {
         "pointer": "/contact/epsv",
@@ -1266,6 +1296,11 @@
         "min": 0,
         "type": "float",
         "doc": "Friction smoothing parameter."
+    },
+    {
+        "pointer": "/contact/epsv",
+        "type": "include",
+        "spec_file": "value-with-unit.json"
     },
     {
         "pointer": "/contact/friction_coefficient",
@@ -1283,25 +1318,30 @@
         "pointer": "/contact/use_area_weighting",
         "default": true,
         "type": "bool",
-        "doc": "If using the convergent formulation, whether or not to use area weighting. Currently not implemented."
+        "doc": "If using the convergent formulation, whether or not to use area weighting."
     },
     {
         "pointer": "/contact/use_improved_max_operator",
         "default": true,
         "type": "bool",
-        "doc": "If using the convergent formulation, whether or not to use improved max operator. Currently not implemented."
+        "doc": "If using the convergent formulation, whether or not to use the improved max operator. Not used if collision_set_type is not IPC."
     },
     {
         "pointer": "/contact/use_physical_barrier",
         "default": true,
         "type": "bool",
-        "doc": "If using the convergent formulation, whether or not to use physical barrier stiffness. Currently not implemented."
+        "doc": "If using the convergent formulation, whether or not to use physical barrier stiffness. Not used if barrier is not default."
     },
     {
         "pointer": "/contact/collision_set_type",
         "default": "IPC",
         "type": "string",
-        "doc": "Type of collision set to use. Options: \"IPC\", \"IMPROVED_MAX_APPROX\", \"OGC\"."
+        "options": [
+            "IPC",
+            "IMPROVED_MAX_APPROX",
+            "OGC"
+        ],
+        "doc": "Type of collision set to use."
     },
     {
         "pointer": "/contact/skip_obstacles",
@@ -1394,7 +1434,7 @@
         "pointer": "/contact/periodic",
         "default": false,
         "type": "bool",
-        "doc": "Set to true to check collision between adjacent periodic cells."
+        "doc": "Set to true to check collision between adjacent periodic cells. Not available with friction, adhesion, the GCP and the ESP formulation."
     },
     {
         "pointer": "/contact/collision_pairs",
@@ -1495,11 +1535,6 @@
         "doc": "Maximum number of threads used; 0 is unlimited."
     },
     {
-        "pointer": "/solver/linear/adjoint_solver",
-        "type": "include",
-        "spec_file": "linear-solver-spec.json"
-    },
-    {
         "pointer": "/solver/augmented_lagrangian",
         "default": null,
         "type": "object",
@@ -1542,7 +1577,7 @@
         "default": 1e-2,
         "min": 0,
         "type": "float",
-        "doc": "Don't stop AL unless the error is smaller than this number."
+        "doc": "Not used, accepted for old input files. The augmented Lagrangian solves stop when the constraints can be applied exactly without inverting elements or causing intersections."
     },
     {
         "pointer": "/solver/augmented_lagrangian/scaling",
@@ -1562,7 +1597,7 @@
         "min": 0,
         "max": 1,
         "type": "float",
-        "doc": "Tolerance for increasing the weight or updating the lagrangian"
+        "doc": "The weight increases after a solve that removes less than this fraction of the initial constraint error. The Lagrange multipliers are updated after every solve."
     },
     {
         "pointer": "/solver/contact",
@@ -1616,6 +1651,7 @@
             "SH",
             "bvh",
             "BVH",
+            "LBVH",
             "sweep_and_prune",
             "SAP",
             "sweep_and_tiniest_queue",
@@ -1639,19 +1675,19 @@
         "pointer": "/solver/contact/friction_iterations",
         "default": 1,
         "type": "int",
-        "doc": "Maximum number of update iterations for lagged friction formulation (see IPC paper)."
+        "doc": "Maximum number of update iterations for the lagged friction formulation (see IPC paper). 0 disables friction, a negative value means no limit."
     },
     {
         "pointer": "/solver/contact/tangential_adhesion_iterations",
         "default": 1,
         "type": "int",
-        "doc": "Maximum number of update iterations for lagged tangential adhesion formulation (see IPC paper)."
+        "doc": "Maximum number of update iterations for the lagged tangential adhesion formulation (see IPC paper). A negative value means no limit; 0 has the same effect as 1, set tangential_adhesion_coefficient to 0 to disable it."
     },
     {
         "pointer": "/solver/contact/friction_convergence_tol",
         "default": 0.01,
         "type": "float",
-        "doc": "Tolerence for friction convergence"
+        "doc": "Tolerance for the convergence of all lagged terms (friction, tangential adhesion, damping, regularization): the iterations stop when the norm of the gradient is below this value times units/characteristic_length, and times dt for time-dependent problems."
     },
     {
         "pointer": "/solver/contact/barrier_stiffness",
@@ -1711,13 +1747,13 @@
         "pointer": "/solver/rayleigh_damping/*/stiffness_ratio",
         "type": "float",
         "min": 0,
-        "doc": "Ratio of to damp (stiffness = 0.75 * stiffness_ratio * Δt³)."
+        "doc": "Damping relative to the time step: the damping force is (0.75 * stiffness_ratio * Δt³) / s * K * v, with the Hessian K of the damped energy, the velocity v, and the scaling s of the forces in the time integrator (Δt² for implicit Euler)."
     },
     {
         "pointer": "/solver/rayleigh_damping/*/stiffness",
         "type": "float",
         "min": 0,
-        "doc": "Ratio of to damp."
+        "doc": "Damping coefficient k in seconds: the damping force is k * K * v, with the Hessian K of the damped energy and the velocity v."
     },
     {
         "pointer": "/solver/rayleigh_damping/*/lagging_iterations",
@@ -1739,7 +1775,7 @@
         "pointer": "/solver/advanced/jacobian_threshold",
         "type": "float",
         "default": 0,
-        "doc": "."
+        "doc": "Must be 0: check_inversion only distinguishes positive Jacobians from the others, any other value is an error."
     },
     {
         "pointer": "/solver/advanced/conservative_max_iter",
@@ -1787,19 +1823,19 @@
         "pointer": "/solver/advanced/lump_mass_matrix",
         "default": false,
         "type": "bool",
-        "doc": "If true, use diagonal mass matrix with entries on the diagonal equal to the sum of entries in each row of the full mass matrix.}"
+        "doc": "If true, use diagonal mass matrix with entries on the diagonal equal to the sum of entries in each row of the full mass matrix."
     },
     {
         "pointer": "/solver/advanced/lagged_regularization_weight",
         "default": 0,
         "type": "float",
-        "doc": "Weight used to regularize singular static problems."
+        "doc": "Weight of the term w/2 ||u - u_prev||^2, used to regularize singular static problems."
     },
     {
         "pointer": "/solver/advanced/lagged_regularization_iterations",
         "default": 1,
         "type": "int",
-        "doc": "Number of regularize singular static problems."
+        "doc": "Number of solves with the regularization, which pulls towards the solution of the previous solve; negative for no limit. A solve without regularization follows, unless the gradient is already below solver/contact/friction_convergence_tol times the characteristic length."
     },
     {
         "pointer": "/solver/advanced/bernstein_validity",
@@ -1921,7 +1957,7 @@
         "pointer": "/materials/*/models",
         "type": "list",
         "default": [],
-        "doc": "List of models"
+        "doc": "List of models summed by a MaterialSum, which cannot be one of them"
     },
     {
         "pointer": "/materials/*/models/*",
@@ -2060,7 +2096,7 @@
         "pointer": "/boundary_conditions/rhs/*/id",
         "type": "int",
         "default": -1,
-        "doc": "Body ID for the right-hand side."
+        "doc": "Body ID for the right-hand side; -1 applies to all bodies without their own entry."
     },
     {
         "pointer": "/boundary_conditions/rhs/*/fe_space",
@@ -2209,7 +2245,7 @@
         "pointer": "/boundary_conditions/pressure_boundary",
         "default": [],
         "type": "list",
-        "doc": "Neumann boundary condition for normal times value for vector-valued PDEs."
+        "doc": "Follower load of an elastic problem: the traction is the value times the outward normal of the deformed surface (a positive value pulls, a negative value pushes). The surface with one of these conditions has to be closed or end at fixed nodes, and the value has to be the same on all neighboring faces that are not fixed; otherwise the load has no potential energy, the forces are still right, but the energy used by the line search is only approximate."
     },
     {
         "pointer": "/boundary_conditions/pressure_boundary/*",
@@ -2252,18 +2288,18 @@
         "pointer": "/boundary_conditions/pressure_boundary/*/time_reference",
         "default": [],
         "type": "list",
-        "doc": "List of times when the pressure boundary condition is specified"
+        "doc": "List of times when the pressure boundary condition is specified, one for each value. Every time step must be in the list; after the last time the last value is used."
     },
     {
         "pointer": "/boundary_conditions/pressure_boundary/*/time_reference/*",
         "type": "float",
-        "doc": "Values of pressure boundary condition for timestep"
+        "doc": "Time of the value at the same position."
     },
     {
         "pointer": "/boundary_conditions/pressure_cavity",
         "default": [],
         "type": "list",
-        "doc": "Neumann boundary condition for normal times value for vector-valued PDEs."
+        "doc": "Gas in a closed cavity of an elastic problem. The value is minus the pressure of the gas above the atmospheric one (101300 Pa) in the undeformed configuration: a negative value pushes on the walls, like for pressure_boundary. The pressure changes with the volume of the cavity as in an adiabatic process (exponent 1.4). The surface with one id has to be the whole boundary of the cavity or end at fixed nodes."
     },
     {
         "pointer": "/boundary_conditions/pressure_cavity/*",
@@ -2286,7 +2322,7 @@
         "pointer": "/boundary_conditions/pressure_cavity/*/value",
         "type": "include",
         "spec_file": "value-no.json",
-        "doc": "Values of pressure boundary condition as a function of $x,y,z,t$"
+        "doc": "Traction along the outward normal of the solid for the undeformed volume, as a function of $t$. A gas with a pressure p above the atmospheric pressure has the value -p."
     },
     {
         "pointer": "/boundary_conditions/obstacle_displacements",
@@ -2528,31 +2564,31 @@
         "pointer": "/constraints/macro_displacement_gradient/fixed_components",
         "type": "list",
         "default": [],
-        "doc": "Flattened macro displacement-gradient components held at their prescribed values."
+        "doc": "Indices of the components held at their prescribed values: the component in row i and column j has the index i * dim + j, both counted from 0. All other components are unknowns."
     },
     {
         "pointer": "/constraints/macro_displacement_gradient/fixed_components/*",
         "type": "int",
         "min": 0,
-        "doc": "Flattened macro displacement-gradient component."
+        "doc": "Index of a component, row * dim + column."
     },
     {
         "pointer": "/constraints/hard",
         "default": [],
         "type": "list",
-        "doc": "list of file containing hard constraints"
+        "doc": "List of files with hard constraints Ax = b, x is the displacement."
     },
     {
         "pointer": "/constraints/hard/*",
         "default": "",
         "type": "string",
-        "doc": "constraint hdf5 file for hard constraint Ax=b. The file must contain these datasets: local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
+        "doc": "Path of an HDF5 file with a hard constraint Ax = b. Datasets: b and A, a dense matrix or a sparse one in the group A_triplets (rows, cols, values, shape). If b has one column per dimension, the columns of A are nodes and every row holds for each component of the displacement; if b has a single column, the columns of A are degrees of freedom (node * dim + component). The nodes are numbered as the vertices of the input mesh; the optional dataset local2global gives the vertex of each node of A instead."
     },
     {
         "pointer": "/constraints/soft",
         "default": [],
         "type": "list",
-        "doc": "list of file containing soft constraints"
+        "doc": "List of soft constraints, penalties of the form w/2 ||Ax - b||^2, x is the displacement."
     },
     {
         "pointer": "/constraints/soft/*",
@@ -2562,19 +2598,19 @@
             "weight",
             "data"
         ],
-        "doc": "constraint hdf5 file for soft constraint w||Ax-b||^2. The file must contain these datasets: weight w, local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
+        "doc": "Soft constraint w/2 ||Ax - b||^2."
     },
     {
         "pointer": "/constraints/soft/*/weight",
         "default": 0,
         "type": "float",
-        "doc": "weight"
+        "doc": "Weight w of the penalty."
     },
     {
         "pointer": "/constraints/soft/*/data",
         "default": "",
         "type": "string",
-        "doc": "constraint hdf5 file for soft constraint w||Ax-b||^2. The file must contain these datasets: local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/col A_triplets/rows A_triplets/shape"
+        "doc": "Path of an HDF5 file with A, b and optionally local2global, in the format of the hard constraints."
     },
     {
         "pointer": "/output",
@@ -2603,7 +2639,7 @@
         "pointer": "/output/stats",
         "default": false,
         "type": "bool",
-        "doc": "Saves csv for energy and stats of the non linear solver."
+        "doc": "Saves energy.csv (the energy of every form) and stats.csv (time and memory) with one line per time step. Only for transient nonlinear elasticity without macro strain, all other problems give a warning."
     },
     {
         "pointer": "/output/log",
@@ -2673,13 +2709,14 @@
         "pointer": "/output/paraview/skip_frame",
         "default": 1,
         "type": "int",
+        "min": 1,
         "doc": "export every skip_frame-th frames for time dependent simulations"
     },
     {
         "pointer": "/output/paraview/high_order_mesh",
         "default": true,
         "type": "bool",
-        "doc": "Enables/disables high-order output for paraview. Supported only for isoparametric or linear meshes with high-order solutions."
+        "doc": "Write the solution on the elements of the mesh, as higher-order Lagrange cells of VTK if needed, instead of sampling it on a fine linear mesh. Only for meshes with linear geometry, unless options/force_high_order is set."
     },
     {
         "pointer": "/output/paraview/volume",
@@ -2709,7 +2746,7 @@
         "pointer": "/output/paraview/fields",
         "default": [],
         "type": "list",
-        "doc": "list of names of fields to export. If empty, all fields are exported."
+        "doc": "List of names of fields to export. If empty, all fields that the options enable are exported, except the ones that are written only if they are listed here: solution_gradient, pressure_gradient, traction_force, gradient_of_elastic_potential, gradient_of_contact_potential and adaptive_dhat. Tensor fields are requested without the index of their column: cauchy_stress, pk1_stress, pk2_stress, F, and with _avg for the averages at the nodes."
     },
     {
         "pointer": "/output/paraview/fields/*",
@@ -2842,7 +2879,7 @@
         "pointer": "/output/paraview/options/jacobian_validity",
         "default": false,
         "type": "bool",
-        "doc": "If true, perform robust Jacobian check on the deformed elements and mark elements with non-positive Jacobian."
+        "doc": "If true, perform robust Jacobian check on the deformed elements and mark elements with non-positive Jacobian. Only for problems with a displacement."
     },
     {
         "pointer": "/output/data",
@@ -2863,7 +2900,7 @@
         "pointer": "/output/data/solution",
         "default": "",
         "type": "string",
-        "doc": "Main variable solution. Unrolled [xyz, xyz, ...] using PolyFEM ordering. If reorder_nodes exports the solution with the same order the vertices of the input mesh as a #n x d file"
+        "doc": "Main variable solution. Unrolled [xyz, xyz, ...] using PolyFEM ordering. With reorder_nodes, a #n x d file with one row per vertex of the input mesh, in the order of the input"
     },
     {
         "pointer": "/output/data/full_mat",
@@ -2881,19 +2918,19 @@
         "pointer": "/output/data/stress_mat",
         "default": "",
         "type": "string",
-        "doc": "Exports stress"
+        "doc": "File name to write the Cauchy stress to, one row per quadrature point, element by element (rule of order discr_order): xx, yy, xy in 2D and xx, yy, zz, xy, xz, yz in 3D."
     },
     {
         "pointer": "/output/data/mises",
         "default": "",
         "type": "string",
-        "doc": "File name to write per-node Von Mises stress values to."
+        "doc": "File name to write the von Mises stress to, one value per quadrature point, element by element, in the order of stress_mat."
     },
     {
         "pointer": "/output/data/nodes",
         "default": "",
         "type": "string",
-        "doc": "Writes the FEM nodes"
+        "doc": "Writes the FEM nodes, one per row. With reorder_nodes, one row per vertex of the input mesh, like the solution"
     },
     {
         "pointer": "/output/data/advanced",
@@ -2908,7 +2945,7 @@
         "pointer": "/output/data/advanced/reorder_nodes",
         "default": false,
         "type": "bool",
-        "doc": "Reorder nodes accodring to input"
+        "doc": "Write the solution and the nodes with one row per vertex of the input mesh, in the order of the input. Vertices without a node (not used by any cell) are nan, nodes that are not input vertices (higher orders) are left out. Without effect for splines, discr_order >= 4 or different orders in one mesh, non-conforming meshes, and meshes with polygons or polyhedra"
     },
     {
         "pointer": "/output/reference",
@@ -2991,7 +3028,7 @@
         "pointer": "/output/advanced/vis_boundary_only",
         "default": false,
         "type": "bool",
-        "doc": "saves only elements touching the boundaries"
+        "doc": "in the volume output of 3D meshes, saves only the elements touching the boundary"
     },
     {
         "pointer": "/output/advanced/curved_mesh_size",
@@ -3003,13 +3040,13 @@
         "pointer": "/output/advanced/save_solve_sequence_debug",
         "default": false,
         "type": "bool",
-        "doc": "saves AL internal steps, for debugging"
+        "doc": "If true, saves the solution after every step of the augmented Lagrangian, for debugging."
     },
     {
         "pointer": "/output/advanced/save_ccd_debug_meshes",
         "default": false,
         "type": "bool",
-        "doc": "saves AL internal steps, for debugging"
+        "doc": "If true, for every line search with contact, writes the collision mesh at the start and at the end of the full step to debug_ccd_0.ply and debug_ccd_1.ply (overwritten every time), and stops with an error if the step that the CCD allows still has intersections. For debugging."
     },
     {
         "pointer": "/output/advanced/save_time_sequence",
@@ -3021,7 +3058,7 @@
         "pointer": "/output/advanced/save_nl_solve_sequence",
         "default": false,
         "type": "bool",
-        "doc": "saves obj after every nonlinear iteration, for debugging"
+        "doc": "accepted for old files, but not implemented: no files are written for the nonlinear iterations"
     },
     {
         "pointer": "/output/advanced/spectrum",
@@ -3052,7 +3089,7 @@
         "pointer": "/input/checkpoint/path",
         "default": "",
         "type": "file",
-        "doc": "Self-contained HDF5 checkpoint."
+        "doc": "Self-contained HDF5 checkpoint to continue from. The simulation uses the settings that are stored in the checkpoint; of this input, only reorder has an effect. Command line options are applied."
     },
     {
         "pointer": "/input/checkpoint/reorder",
@@ -3291,7 +3328,33 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add displacement, E, nu, formulation, mesh_size"
+        "optional": [
+            "displacement",
+            "E",
+            "nu",
+            "mesh_size"
+        ],
+        "doc": "Cantilever beam with an analytic solution, fixed on the boundary 1 and loaded on 2, 3, 4."
+    },
+    {
+        "pointer": "/preset_problem/displacement",
+        "type": "float",
+        "default": 0,
+        "doc": "Distance of the two singular points of the solution from the corners of the fixed end; 0 puts them on the corners."
+    },
+    {
+        "pointer": "/preset_problem/mesh_size",
+        "type": "list",
+        "default": [
+            1,
+            0.3333333333333333
+        ],
+        "doc": "Length and width of the beam."
+    },
+    {
+        "pointer": "/preset_problem/mesh_size/*",
+        "type": "float",
+        "doc": "Length or width of the beam."
     },
     {
         "pointer": "/preset_problem",
@@ -3327,7 +3390,235 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add optionals"
+        "optional": [
+            "scaling",
+            "rhs",
+            "translation",
+            "boundary_ids",
+            "neumann_boundary_ids"
+        ],
+        "doc": "Vector problem with boundary values that are constant or interpolated from points."
+    },
+    {
+        "pointer": "/preset_problem/scaling",
+        "type": "float",
+        "default": 1,
+        "doc": "The values are evaluated at (x + translation) / scaling and multiplied by the scaling."
+    },
+    {
+        "pointer": "/preset_problem/rhs",
+        "type": "float",
+        "default": 0,
+        "doc": "Constant right-hand side for all components."
+    },
+    {
+        "pointer": "/preset_problem/translation",
+        "type": "list",
+        "default": [
+            0,
+            0,
+            0
+        ],
+        "doc": "Translation of the points, see `scaling`."
+    },
+    {
+        "pointer": "/preset_problem/translation/*",
+        "type": "float",
+        "doc": "Component of the translation."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids",
+        "type": "list",
+        "default": [],
+        "doc": "Dirichlet conditions."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*",
+        "type": "object",
+        "required": [
+            "id",
+            "value"
+        ],
+        "doc": "Dirichlet condition on a boundary."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value",
+        "type": "list",
+        "min": 3,
+        "max": 3,
+        "doc": "Constant value, always with 3 components."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/*",
+        "type": "float",
+        "doc": "Component of the constant value."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value",
+        "type": "object",
+        "required": [
+            "function",
+            "points"
+        ],
+        "optional": [
+            "triangles",
+            "rbf",
+            "epsilon",
+            "coordinate",
+            "dimension"
+        ],
+        "doc": "Values interpolated from points, with the triangles or with radial basis functions."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/function",
+        "type": "string",
+        "doc": "File with the values at the points."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/points",
+        "type": "string",
+        "doc": "File with the points."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/triangles",
+        "type": "string",
+        "default": "skip",
+        "doc": "File with triangles between the points for a piecewise linear interpolation."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/rbf",
+        "type": "string",
+        "default": "multiquadric",
+        "doc": "Radial basis function, used without triangles."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/epsilon",
+        "type": "float",
+        "default": 0.1,
+        "doc": "Parameter of the radial basis function."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/coordinate",
+        "type": "int",
+        "default": -1,
+        "doc": "Coordinate that is ignored to interpolate in a plane, -1 for none."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/dimension",
+        "type": "list",
+        "default": [
+            true,
+            true,
+            true
+        ],
+        "doc": "Components that are fixed by a Dirichlet condition."
+    },
+    {
+        "pointer": "/preset_problem/boundary_ids/*/value/dimension/*",
+        "type": "bool",
+        "doc": "Whether the component is fixed."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids",
+        "type": "list",
+        "default": [],
+        "doc": "Neumann conditions."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*",
+        "type": "object",
+        "required": [
+            "id",
+            "value"
+        ],
+        "doc": "Neumann condition on a boundary."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value",
+        "type": "list",
+        "min": 3,
+        "max": 3,
+        "doc": "Constant value, always with 3 components."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/*",
+        "type": "float",
+        "doc": "Component of the constant value."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value",
+        "type": "object",
+        "required": [
+            "function",
+            "points"
+        ],
+        "optional": [
+            "triangles",
+            "rbf",
+            "epsilon",
+            "coordinate",
+            "dimension"
+        ],
+        "doc": "Values interpolated from points, with the triangles or with radial basis functions."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/function",
+        "type": "string",
+        "doc": "File with the values at the points."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/points",
+        "type": "string",
+        "doc": "File with the points."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/triangles",
+        "type": "string",
+        "default": "skip",
+        "doc": "File with triangles between the points for a piecewise linear interpolation."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/rbf",
+        "type": "string",
+        "default": "multiquadric",
+        "doc": "Radial basis function, used without triangles."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/epsilon",
+        "type": "float",
+        "default": 0.1,
+        "doc": "Parameter of the radial basis function."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/coordinate",
+        "type": "int",
+        "default": -1,
+        "doc": "Coordinate that is ignored to interpolate in a plane, -1 for none."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/dimension",
+        "type": "list",
+        "default": [
+            true,
+            true,
+            true
+        ],
+        "doc": "Components that are fixed by a Dirichlet condition."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary_ids/*/value/dimension/*",
+        "type": "bool",
+        "doc": "Whether the component is fixed."
     },
     {
         "pointer": "/preset_problem",
@@ -3375,7 +3666,79 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add optionals"
+        "optional": [
+            "rhs",
+            "values",
+            "dirichlet_boundary",
+            "neumann_boundary"
+        ],
+        "doc": "Scalar problem with boundary values given at the nodes of every side."
+    },
+    {
+        "pointer": "/preset_problem/values",
+        "type": "string",
+        "default": "skip",
+        "doc": "File with one line for every side: its id, 1 for a Dirichlet or 0 for a Neumann value, and the values at its nodes."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary",
+        "type": "list",
+        "default": "skip",
+        "doc": "Sides with Dirichlet values."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*",
+        "type": "object",
+        "required": [
+            "id"
+        ],
+        "optional": [
+            "dimension"
+        ],
+        "doc": "Side with Dirichlet values."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/id",
+        "type": "string",
+        "options": [
+            "all"
+        ],
+        "doc": "Select all sides."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/dimension",
+        "type": "list",
+        "default": "skip",
+        "doc": "Components that are fixed."
+    },
+    {
+        "pointer": "/preset_problem/dirichlet_boundary/*/dimension/*",
+        "type": "bool",
+        "doc": "Whether the component is fixed."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary",
+        "type": "list",
+        "default": "skip",
+        "doc": "Sides with Neumann values."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary/*",
+        "type": "object",
+        "required": [
+            "id"
+        ],
+        "doc": "Side with Neumann values."
+    },
+    {
+        "pointer": "/preset_problem/neumann_boundary/*/id",
+        "type": "int",
+        "doc": "ID of the boundary from the surface selection."
     },
     {
         "pointer": "/preset_problem",
@@ -3405,19 +3768,13 @@
         "optional": [
             "force"
         ],
-        "doc": "TODO"
+        "doc": "Elastic body under a constant right-hand side in y, fixed on the boundary 4."
     },
     {
-        "pointer": "/preset_problem/n_kernels/force",
-        "type": "list",
-        "default": [],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/preset_problem/n_kernels/force/*",
+        "pointer": "/preset_problem/force",
         "type": "float",
-        "default": 0,
-        "doc": "TODO"
+        "default": 0.1,
+        "doc": "Second component of the right-hand side, the first ones are 0; as for `/boundary_conditions/rhs`, a positive value acts in the direction of -y."
     },
     {
         "pointer": "/preset_problem",
@@ -3426,7 +3783,10 @@
         "required": [
             "type"
         ],
-        "doc": "TODO"
+        "optional": [
+            "time_dependent"
+        ],
+        "doc": "Flow with the velocity 1 in y on all boundaries except 7, which is an obstacle."
     },
     {
         "pointer": "/preset_problem",
@@ -3434,6 +3794,9 @@
         "type": "object",
         "required": [
             "type"
+        ],
+        "optional": [
+            "time_dependent"
         ],
         "doc": "TODO"
     },
@@ -3444,6 +3807,9 @@
         "required": [
             "type"
         ],
+        "optional": [
+            "time_dependent"
+        ],
         "doc": "TODO"
     },
     {
@@ -3452,6 +3818,9 @@
         "type": "object",
         "required": [
             "type"
+        ],
+        "optional": [
+            "time_dependent"
         ],
         "doc": "TODO"
     },
@@ -3462,6 +3831,9 @@
         "required": [
             "type"
         ],
+        "optional": [
+            "time_dependent"
+        ],
         "doc": "TODO"
     },
     {
@@ -3471,7 +3843,64 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, add inflow, outflow, inflow_amout, outflow_amout, direction, obstacle"
+        "optional": [
+            "inflow",
+            "outflow",
+            "inflow_amout",
+            "outflow_amout",
+            "direction",
+            "obstacle",
+            "time_dependent"
+        ],
+        "doc": "Flow with a constant velocity at the inflow and at the outflow and no slip on the obstacles."
+    },
+    {
+        "pointer": "/preset_problem/inflow",
+        "type": "int",
+        "default": 1,
+        "doc": "ID of the inflow boundary."
+    },
+    {
+        "pointer": "/preset_problem/outflow",
+        "type": "int",
+        "default": 3,
+        "doc": "ID of the outflow boundary."
+    },
+    {
+        "pointer": "/preset_problem/inflow_amout",
+        "type": "float",
+        "default": 0.25,
+        "doc": "Velocity at the inflow."
+    },
+    {
+        "pointer": "/preset_problem/outflow_amout",
+        "type": "float",
+        "default": 0.25,
+        "doc": "Velocity at the outflow."
+    },
+    {
+        "pointer": "/preset_problem/direction",
+        "type": "int",
+        "default": 0,
+        "doc": "Coordinate of the direction of the flow."
+    },
+    {
+        "pointer": "/preset_problem/obstacle",
+        "type": "list",
+        "default": [
+            7
+        ],
+        "doc": "Boundaries with no slip."
+    },
+    {
+        "pointer": "/preset_problem/obstacle/*",
+        "type": "int",
+        "doc": "ID of the boundary."
+    },
+    {
+        "pointer": "/preset_problem/obstacle/*",
+        "type": "string",
+        "doc": "Range of IDs, for example `4:6`."
     },
     {
         "pointer": "/preset_problem",
@@ -3481,21 +3910,22 @@
             "type"
         ],
         "optional": [
-            "U"
+            "U",
+            "time_dependent"
         ],
         "doc": "TODO"
     },
     {
-        "pointer": "/preset_problem/n_kernels/U",
+        "pointer": "/preset_problem/U",
         "type": "float",
-        "default": 0,
-        "doc": "TODO"
+        "default": "skip",
+        "doc": "Magnitude of the inflow velocity; the default is 1 for Lshape and 1.5 for the other flows."
     },
     {
-        "pointer": "/preset_problem/n_kernels/time_dependent",
+        "pointer": "/preset_problem/time_dependent",
         "type": "bool",
         "default": false,
-        "doc": "TODO"
+        "doc": "Whether the problem depends on time; the velocity on the boundary then grows from 0 with the factor 1 - exp(-5 t), except for ConstantVelocity."
     },
     {
         "pointer": "/preset_problem",
@@ -3518,9 +3948,35 @@
             "type"
         ],
         "optional": [
-            "U"
+            "U",
+            "inflow_id",
+            "direction",
+            "no_slip",
+            "time_dependent"
         ],
-        "doc": "TODO, add inflow_id, direction, no_slip"
+        "doc": "Flow with a constant velocity at the inflow and no slip on the obstacles."
+    },
+    {
+        "pointer": "/preset_problem/inflow_id",
+        "type": "int",
+        "default": 1,
+        "doc": "ID of the inflow boundary."
+    },
+    {
+        "pointer": "/preset_problem/no_slip",
+        "type": "list",
+        "default": "skip",
+        "doc": "Boundaries with no slip; the default is 1, 2, 4, 7."
+    },
+    {
+        "pointer": "/preset_problem/no_slip/*",
+        "type": "int",
+        "doc": "ID of the boundary."
+    },
+    {
+        "pointer": "/preset_problem/no_slip/*",
+        "type": "string",
+        "doc": "Range of IDs, for example `4:6`."
     },
     {
         "pointer": "/preset_problem",
@@ -3531,15 +3987,16 @@
         ],
         "optional": [
             "time_dependent",
-            "viscosity"
+            "viscosity",
+            "radius"
         ],
-        "doc": "TODO, add radius"
+        "doc": "Flow around a sphere with the analytic solution of Stokes."
     },
     {
-        "pointer": "/preset_problem/n_kernels/viscosity",
+        "pointer": "/preset_problem/radius",
         "type": "float",
-        "default": 0,
-        "doc": "TODO"
+        "default": 0.5,
+        "doc": "Radius of the sphere."
     },
     {
         "pointer": "/preset_problem",
@@ -3601,7 +4058,8 @@
             "type"
         ],
         "optional": [
-            "viscosity"
+            "viscosity",
+            "time_dependent"
         ],
         "doc": "TODO"
     },
@@ -3637,7 +4095,152 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, type, omega, is_scalar"
+        "optional": [
+            "function",
+            "omega",
+            "is_scalar",
+            "nu",
+            "E",
+            "lambda",
+            "Q",
+            "x_c",
+            "y_c",
+            "r_0",
+            "alpha",
+            "beta",
+            "x_w",
+            "y_w",
+            "alpha_w",
+            "x_p",
+            "y_p",
+            "alpha_p",
+            "eps"
+        ],
+        "doc": "Dirichlet problem with one of the solutions with singularities or sharp features that are used to test adaptive refinement in 2D."
+    },
+    {
+        "pointer": "/preset_problem/function",
+        "type": "string",
+        "default": "reentrant_corner",
+        "doc": "Solution of the problem. Every function needs its own parameters: `reentrant_corner` omega; `linear_elasticity_mode_1` and `linear_elasticity_mode_2` nu, E, lambda, Q (with is_scalar false); `peak` x_c, y_c, alpha; `boundary_line_singularity` alpha; `wave_front` x_c, y_c, r_0, alpha; `interior_line_singularity` alpha, beta; `multiple_difficulties` omega, x_w, y_w, r_0, alpha_w, x_p, y_p, alpha_p, eps.",
+        "options": [
+            "reentrant_corner",
+            "linear_elasticity_mode_1",
+            "linear_elasticity_mode_2",
+            "peak",
+            "boundary_line_singularity",
+            "wave_front",
+            "interior_line_singularity",
+            "multiple_difficulties"
+        ]
+    },
+    {
+        "pointer": "/preset_problem/omega",
+        "type": "float",
+        "default": 5.497787143782138,
+        "doc": "Angle of the reentrant corner."
+    },
+    {
+        "pointer": "/preset_problem/is_scalar",
+        "type": "bool",
+        "default": true,
+        "doc": "Whether the solution is a scalar (all functions except the elasticity modes)."
+    },
+    {
+        "pointer": "/preset_problem/nu",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/E",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/lambda",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/Q",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/x_c",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/y_c",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/r_0",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/alpha",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/beta",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/x_w",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/y_w",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/alpha_w",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/x_p",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/y_p",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/alpha_p",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
+    },
+    {
+        "pointer": "/preset_problem/eps",
+        "type": "float",
+        "default": "skip",
+        "doc": "Parameter of the solution, see `function`."
     },
     {
         "pointer": "/preset_problem",
@@ -3646,7 +4249,7 @@
         "required": [
             "type"
         ],
-        "doc": "TODO, type, omega, is_scalar"
+        "doc": "Biharmonic problem on the unit square with the solution x^2 (1 - x)^2 y^2 (1 - y)^2."
     },
     {
         "pointer": "/preset_problem/type",

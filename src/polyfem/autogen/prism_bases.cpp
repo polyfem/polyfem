@@ -66,24 +66,17 @@ namespace polyfem
 				return -1;
 			}
 
+			int n_triangle_nodes(const int p)
+			{
+				return (p + 1) * (p + 2) / 2;
+			}
+
 			int inverse_index_mapping(const int p, const int q, const int li)
 			{
-				Eigen::MatrixXd tmpp, tmpq;
-
-				p_nodes_2d(p, tmpp);
-				q_nodes_1d(q, tmpq);
-
-				int index = 0;
-
-				for (int i = 0; i < tmpq.rows(); ++i)
-				{
-					for (int j = 0; j < tmpp.rows(); ++j)
-					{
-						if (index_mapping(p, q, index) == li)
-							return index;
-						++index;
-					}
-				}
+				const int n_nodes = n_triangle_nodes(p) * (q + 1);
+				for (int index = 0; index < n_nodes; ++index)
+					if (index_mapping(p, q, index) == li)
+						return index;
 				assert(false);
 				return -1;
 			}
@@ -115,10 +108,7 @@ namespace polyfem
 
 			Eigen::MatrixXd tmpp, tmpq;
 
-			Eigen::MatrixXd nn;
-			p_nodes_2d(p, nn);
-			const int n_p = nn.rows();
-
+			const int n_p = n_triangle_nodes(p);
 			const int local_index = inverse_index_mapping(p, q, li);
 
 			p_basis_value_2d(false, p, local_index % n_p, uv.leftCols(2), tmpp);
@@ -131,10 +121,7 @@ namespace polyfem
 		{
 			assert(uv.cols() == 3);
 
-			Eigen::MatrixXd nn;
-			p_nodes_2d(p, nn);
-			const int n_p = nn.rows();
-
+			const int n_p = n_triangle_nodes(p);
 			Eigen::MatrixXd tmpp, tmpq, tmpgp, tmpgq;
 
 			const int local_index = inverse_index_mapping(p, q, li);

@@ -5,9 +5,11 @@
 #include <polyfem/quadrature/QuadQuadrature.hpp>
 #include <polyfem/autogen/auto_p_bases.hpp>
 #include <polyfem/autogen/auto_q_bases.hpp>
+#include <polyfem/autogen/auto_b_bases.hpp>
 
 #include <polyfem/assembler/AssemblerUtils.hpp>
 
+#include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MaybeParallelFor.hpp>
 
 #include <cassert>
@@ -178,6 +180,72 @@ namespace
 		}
 
 		return l2g;
+	}
+
+	/// Throws if there are no basis functions for the orders of an element.
+	void check_available_orders(const Mesh2D &mesh, const Eigen::VectorXi &discr_orders, const bool bernstein, const bool serendipity)
+	{
+		for (int f = 0; f < mesh.n_faces(); ++f)
+		{
+			const int p = discr_orders(f);
+			if (mesh.is_cube(f))
+			{
+				if (serendipity ? p != 2 : (p < 0 || p > autogen::MAX_Q_BASES))
+					log_and_throw_error("Order {} is not available for {}quads, use {}.", p, serendipity ? "serendipity " : "", serendipity ? "2" : fmt::format("0 to {}", autogen::MAX_Q_BASES));
+			}
+			else if (mesh.is_simplex(f))
+			{
+				if (p < 0 || (bernstein && p > autogen::MAX_B_BASES))
+					log_and_throw_error("Order {} is not available for {}triangles{}.", p, bernstein ? "Bernstein " : "", bernstein ? fmt::format(", use 0 to {}", autogen::MAX_B_BASES) : "");
+			}
+		}
+	}
+
+	/// Throws if elements of different orders touch and the one with the higher order cannot be constrained
+	/// to the other. Only triangles can be, to triangles and quads.
+	void check_mixed_orders(const Mesh2D &mesh, const Eigen::VectorXi &discr_orders)
+	{
+		if ((discr_orders.array() == discr_orders(0)).all())
+			return;
+
+		for (int f = 0; f < mesh.n_faces(); ++f)
+		{
+			if (mesh.is_polytope(f))
+				continue;
+
+			Navigation::Index index = mesh.get_index_from_face(f, 0);
+			for (int lv = 0; lv < mesh.n_face_vertices(f); ++lv)
+			{
+				const int other = mesh.switch_face(index).face;
+				index = mesh.next_around_face(index);
+
+				if (other < 0 || discr_orders(f) <= discr_orders(other))
+					continue;
+				if (!mesh.is_simplex(f) || mesh.is_polytope(other) || discr_orders(other) == 0)
+					log_and_throw_error(
+						"Elements {} and {} touch and have orders {} and {}. Different orders are only supported between triangles, "
+						"and for triangles next to quads of lower order; use the same order for these elements.",
+						f, other, discr_orders(f), discr_orders(other));
+			}
+		}
+	}
+
+	/// Throws if Bernstein bases would not be continuous.
+	void check_bernstein(const Mesh2D &mesh, const Eigen::VectorXi &discr_orders)
+	{
+		if (discr_orders.maxCoeff() <= 1)
+			return; // same as Lagrange
+
+		bool has_triangles = false, has_others = false;
+		for (int f = 0; f < mesh.n_faces(); ++f)
+			(mesh.is_simplex(f) ? has_triangles : has_others) = true;
+
+		if (!has_triangles)
+			logger().warn("Bernstein bases are only available for triangles, using Lagrange bases.");
+		else if (has_others)
+			log_and_throw_error("Bernstein bases are only available for triangles and do not match the Lagrange bases of the other elements of this mesh; use Lagrange.");
+		else if (!mesh.is_conforming() || discr_orders.minCoeff() != discr_orders.maxCoeff())
+			log_and_throw_error("Bernstein bases need a conforming mesh and the same order for all elements; use Lagrange.");
 	}
 
 	void tri_local_to_global(const bool is_geom_bases, const int p, const Mesh2D &mesh, int f, const Eigen::VectorXi &discr_order, const Eigen::VectorXi &edge_orders, std::vector<int> &res, MeshNodes &nodes, std::vector<std::vector<int>> &edge_virtual_nodes)
@@ -441,7 +509,7 @@ namespace
 					const auto index = find_edge(mesh, f, ev(i, 0), ev(i, 1));
 					const int edge = index.edge;
 
-					if (mesh.is_boundary_edge(edge) || mesh.get_boundary_id(edge) > 0)
+					if (mesh.is_boundary_edge(edge) || mesh.get_boundary_id(edge) >= 0)
 					{
 						lb.add_boundary_primitive(edge, i);
 					}
@@ -468,7 +536,7 @@ namespace
 					const auto index = find_edge(mesh, f, ev(i, 0), ev(i, 1));
 					const int edge = index.edge;
 
-					if (mesh.is_boundary_edge(edge) || mesh.get_boundary_id(edge) > 0)
+					if (mesh.is_boundary_edge(edge) || mesh.get_boundary_id(edge) >= 0)
 					{
 						lb.add_boundary_primitive(edge, i);
 					}
@@ -680,13 +748,14 @@ int LagrangeBasis2d::build_bases(
 	std::vector<ElementBases> &bases,
 	std::vector<LocalBoundary> &local_boundary,
 	std::map<int, InterfaceData> &poly_edge_to_data,
-	std::shared_ptr<MeshNodes> &mesh_nodes)
+	std::shared_ptr<MeshNodes> &mesh_nodes,
+	const bool use_rational_weights)
 {
 
 	Eigen::VectorXi discr_orders(mesh.n_faces());
 	discr_orders.setConstant(discr_order);
 
-	return build_bases(mesh, assembler, quadrature_order, mass_quadrature_order, discr_orders, bernstein, serendipity, has_polys, is_geom_bases, use_corner_quadrature, bases, local_boundary, poly_edge_to_data, mesh_nodes);
+	return build_bases(mesh, assembler, quadrature_order, mass_quadrature_order, discr_orders, bernstein, serendipity, has_polys, is_geom_bases, use_corner_quadrature, bases, local_boundary, poly_edge_to_data, mesh_nodes, use_rational_weights);
 }
 
 int LagrangeBasis2d::build_bases(
@@ -703,10 +772,17 @@ int LagrangeBasis2d::build_bases(
 	std::vector<ElementBases> &bases,
 	std::vector<LocalBoundary> &local_boundary,
 	std::map<int, InterfaceData> &poly_edge_to_data,
-	std::shared_ptr<MeshNodes> &mesh_nodes)
+	std::shared_ptr<MeshNodes> &mesh_nodes,
+	const bool use_rational_weights)
 {
 	assert(!mesh.is_volume());
 	assert(discr_orders.size() == mesh.n_faces());
+
+	check_available_orders(mesh, discr_orders, bernstein, serendipity);
+	if (bernstein)
+		check_bernstein(mesh, discr_orders);
+	if (mesh.is_conforming())
+		check_mixed_orders(mesh, discr_orders);
 
 	const int max_p = discr_orders.maxCoeff();
 	const int nn = max_p > 1 ? (max_p - 1) : 0;
@@ -822,7 +898,9 @@ int LagrangeBasis2d::build_bases(
 				return tri_edge_local_nodes(discr_order, mesh2d, index);
 			});
 
-			const bool rational = is_geom_bases && mesh.is_rational() && !mesh.cell_weights(e).empty();
+			const bool rational = use_rational_weights && mesh.is_rational() && !mesh.cell_weights(e).empty();
+			if (rational && (discr_order != 2 || mesh.cell_weights(e).size() != 6))
+				log_and_throw_error("Rational geometry needs triangles of order 2 with 6 weights, element {} has order {} and {} weights.", e, discr_order, mesh.cell_weights(e).size());
 
 			for (int j = 0; j < n_el_bases; ++j)
 			{
@@ -836,8 +914,6 @@ int LagrangeBasis2d::build_bases(
 				if (rational)
 				{
 					const auto &w = mesh.cell_weights(e);
-					assert(discr_order == 2);
-					assert(w.size() == 6);
 
 					b.bases[j].set_basis([bernstein, discr_order, j, w](const Eigen::MatrixXd &uv, Eigen::MatrixXd &val) {
 						autogen::p_basis_value_2d(bernstein, discr_order, j, uv, val);
@@ -895,24 +971,20 @@ int LagrangeBasis2d::build_bases(
 		{
 			Eigen::MatrixXd uv(4, 2);
 			uv << 0.1, 0.1, 0.3, 0.3, 0.9, 0.01, 0.01, 0.9;
-			Eigen::MatrixXd dx(4, 1);
-			dx.setConstant(1e-6);
-			Eigen::MatrixXd uvdx = uv;
-			uvdx.col(0) += dx;
-			Eigen::MatrixXd uvdy = uv;
-			uvdy.col(1) += dx;
-			Eigen::MatrixXd grad, val, vdx, vdy;
+			const double h = 1e-5;
+			Eigen::MatrixXd grad, forward, backward;
 
 			for (int j = 0; j < n_el_bases; ++j)
 			{
 				b.bases[j].eval_grad(uv, grad);
-
-				b.bases[j].eval_basis(uv, val);
-				b.bases[j].eval_basis(uvdx, vdx);
-				b.bases[j].eval_basis(uvdy, vdy);
-
-				assert((grad.col(0) - (vdx - val) / 1e-6).norm() < 1e-4);
-				assert((grad.col(1) - (vdy - val) / 1e-6).norm() < 1e-4);
+				for (int d = 0; d < 2; ++d)
+				{
+					// Central differences, their error is small also for the large second derivatives of high orders.
+					const Eigen::RowVector2d step = h * Eigen::RowVector2d::Unit(d);
+					b.bases[j].eval_basis(uv.rowwise() + step, forward);
+					b.bases[j].eval_basis(uv.rowwise() - step, backward);
+					assert((grad.col(d) - (forward - backward) / (2 * h)).norm() < 1e-4);
+				}
 			}
 		}
 #endif
@@ -1138,7 +1210,7 @@ int LagrangeBasis2d::build_bases(
 		else
 		{
 			// loop over all potential element orders (since multiple loops may be needed to constrain interfaces between more than two elements)
-			for (int pp = 2; pp <= autogen::MAX_P_BASES; ++pp)
+			for (int pp = 2; pp <= max_p; ++pp)
 			{
 				// loop again over interface elements to address mismatched polynomial orders by constraining the higher order nodes
 				for (int e : interface_elements)
@@ -1153,8 +1225,7 @@ int LagrangeBasis2d::build_bases(
 
 					if (mesh.is_cube(e))
 					{
-						// TODO
-						assert(false);
+						assert(false); // rejected by check_mixed_orders
 					}
 					else if (mesh.is_simplex(e))
 					{
@@ -1180,16 +1251,24 @@ int LagrangeBasis2d::build_bases(
 								Eigen::RowVector2d node_position;
 								assert(discr_order > 1);
 
-								auto indices = tri_edge_local_nodes(discr_order, mesh, index);
-								Eigen::MatrixXd lnodes;
-								autogen::p_nodes_2d(discr_order, lnodes);
+								const int node_on_edge = j < 3 ? 0 : (((j - 3) % (discr_order - 1)) + 1);
+								assert(j < 3 + 3 * (discr_order - 1));
 
-								if (j < 3)
-									node_position = lnodes.row(indices(0));
-								else if (j < 3 + 3 * (discr_order - 1))
-									node_position = lnodes.row(indices(((j - 3) % (discr_order - 1)) + 1));
+								Eigen::MatrixXd lnodes;
+								if (mesh.is_cube(other_face))
+								{
+									// the higher order might not exist for quads, so place the node between the corners
+									const auto indices = quad_edge_local_nodes(1, mesh, index);
+									autogen::q_nodes_2d(1, lnodes);
+									const double t = double(node_on_edge) / discr_order;
+									node_position = (1 - t) * lnodes.row(indices(0)) + t * lnodes.row(indices(1));
+								}
 								else
-									assert(false);
+								{
+									const auto indices = tri_edge_local_nodes(discr_order, mesh, index);
+									autogen::p_nodes_2d(discr_order, lnodes);
+									node_position = lnodes.row(indices(node_on_edge));
+								}
 
 								const auto &other_bases = bases[other_face];
 								// Eigen::MatrixXd w;

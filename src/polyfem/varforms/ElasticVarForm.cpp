@@ -1,10 +1,10 @@
 #include "ElasticVarForm.hpp"
 
+#include <polyfem/assembler/AssemblerUtils.hpp>
 #include <polyfem/assembler/ElementAssemblyValues.hpp>
 
-#include <polyfem/assembler/MultiModel.hpp>
-
 #include <polyfem/autogen/auto_p_bases.hpp>
+#include <polyfem/autogen/auto_pyramid_bases.hpp>
 #include <polyfem/autogen/auto_q_bases.hpp>
 #include <polyfem/autogen/prism_bases.hpp>
 
@@ -27,6 +27,7 @@
 #include <polyfem/utils/BoundarySampler.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
+#include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <algorithm>
 #include <map>
@@ -77,6 +78,11 @@ namespace polyfem::varform
 		t0 = 0;
 		time_steps = 0;
 		dt = 0;
+	}
+
+	void ElasticVarForm::clear_solve_data()
+	{
+		rhs_assembler_ = nullptr;
 	}
 
 	void ElasticVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
@@ -141,23 +147,6 @@ namespace polyfem::varform
 		pure_mass_assembler_->set_size(mass_assembler_->size());
 
 		problem->init(mesh);
-
-		if (assembler::MultiModel *mm = dynamic_cast<assembler::MultiModel *>(primary_assembler_.get()))
-		{
-			assert(args["materials"].is_array());
-
-			std::vector<std::string> materials(mesh.n_elements());
-
-			std::map<int, std::string> mats;
-
-			for (const auto &m : args["materials"])
-				mats[m["id"].get<int>()] = m["type"];
-
-			for (int i = 0; i < materials.size(); ++i)
-				materials[i] = mats.at(mesh.get_body_id(i));
-
-			mm->init_multimodels(materials);
-		}
 	}
 
 	void ElasticVarForm::build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args)
@@ -181,7 +170,6 @@ namespace polyfem::varform
 				mesh,
 				args["space"]["advanced"]["B"],
 				args["space"]["advanced"]["h1_formula"],
-				args["space"]["discr_order"],
 				args["space"]["advanced"]["discr_order_max"],
 				stats,
 				space_disc_orders);
@@ -311,6 +299,7 @@ namespace polyfem::varform
 
 	void ElasticVarForm::assemble_mass_mat(const mesh::Mesh &mesh, const json &args)
 	{
+		pure_mass_.resize(0, 0); // for linear materials, a nonlinear solve assembles it when it needs it
 		if (!problem->is_time_dependent())
 		{
 			avg_mass_ = 1;
@@ -326,7 +315,7 @@ namespace polyfem::varform
 		timer.start();
 		logger().info("Assembling mass mat...");
 
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density(), has_inertia()), mass_, true);
 		if (!primary_assembler_->is_linear())
 			pure_mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
 
@@ -422,31 +411,21 @@ namespace polyfem::varform
 		return n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 	}
 
-	std::vector<int> ElasticVarForm::elastic_primitive_to_node() const
+	Eigen::VectorXd ElasticVarForm::output_velocity(const time_integrator::ImplicitTimeIntegrator &time_integrator, const Eigen::MatrixXd &solution) const
 	{
-		if (!mesh_ || !space_.geometry)
-			return {};
-
-		const auto &nodes = space_.is_iso_parametric() ? space_.mesh_nodes : space_.geometry->mesh_nodes;
-		if (!nodes)
-			return {};
-
-		auto indices = nodes->primitive_to_node();
-		indices.resize(mesh_->n_vertices());
-		return indices;
+		return integrator_has_solution_ ? Eigen::VectorXd(time_integrator.v_prev()) : time_integrator.compute_velocity(solution);
 	}
 
-	std::vector<int> ElasticVarForm::elastic_node_to_primitive() const
+	Eigen::VectorXd ElasticVarForm::output_acceleration(const time_integrator::ImplicitTimeIntegrator &time_integrator, const Eigen::MatrixXd &solution) const
 	{
-		const auto p2n = elastic_primitive_to_node();
-		const int n_geometry_bases = space_.geometry ? space_.geometry->n_bases : 0;
-		std::vector<int> indices(n_geometry_bases, -1);
-		for (int i = 0; i < int(p2n.size()); ++i)
-		{
-			if (p2n[i] >= 0 && p2n[i] < int(indices.size()))
-				indices[p2n[i]] = i;
-		}
-		return indices;
+		return integrator_has_solution_ ? Eigen::VectorXd(time_integrator.a_prev()) : time_integrator.compute_acceleration(time_integrator.compute_velocity(solution));
+	}
+
+	Eigen::VectorXd ElasticVarForm::form_gradient(const solver::Form &form, const Eigen::MatrixXd &solution) const
+	{
+		Eigen::VectorXd gradient;
+		form.first_derivative(solution, gradient);
+		return gradient;
 	}
 
 	io::OutputFieldFunction ElasticVarForm::snapshot_elastic_output_fields(
@@ -462,9 +441,9 @@ namespace polyfem::varform
 		if (problem->is_time_dependent())
 		{
 			if (flags["velocity"] && options.export_field("velocity"))
-				state->velocity = time_integrator ? time_integrator->v_prev() : Eigen::VectorXd::Zero(solution.size());
+				state->velocity = time_integrator ? output_velocity(*time_integrator, solution) : Eigen::VectorXd::Zero(solution.size());
 			if (flags["acceleration"] && options.export_field("acceleration"))
-				state->acceleration = time_integrator ? time_integrator->a_prev() : Eigen::VectorXd::Zero(solution.size());
+				state->acceleration = time_integrator ? output_acceleration(*time_integrator, solution) : Eigen::VectorXd::Zero(solution.size());
 		}
 		if (flags["forces"] && !problem->is_scalar())
 		{
@@ -476,10 +455,7 @@ namespace polyfem::varform
 					continue;
 				Eigen::VectorXd force;
 				if (form && form->enabled())
-				{
-					form->first_derivative(solution, force);
-					force *= -1.0 / scaling;
-				}
+					force = form_gradient(*form, solution) * (-1.0 / scaling);
 				else
 					force.setZero(solution.size());
 				state->forces.push_back({field_name, std::move(force)});
@@ -514,7 +490,9 @@ namespace polyfem::varform
 		const time_integrator::ImplicitTimeIntegrator *time_integrator,
 		const std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> &named_forms,
 		const solver::Form *elastic_form,
-		const solver::ContactForm *contact_form, const ElasticOutputState *output_state) const
+		const solver::ContactForm *contact_form, const ElasticOutputState *output_state,
+		const FESpace *pressure_space, const Eigen::MatrixXd *pressure,
+		const FreeStretch &free_stretch) const
 	{
 		std::vector<io::OutputField> fields;
 		if (!mesh_ || !problem || solution.size() <= 0)
@@ -534,6 +512,17 @@ namespace polyfem::varform
 		const bool scalar_values = paraview_options["scalar_values"];
 		const bool use_spline = args["space"]["basis_type"] == "Spline";
 		const bool explicit_fields = !options.fields.empty();
+		Eigen::MatrixXd stress_points;
+		Eigen::VectorXd stretch;
+		// The result refers to these variables, it is valid until the next call.
+		const auto output_data = [&](const int e, const Eigen::MatrixXd &local_pts) {
+			stress_points = internal::gradient_points(*mesh_, e, local_pts);
+			if (free_stretch)
+				stretch = free_stretch(e, stress_points);
+			return assembler::OutputData(
+				sample.time, e, space_.basis_list()[e], space_.geometry_basis_list()[e], stress_points, solution,
+				pressure_space ? &pressure_space->basis_list()[e] : nullptr, pressure, free_stretch ? &stretch : nullptr);
+		};
 		StiffnessMatrix interpolation;
 		const auto get_interpolation = [&]() -> const StiffnessMatrix & {
 			if (interpolation.rows() != sample.local_points.rows())
@@ -566,17 +555,11 @@ namespace polyfem::varform
 			if (!has_obstacle_rows)
 				return sample.points.rows() == 0 || sample.points.rows() == sampled_values.rows();
 
+			// The obstacle vertices are the last nodes; the field can have more components than the displacement.
+			const int obstacle_rows = obstacle->n_vertices() * sampled_values.cols();
 			sampled_values.conservativeResize(sampled_values.rows() + obstacle->n_vertices(), sampled_values.cols());
-			if (dof_values.rows() >= obstacle->ndof())
-			{
-				const Eigen::MatrixXd obstacle_values =
-					utils::unflatten(dof_values.bottomRows(obstacle->ndof()), sampled_values.cols());
-				if (obstacle_values.rows() == obstacle->n_vertices()
-					&& obstacle_values.cols() == sampled_values.cols())
-					sampled_values.bottomRows(obstacle->n_vertices()) = obstacle_values;
-				else
-					sampled_values.bottomRows(obstacle->n_vertices()).setZero();
-			}
+			if (dof_values.rows() >= obstacle_rows)
+				sampled_values.bottomRows(obstacle->n_vertices()) = utils::unflatten(dof_values.bottomRows(obstacle_rows), sampled_values.cols());
 			else
 				sampled_values.bottomRows(obstacle->n_vertices()).setZero();
 			return true;
@@ -625,8 +608,8 @@ namespace polyfem::varform
 		const bool sample_scalar = scalar_values && !problem->is_scalar() && has_element_samples
 								   && (options.fields.empty() || options.export_field("von_mises"));
 		const bool sample_tensor = tensor_values && !problem->is_scalar() && has_element_samples
-								   && (options.fields.empty() || options.export_field("cauchy_stess") || options.export_field("pk1_stess")
-									   || options.export_field("pk2_stess") || options.export_field("F")
+								   && (options.fields.empty() || options.export_field("cauchy_stress") || options.export_field("pk1_stress")
+									   || options.export_field("pk2_stress") || options.export_field("F")
 									   || options.export_field("energy") || options.export_field("energy_avg"));
 		bool stress_sampled = false;
 		std::vector<assembler::Assembler::NamedMatrix> sampled_scalar, sampled_tensor;
@@ -656,9 +639,7 @@ namespace polyfem::varform
 					if (element_id >= 0)
 					{
 						const Eigen::MatrixXd local_points = sample.local_points.middleRows(begin, end - begin);
-						const assembler::OutputData data(sample.time, element_id,
-														 space_.basis_list()[element_id], space_.geometry_basis_list()[element_id], local_points, solution);
-						primary_assembler_->compute_output_values(data,
+						primary_assembler_->compute_output_values(output_data(element_id, local_points),
 																  sample_scalar ? &local_scalar : nullptr, sample_tensor ? &local_tensor : nullptr);
 						scatter_values(local_scalar, sampled_scalar, begin, end - begin);
 						scatter_values(local_tensor, sampled_tensor, begin, end - begin);
@@ -698,9 +679,9 @@ namespace polyfem::varform
 				return;
 
 			const bool wants_tensor = options.fields.empty()
-									  || options.export_field("cauchy_stess")
-									  || options.export_field("pk1_stess")
-									  || options.export_field("pk2_stess")
+									  || options.export_field("cauchy_stress")
+									  || options.export_field("pk1_stress")
+									  || options.export_field("pk2_stress")
 									  || options.export_field("F")
 									  || options.export_field("energy")
 									  || options.export_field("energy_avg");
@@ -767,9 +748,9 @@ namespace polyfem::varform
 
 			const bool wants_avg = options.fields.empty()
 								   || options.export_field("von_mises_avg")
-								   || options.export_field("cauchy_stess_avg")
-								   || options.export_field("pk1_stess_avg")
-								   || options.export_field("pk2_stess_avg")
+								   || options.export_field("cauchy_stress_avg")
+								   || options.export_field("pk1_stress_avg")
+								   || options.export_field("pk2_stress_avg")
 								   || options.export_field("F_avg");
 			if (!wants_avg)
 				return;
@@ -816,6 +797,10 @@ namespace polyfem::varform
 				{
 					autogen::prism_nodes_3d(space_.disc_orders(e), space_.disc_ordersq(e), local_pts);
 				}
+				else if (mesh_->is_pyramid(e))
+				{
+					autogen::pyramid_nodes_3d(space_.disc_orders(e), local_pts);
+				}
 				else
 				{
 					continue;
@@ -836,7 +821,7 @@ namespace polyfem::varform
 				if ((scalar_values && !reuse_scalar) || (tensor_values && !reuse_tensor))
 				{
 					primary_assembler_->compute_output_values(
-						assembler::OutputData(sample.time, e, bs, gbs, local_pts, solution),
+						output_data(e, local_pts),
 						scalar_values && !reuse_scalar ? &tmp_s : nullptr,
 						tensor_values && !reuse_tensor ? &tmp_t : nullptr);
 					// Energy uses the per-element mean assembled with the raw samples.
@@ -1008,6 +993,7 @@ namespace polyfem::varform
 				const basis::ElementBases &bs = space_.basis_list()[e];
 				const basis::ElementBases &gbs = space_.geometry_basis_list()[e];
 				vals.compute(e, mesh_->is_volume(), points, bs, gbs);
+				utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normals, vals.jac_it, weights);
 
 				for (int n = 0; n < normals.rows(); ++n)
 				{
@@ -1017,7 +1003,7 @@ namespace polyfem::varform
 						for (const auto &g : b.global)
 						{
 							for (int d = 0; d < actual_dim; ++d)
-								deform_mat.row(d) += solution(g.index * actual_dim + d) * b.grad.row(n);
+								deform_mat.row(d) += g.val * solution(g.index * actual_dim + d) * b.grad.row(n);
 						}
 					}
 
@@ -1027,17 +1013,17 @@ namespace polyfem::varform
 				}
 
 				std::vector<assembler::Assembler::NamedMatrix> tensor_flat;
-				primary_assembler_->compute_tensor_value(assembler::OutputData(sample.time, e, bs, gbs, points, solution), tensor_flat);
+				primary_assembler_->compute_tensor_value(output_data(e, points), tensor_flat);
 
 				for (long n = 0; n < vals.basis_values.size(); ++n)
 				{
 					const assembler::AssemblyValues &v = vals.basis_values[n];
-					const int g_index = v.global[0].index * actual_dim;
 					for (int q = 0; q < points.rows(); ++q)
 					{
-						assert(tensor_flat[0].first == "cauchy_stess");
+						assert(tensor_flat[0].first == "cauchy_stress");
 						Eigen::MatrixXd stress_tensor = utils::unflatten(tensor_flat[0].second.row(q), actual_dim);
-						traction_forces.block(g_index, 0, actual_dim, 1) += stress_tensor * normals.row(q).transpose() * v.val(q) * weights(q);
+						for (const auto &g : v.global)
+							traction_forces.block(g.index * actual_dim, 0, actual_dim, 1) += g.val * stress_tensor * normals.row(q).transpose() * v.val(q) * weights(q);
 					}
 				}
 			}
@@ -1054,37 +1040,34 @@ namespace polyfem::varform
 				const Eigen::MatrixXd displaced_normals = displaced_output_normals(sample, solution);
 				const Eigen::MatrixXd &normals = displaced_normals.rows() == sample.normals.rows() ? displaced_normals : sample.normals;
 				Eigen::MatrixXd values = Eigen::MatrixXd::Zero(output_rows, actual_dim);
-				for (int i = 0; i < sample.local_points.rows(); ++i)
+				for (int begin = 0, end; begin < sample.local_points.rows(); begin = end)
 				{
-					const int element_id = sample.element_ids(i);
+					// Evaluate the stress once for all consecutive samples of an element.
+					const int element_id = sample.element_ids(begin);
+					end = begin + 1;
+					while (end < sample.local_points.rows() && sample.element_ids(end) == element_id)
+						++end;
 					if (element_id < 0)
 						continue;
 
+					const Eigen::MatrixXd local_points = sample.local_points.middleRows(begin, end - begin);
 					std::vector<assembler::Assembler::NamedMatrix> tensor_flat;
-					primary_assembler_->compute_tensor_value(
-						assembler::OutputData(sample.time, element_id, space_.basis_list()[element_id], space_.geometry_basis_list()[element_id], sample.local_points.row(i), solution),
-						tensor_flat);
+					primary_assembler_->compute_tensor_value(output_data(element_id, local_points), tensor_flat);
 
-					assert(tensor_flat[0].first == "cauchy_stess");
-					Eigen::Map<Eigen::MatrixXd> tensor(tensor_flat[0].second.data(), actual_dim, actual_dim);
-					values.row(i) = normals.row(i) * tensor;
-
-					double area = 0;
-					const int primitive_id = sample.primitive_ids(i);
-					if (mesh_->is_volume())
+					assert(tensor_flat[0].first == "cauchy_stress");
+					for (int i = begin; i < end; ++i)
 					{
-						if (mesh_->is_simplex(element_id))
-							area = mesh_->tri_area(primitive_id);
-						else if (mesh_->is_cube(element_id))
-							area = mesh_->quad_area(primitive_id);
-						else if (mesh_->is_prism(element_id))
+						const Eigen::MatrixXd tensor = utils::unflatten(tensor_flat[0].second.row(i - begin), actual_dim);
+						values.row(i) = normals.row(i) * tensor;
+
+						double area;
+						const int primitive_id = sample.primitive_ids(i);
+						if (mesh_->is_volume())
 							area = mesh_->n_face_vertices(primitive_id) == 4 ? mesh_->quad_area(primitive_id) : mesh_->tri_area(primitive_id);
+						else
+							area = mesh_->edge_length(primitive_id);
+						values.row(i) *= area;
 					}
-					else
-					{
-						area = mesh_->edge_length(primitive_id);
-					}
-					values.row(i) *= area;
 				}
 				fields.push_back({"traction_force", values, io::OutputField::Association::Point});
 				return;
@@ -1103,14 +1086,15 @@ namespace polyfem::varform
 			&& has_element_samples
 			&& sample.primitive_ids.size() == 0)
 		{
-			const auto invalid_elements = utils::count_invalid(
-				mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), solution);
+			std::vector<bool> is_invalid(mesh_->n_elements(), false);
+			for (const int e : utils::count_invalid(
+					 mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), solution))
+				is_invalid[e] = true;
 			Eigen::MatrixXd validity = Eigen::MatrixXd::Zero(output_rows, 1);
 			for (int i = 0; i < sample.element_ids.size(); ++i)
 			{
-				validity(i) = std::find(
-								  invalid_elements.begin(), invalid_elements.end(), sample.element_ids(i))
-							  != invalid_elements.end();
+				const int e = sample.element_ids(i);
+				validity(i) = e >= 0 && is_invalid[e];
 			}
 			fields.push_back({"validity", validity, io::OutputField::Association::Point});
 		}
@@ -1120,13 +1104,13 @@ namespace polyfem::varform
 			if (velocity && options.export_field("velocity"))
 				append_sampled_dof_field(
 					"velocity",
-					output_state ? output_state->velocity : time_integrator ? time_integrator->v_prev()
+					output_state ? output_state->velocity : time_integrator ? output_velocity(*time_integrator, solution)
 																			: Eigen::VectorXd::Zero(solution.size()),
 					actual_dim);
 			if (acceleration && options.export_field("acceleration"))
 				append_sampled_dof_field(
 					"acceleration",
-					output_state ? output_state->acceleration : time_integrator ? time_integrator->a_prev()
+					output_state ? output_state->acceleration : time_integrator ? output_acceleration(*time_integrator, solution)
 																				: Eigen::VectorXd::Zero(solution.size()),
 					actual_dim);
 		}
@@ -1142,14 +1126,9 @@ namespace polyfem::varform
 
 				Eigen::VectorXd force;
 				if (form && form->enabled())
-				{
-					form->first_derivative(solution, force);
-					force *= -1.0 / s;
-				}
+					force = form_gradient(*form, solution) * (-1.0 / s);
 				else
-				{
 					force.setZero(solution.size());
-				}
 				append_sampled_dof_field(field_name, force, actual_dim);
 			}
 		}
@@ -1241,7 +1220,14 @@ namespace polyfem::varform
 						local_value, local_gradient);
 					values.middleRows(i, count) = local_value;
 					if (gradients.rows() > 0)
+					{
+						if (mesh_->is_pyramid(element_id))
+							io::Evaluator::interpolate_at_local_vals(
+								*mesh_, dim, space_.basis_list(), space_.geometry_basis_list(),
+								element_id, internal::gradient_points(*mesh_, element_id, sample.local_points.middleRows(i, count)), solution,
+								local_value, local_gradient);
 						gradients.middleRows(i, count) = local_gradient;
+					}
 					i = end;
 				}
 			}
@@ -1312,23 +1298,30 @@ namespace polyfem::varform
 
 		const int dim = mesh_->dimension();
 		Eigen::MatrixXd displaced_normals = sample.normals;
-		for (int i = 0; i < sample.local_points.rows(); ++i)
+		for (int begin = 0, end; begin < sample.local_points.rows(); begin = end)
 		{
-			const int element_id = sample.element_ids(i);
+			// Evaluate the bases once for all consecutive samples of an element.
+			const int element_id = sample.element_ids(begin);
+			end = begin + 1;
+			while (end < sample.local_points.rows() && sample.element_ids(end) == element_id)
+				++end;
 			if (element_id < 0)
 				continue;
 
-			Eigen::MatrixXd local_value, local_gradient;
+			Eigen::MatrixXd local_values, local_gradients;
 			io::Evaluator::interpolate_at_local_vals(
 				*mesh_, dim, space_.basis_list(), space_.geometry_basis_list(),
-				element_id, sample.local_points.row(i), solution,
-				local_value, local_gradient);
+				element_id, sample.local_points.middleRows(begin, end - begin), solution,
+				local_values, local_gradients);
 
-			Eigen::MatrixXd deformation = Eigen::MatrixXd::Identity(dim, dim);
-			for (int d = 0; d < dim; ++d)
-				deformation.row(d) += local_gradient.block(0, d * dim, 1, dim);
-			displaced_normals.row(i) = sample.normals.row(i) * deformation.inverse();
-			displaced_normals.row(i).normalize();
+			for (int i = begin; i < end; ++i)
+			{
+				Eigen::MatrixXd deformation = Eigen::MatrixXd::Identity(dim, dim);
+				for (int d = 0; d < dim; ++d)
+					deformation.row(d) += local_gradients.block(i - begin, d * dim, 1, dim);
+				displaced_normals.row(i) = sample.normals.row(i) * deformation.inverse();
+				displaced_normals.row(i).normalize();
+			}
 		}
 		return displaced_normals;
 	}
@@ -1364,7 +1357,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (!args["time"].is_null())
 			tend = args["time"]["tend"];
 
@@ -1404,40 +1398,7 @@ namespace polyfem::varform
 			opts,
 			vis_mesh_path);
 
-		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
-		if (!solution_path.empty())
-		{
-			const int dim = mesh_->dimension();
-			const int primary_ndof = std::min<int>(solution.rows(), space_.n_bases * dim);
-			const Eigen::MatrixXd primary_solution = solution.topRows(primary_ndof);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, dim);
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
-
-		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
-		if (!nodes_path.empty())
-		{
-			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space_.n_bases, mesh_->dimension());
-			for (const basis::ElementBases &element_bases : space_.basis_list())
-				for (const basis::Basis &basis : element_bases.bases)
-					for (const auto &global : basis.global())
-						nodes.row(global.index) = global.node;
-			io::write_matrix(nodes_path, nodes);
-		}
+		export_nodal_data(space_, mesh_->dimension(), solution, opts.reorder_output);
 
 		const std::string stress_path = resolve_output_path(args["output"]["data"]["stress_mat"]);
 		const std::string mises_path = resolve_output_path(args["output"]["data"]["mises"]);
@@ -1445,15 +1406,20 @@ namespace polyfem::varform
 		{
 			Eigen::MatrixXd stress;
 			Eigen::VectorXd mises;
-			io::Evaluator::compute_stress_at_quadrature_points(
-				*mesh_, problem->is_scalar(), space_.basis_list(), space_.geometry_basis_list(),
-				space_.disc_orders, space_.disc_ordersq, *primary_assembler_, solution, tend,
-				stress, mises);
+			compute_stress_at_quadrature_points(solution, tend, stress, mises);
 			if (!stress_path.empty())
 				io::write_matrix(stress_path, stress);
 			if (!mises_path.empty())
 				io::write_matrix(mises_path, mises);
 		}
+	}
+
+	void ElasticVarForm::compute_stress_at_quadrature_points(const Eigen::MatrixXd &solution, const double t, Eigen::MatrixXd &stress, Eigen::VectorXd &von_mises) const
+	{
+		io::Evaluator::compute_stress_at_quadrature_points(
+			*mesh_, problem->is_scalar(), space_.basis_list(), space_.geometry_basis_list(),
+			space_.disc_orders, space_.disc_ordersq, *primary_assembler_, solution, t,
+			stress, von_mises, nullptr, nullptr, free_stretch(solution, t));
 	}
 
 	void ElasticVarForm::save_json(const Eigen::MatrixXd &solution, std::ostream &out) const

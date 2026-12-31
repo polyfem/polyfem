@@ -3,7 +3,8 @@
 #include <vector>
 #include <cassert>
 #include <cmath>
-#include <iostream>
+#include <stdexcept>
+#include <string>
 
 namespace polyfem
 {
@@ -20,7 +21,7 @@ namespace polyfem
 #include <polyfem/autogen/auto_tetrahedron_corner.ipp>
 
 					default:
-						assert(false);
+						throw std::runtime_error("TetQuadrature: unsupported corner quadrature order " + std::to_string(order));
 					};
 				}
 				else
@@ -30,7 +31,7 @@ namespace polyfem
 #include <polyfem/autogen/auto_tetrahedron.ipp>
 
 					default:
-						assert(false);
+						throw std::runtime_error("TetQuadrature: unsupported quadrature order " + std::to_string(order));
 					};
 				}
 			}

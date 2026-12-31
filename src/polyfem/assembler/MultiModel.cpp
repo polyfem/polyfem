@@ -21,17 +21,32 @@ namespace polyfem::assembler
 	{
 		assert(size() == 2 || size() == 3);
 
+		if (index == 0)
+		{
+			multi_material_models_.clear();
+			all_elastic_materials_ = AllElasticMaterials();
+			all_elastic_materials_.set_size(size());
+			if (use_robust_jacobian)
+				all_elastic_materials_.set_use_robust_jacobian();
+		}
+		if (multi_material_models_.size() <= index)
+			multi_material_models_.resize(index + 1);
+		multi_material_models_[index] = params.at("type");
+
 		all_elastic_materials_.add_multimaterial(index, params, units, resources);
+	}
+
+	void MultiModel::set_use_robust_jacobian()
+	{
+		ElasticityAssembler::set_use_robust_jacobian();
+		if (use_robust_jacobian)
+			all_elastic_materials_.set_use_robust_jacobian();
 	}
 
 	Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1>
 	MultiModel::compute_rhs(const AutodiffHessianPt &pt) const
 	{
-		assert(pt.size() == size());
-		Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res;
-		assert(false);
-
-		return res;
+		log_and_throw_error("Exact solutions are not supported for several materials, use a single material");
 	}
 
 	Eigen::VectorXd

@@ -11,8 +11,8 @@
 #include <polyfem/mesh/mesh3D/Mesh3D.hpp>
 #include <polyfem/problem/KernelProblem.hpp>
 #include <polyfem/problem/ProblemFactory.hpp>
-#include <polyfem/refinement/APriori.hpp>
 #include <polyfem/solver/ALSolver.hpp>
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/InertiaForm.hpp>
@@ -108,6 +108,9 @@ namespace polyfem::varform
 		pressure_space_id_ = first_material.at("pressure_space_id").get<int>();
 		if (velocity_space_id_ == pressure_space_id_)
 			log_and_throw_error("Fluid velocity and pressure must use different FE space IDs.");
+		reject_conditions_on_space(
+			args, {"rhs", "dirichlet_boundary", "neumann_boundary", "nodal_neumann_boundary", "normal_aligned_neumann_boundary"},
+			pressure_space_id_, "the pressure of a fluid has no boundary conditions, prescribe the traction with neumann_boundary on the velocity space instead.");
 
 		if (discr_orders.is_array())
 		{
@@ -237,7 +240,8 @@ namespace polyfem::varform
 		if (!args["output"]["advanced"]["compute_error"])
 			return stats;
 
-		double tend = 0;
+		// Static problems are assembled at time 1.
+		double tend = 1;
 		if (!args["time"].is_null())
 			tend = args["time"]["tend"];
 
@@ -282,39 +286,7 @@ namespace polyfem::varform
 		Eigen::MatrixXd velocity, pressure;
 		split_solution(solution, velocity, pressure);
 
-		const std::string solution_path = resolve_output_path(args["output"]["data"]["solution"]);
-		if (!solution_path.empty())
-		{
-			const int primary_rows = std::min<int>(velocity.rows(), primary_ndof());
-			const Eigen::MatrixXd primary_solution = velocity.topRows(primary_rows);
-			if (opts.reorder_output && space_.space_in_node_to_node.size() > 0)
-			{
-				const Eigen::MatrixXd nodal_solution = utils::unflatten(primary_solution, mesh_->dimension());
-				Eigen::MatrixXd reordered = Eigen::MatrixXd::Zero(nodal_solution.rows(), nodal_solution.cols());
-				for (int input_node = 0; input_node < space_.space_in_node_to_node.size(); ++input_node)
-				{
-					const int node = space_.space_in_node_to_node(input_node);
-					if (node >= 0 && node < nodal_solution.rows() && input_node < reordered.rows())
-						reordered.row(input_node) = nodal_solution.row(node);
-				}
-				io::write_matrix(solution_path, reordered);
-			}
-			else
-			{
-				io::write_matrix(solution_path, primary_solution);
-			}
-		}
-
-		const std::string nodes_path = resolve_output_path(args["output"]["data"]["nodes"]);
-		if (!nodes_path.empty())
-		{
-			Eigen::MatrixXd nodes = Eigen::MatrixXd::Zero(space_.n_bases, mesh_->dimension());
-			for (const basis::ElementBases &element_bases : space_.basis_list())
-				for (const basis::Basis &basis : element_bases.bases)
-					for (const auto &global : basis.global())
-						nodes.row(global.index) = global.node;
-			io::write_matrix(nodes_path, nodes);
-		}
+		export_nodal_data(space_, mesh_->dimension(), velocity, opts.reorder_output);
 
 		const std::string stress_path = resolve_output_path(args["output"]["data"]["stress_mat"]);
 		const std::string mises_path = resolve_output_path(args["output"]["data"]["mises"]);
@@ -389,18 +361,7 @@ namespace polyfem::varform
 		assign_discr_orders(args["space"], velocity_space_id_, mesh, space_disc_orders, space_disc_ordersq);
 
 		if (args["space"]["use_p_ref"])
-		{
-			refinement::APriori::p_refine(
-				mesh,
-				args["space"]["advanced"]["B"],
-				args["space"]["advanced"]["h1_formula"],
-				args["space"]["discr_order"],
-				args["space"]["advanced"]["discr_order_max"],
-				stats,
-				space_disc_orders);
-
-			logger().info("min p: {} max p: {}", space_disc_orders.minCoeff(), space_disc_orders.maxCoeff());
-		}
+			log_and_throw_error("/space/use_p_ref is not supported in mixed formulation!");
 
 		build_fe_space(
 			mesh,
@@ -453,14 +414,16 @@ namespace polyfem::varform
 			pure_mass_ass_vals_cache_.init_empty(true);
 		}
 
-		const auto &all_boundary = boundary_.total_local_boundary;
-		const int prev_bases = space_.n_bases;
-		const int prev_b_size = int(all_boundary.size());
 		const bool use_corner_quadrature = args["space"]["advanced"]["use_corner_quadrature"];
 		const int quadrature_order = args["space"]["advanced"]["quadrature_order"].get<int>();
 		const int mass_quadrature_order = args["space"]["advanced"]["mass_quadrature_order"].get<int>();
 		Eigen::VectorXi pressure_disc_orders, pressure_disc_ordersq;
 		assign_discr_orders(args["space"], pressure_space_id_, mesh, pressure_disc_orders, pressure_disc_ordersq);
+		if (pressure_disc_orders.maxCoeff() >= space_.disc_orders.minCoeff())
+			logger().warn(
+				"The order of the pressure ({}) is not lower than the one of the velocity ({}); this pair is not stable and the pressure can oscillate. "
+				"Give the two orders with /space/discr_order, for example [{{\"fe_space\": {}, \"order\": 2}}, {{\"fe_space\": {}, \"order\": 1}}].",
+				pressure_disc_orders.maxCoeff(), space_.disc_orders.minCoeff(), velocity_space_id_, pressure_space_id_);
 		// to avoid serendipity
 		const std::string pressure_basis_type = args["space"]["basis_type"].get<std::string>() == "Bernstein" ? "Bernstein" : "Lagrange";
 		build_fe_space(
@@ -514,14 +477,12 @@ namespace polyfem::varform
 		rebuild_node_positions(space_.basis_list(), boundary_.dirichlet_nodes, boundary_.dirichlet_nodes_position);
 		rebuild_node_positions(space_.basis_list(), boundary_.neumann_nodes, boundary_.neumann_nodes_position);
 
-		const bool has_neumann = !boundary_.local_neumann_boundary.empty() || int(boundary_.local_boundary.size()) < prev_b_size;
-		use_avg_pressure = !has_neumann;
-
-		for (int i = prev_bases; i < space_.n_bases; ++i)
-			for (int d = 0; d < mesh.dimension(); ++d)
-				boundary_.boundary_nodes.push_back(i * mesh.dimension() + d);
-
 		boundary_.normalize_boundary_nodes();
+
+		const int gdiscr_order = mesh.orders().size() <= 0 ? 1 : mesh.orders().maxCoeff();
+		use_avg_pressure = is_pressure_level_free(
+			mesh, space_, boundary_,
+			n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order));
 
 		if (space_.n_bases <= args["solver"]["advanced"]["cache_size"])
 			pressure_ass_vals_cache_.init(mesh.is_volume(), pressure_space_.basis_list(), space_.geometry_basis_list());
@@ -585,7 +546,7 @@ namespace polyfem::varform
 		logger().info("Assembling mass mat...");
 
 		StiffnessMatrix velocity_mass;
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, velocity_mass, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density()), velocity_mass, true);
 		if (!primary_assembler_->is_linear())
 			pure_mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
 
@@ -637,8 +598,12 @@ namespace polyfem::varform
 		}
 		if (sol.cols() > 1)
 			sol.conservativeResize(Eigen::NoChange, 1);
-		sol.conservativeResize(stacked_ndof(), sol.cols());
-		sol.bottomRows(pressure_block_size()).setZero();
+		// The solution of a checkpoint has a pressure
+		if (sol.rows() != stacked_ndof())
+		{
+			sol.conservativeResize(stacked_ndof(), sol.cols());
+			sol.bottomRows(pressure_block_size()).setZero();
+		}
 	}
 
 	void FluidVarForm::split_solution(const Eigen::MatrixXd &stacked, Eigen::MatrixXd &primary, Eigen::MatrixXd &pressure) const
@@ -659,16 +624,16 @@ namespace polyfem::varform
 		}
 	}
 
-	void FluidVarForm::build_stiffness_mat(StiffnessMatrix &stiffness)
+	void FluidVarForm::build_stiffness_mat(StiffnessMatrix &stiffness, const double t)
 	{
 		igl::Timer timer;
 		timer.start();
 		logger().info("Assembling stiffness mat...");
 
 		StiffnessMatrix velocity_stiffness, mixed_stiffness, pressure_stiffness;
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, velocity_stiffness);
-		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, ass_vals_cache_, 0, mixed_stiffness);
-		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, 0, pressure_stiffness);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, t, velocity_stiffness);
+		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, ass_vals_cache_, t, mixed_stiffness);
+		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, t, pressure_stiffness);
 
 		assembler::AssemblerUtils::merge_mixed_matrices(
 			space_.n_bases, pressure_space_.n_bases, mesh_->dimension(), use_avg_pressure,
@@ -683,7 +648,7 @@ namespace polyfem::varform
 		stats.mat_size = (long long)stiffness.rows() * (long long)stiffness.cols();
 		logger().info("sparsity: {}/{}", stats.nn_zero, stats.mat_size);
 
-		write_matrix_market(args, stiffness);
+		write_matrix_market(resolve_output_path(args["output"]["data"]["full_mat"]), stiffness);
 	}
 
 	void FluidVarForm::solve_linear_system(
@@ -701,19 +666,14 @@ namespace polyfem::varform
 			boundary_.boundary_nodes,
 			x,
 			primary_ndof(),
-			args["output"]["data"]["stiffness_mat"],
+			resolve_output_path(args["output"]["data"]["stiffness_mat"]),
 			compute_spectrum,
 			/*is_fluid=*/true,
 			use_avg_pressure);
 
 		sol = x;
 		solver->get_info(stats.solver_info);
-
-		const double error = (A * x - b).norm();
-		if (error > 1e-4)
-			logger().error("Solver error: {}", error);
-		else
-			logger().debug("Solver error: {}", error);
+		check_linear_solution(A, x, b, solver->name());
 	}
 
 	io::OutputFieldFunction FluidVarForm::snapshot_output_fields(
@@ -819,10 +779,13 @@ namespace polyfem::varform
 			export_solution_gradient ? &velocity_gradients : nullptr);
 		if (sampled_velocity && options.export_field("velocity"))
 			fields.push_back({"velocity", velocity_values, io::OutputField::Association::Point});
-		// if (sampled_velocity && options.export_field("solution"))
-		// 	fields.push_back({"solution", velocity_values, io::OutputField::Association::Point});
+		// A copy of the velocity under the name of the other formulations, only on request.
+		if (sampled_velocity && !options.fields.empty() && options.export_field("solution"))
+			fields.push_back({"solution", velocity_values, io::OutputField::Association::Point});
 		if (sampled_velocity && export_solution_gradient)
 			fields.push_back({"solution_gradient", velocity_gradients, io::OutputField::Association::Point});
+		if (sampled_velocity && has_element_samples)
+			append_exact_solution(*problem, sample, options, velocity_values, fields);
 
 		if (mesh_ && (options.export_field("pressure") || export_pressure_gradient))
 		{
@@ -839,6 +802,16 @@ namespace polyfem::varform
 		}
 
 		const auto &paraview_options = args["output"]["paraview"]["options"];
+		if ((paraview_options["nodes"] || (!options.fields.empty() && options.export_field("nodes")))
+			&& has_element_samples
+			&& sample.primitive_ids.size() == 0)
+		{
+			const Eigen::MatrixXd node_ids = Eigen::VectorXd::LinSpaced(space_.n_bases, 0, space_.n_bases - 1);
+			Eigen::MatrixXd values;
+			if (sample_scalar_field(*mesh_, space_.basis_list(), space_.geometry_basis_list(), sample, node_ids, values))
+				fields.push_back({"nodes", values, io::OutputField::Association::Point});
+		}
+
 		if (paraview_options["material"] && has_element_samples)
 		{
 			const auto &params = primary_assembler_->parameters();
@@ -888,19 +861,22 @@ namespace polyfem::varform
 
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples,
-			boundary_.local_neumann_boundary, rhs_);
+			boundary_.local_neumann_boundary, rhs);
 
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
-		Eigen::VectorXd b = rhs_;
+		build_stiffness_mat(A, /*t=*/1);
+		Eigen::VectorXd b = rhs;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
 	}
 
 	void StokesVarForm::solve_transient_linear(Eigen::MatrixXd &sol)
 	{
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		Eigen::MatrixXd velocity, pressure;
@@ -922,7 +898,7 @@ namespace polyfem::varform
 
 		Eigen::MatrixXd current_rhs = rhs_;
 		StiffnessMatrix stiffness, expanded_mass;
-		build_stiffness_mat(stiffness);
+		build_stiffness_mat(stiffness, t0 + dt);
 		expand_primary_matrix(stacked_ndof(), mass_, expanded_mass);
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
@@ -930,11 +906,13 @@ namespace polyfem::varform
 		for (int t = 1; t <= time_steps; ++t)
 		{
 			const double time = t0 + t * dt;
+			if (t > 1 && primary_assembler_->is_time_dependent())
+				build_stiffness_mat(stiffness, time);
 			rhs_assembler_->compute_energy_grad(
 				boundary_.local_boundary, boundary_.boundary_nodes, mass_assembler_->density(), boundary_samples, boundary_.local_neumann_boundary, rhs_, time,
 				current_rhs);
 			rhs_assembler_->set_bc(
-				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, current_rhs, velocity, time);
+				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, current_rhs, Eigen::MatrixXd(), time);
 
 			if (current_rhs.rows() != stacked_ndof())
 			{
@@ -968,8 +946,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Stokes does not support initial-condition overrides");
-		assert(!post_step && "Stokes does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Stokes does not support initial-condition overrides and post-step callbacks.");
 
 		stats.spectrum.setZero();
 		igl::Timer timer;
@@ -1052,6 +1030,8 @@ namespace polyfem::varform
 			boundary_.local_neumann_boundary, boundary_samples,
 			velocity_rhs_, *rhs_assembler_, mass_assembler_->density(),
 			/*is_formulation_mixed=*/false, problem->is_time_dependent());
+		// The domain does not move with the velocity.
+		body_form_->set_boundary_displacement(Eigen::VectorXd());
 		body_form_->update_quantities(t, sol.topRows(primary_ndof()));
 		stacked_form_->add(velocity_block, body_form_);
 
@@ -1075,23 +1055,6 @@ namespace polyfem::varform
 		{
 			assert(time_integrator);
 			inertia_form_ = std::make_shared<solver::InertiaForm>(mass_, *time_integrator);
-			if (!boundary_.boundary_nodes.empty())
-			{
-				inertia_form_->set_x_tilde_updater(
-					[this, boundary_samples](
-						const double time,
-						const Eigen::VectorXd &,
-						Eigen::VectorXd &target) {
-						Eigen::MatrixXd projected_target = target;
-						const std::vector<mesh::LocalBoundary> empty_neumann_boundary;
-						rhs_assembler_->set_bc(
-							boundary_.local_boundary, boundary_.boundary_nodes,
-							boundary_samples, empty_neumann_boundary,
-							projected_target, Eigen::MatrixXd(), time);
-						assert(projected_target.cols() == 1);
-						target = projected_target.col(0);
-					});
-			}
 			stacked_form_->add(velocity_block, inertia_form_);
 			update_transient_form_weights();
 		}
@@ -1145,10 +1108,6 @@ namespace polyfem::varform
 		assert(nl_problem_);
 		const json nonlinear_params = residual_solver_params(args["solver"]["nonlinear"]);
 		const json al_nonlinear_params = residual_solver_params(args["solver"]["augmented_lagrangian"]["nonlinear"]);
-		std::shared_ptr<polysolve::nonlinear::Solver> nl_solver =
-			polysolve::nonlinear::Solver::create(
-				nonlinear_params, args["solver"]["linear"], units.characteristic_length(), logger());
-
 		solver::ALSolver al_solver(
 			al_forms_, args["solver"]["augmented_lagrangian"]["initial_weight"],
 			args["solver"]["augmented_lagrangian"]["scaling"],
@@ -1169,10 +1128,10 @@ namespace polyfem::varform
 		if (!al_forms_.empty())
 			al_solver.solve_al(
 				*nl_problem_, sol, al_nonlinear_params,
-				args["solver"]["linear"], units.characteristic_length(), nl_solver);
+				args["solver"]["linear"], units.characteristic_length());
 		al_solver.solve_reduced(
 			*nl_problem_, sol, nonlinear_params,
-			args["solver"]["linear"], units.characteristic_length(), nl_solver);
+			args["solver"]["linear"], units.characteristic_length());
 	}
 
 	void NavierStokesVarForm::solve_problem(
@@ -1180,8 +1139,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Navier-Stokes does not support initial-condition overrides");
-		assert(!post_step && "Navier-Stokes does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Navier-Stokes does not support initial-condition overrides and post-step callbacks.");
 
 		stats.spectrum.setZero();
 		igl::Timer timer;
@@ -1222,7 +1181,8 @@ namespace polyfem::varform
 				split_solution(sol, velocity, pressure);
 				time_integrator->update_quantities(velocity.col(0));
 				update_transient_form_weights();
-				nl_problem_->update_quantities(t0 + (step + 1) * dt, sol);
+				if (step < time_steps) // prepare the next step
+					nl_problem_->update_quantities(t0 + (step + 1) * dt, sol);
 
 				save_timestep(time, step, t0, dt, sol);
 				save_step_state(t0, dt, step, sol, time_integrator.get());

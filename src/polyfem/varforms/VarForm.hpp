@@ -71,11 +71,13 @@ namespace polyfem
 			/// @return Name of the variational formulation
 			virtual std::string name() const = 0;
 
-			/// @brief Reset the internal state of the variational formulation, e.g. when loading a new mesh
+			/// @brief Reset the internal state of the variational formulation, e.g. when loading a new mesh.
+			/// The loads, the boundary values and the time settings stay the ones of init().
 			/// @param args json input arguments, used to determine which data to reset
-			void set_args(const json &args)
+			virtual void set_args(const json &args)
 			{
 				flush_output();
+				clear_solve_data();
 				this->args = args;
 				prepared_ = false;
 				output_sampler_initialized_ = false;
@@ -164,6 +166,11 @@ namespace polyfem
 			void prepare();
 
 			std::string resolve_output_path(const std::string &path) const;
+			/// Write /output/data/solution and /output/data/nodes for the primary space.
+			/// @param[in] value_dim components of the solution
+			/// @param[in] solution coefficients, extra rows after those of the space are ignored
+			/// @param[in] reorder write one row per vertex of the input mesh, nan for vertices without a node
+			void export_nodal_data(const FESpace &space, const int value_dim, const Eigen::MatrixXd &solution, const bool reorder) const;
 
 			void set_materials(assembler::Assembler &assembler, const int size) const;
 			void restore_checkpoint_integrator(
@@ -188,6 +195,8 @@ namespace polyfem
 			void validate_checkpoint_solution(const Eigen::MatrixXd &solution, int expected_rows) const;
 			bool checkpoint_reorder_enabled() const;
 			virtual void reset() = 0;
+			/// Drop the forms and assemblers of the last solve, which belong to the previous mesh and settings.
+			virtual void clear_solve_data() {}
 
 			virtual void load_mesh(const mesh::Mesh &mesh, const json &args) = 0;
 			virtual void build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args) = 0;
@@ -195,6 +204,12 @@ namespace polyfem
 			void assign_discr_orders(const json &space_args, const int fe_space_id, const mesh::Mesh &mesh, Eigen::VectorXi &disc_orders, Eigen::VectorXi &disc_ordersq);
 			virtual void assemble_rhs(const mesh::Mesh &mesh) = 0;
 			virtual void assemble_mass_mat(const mesh::Mesh &mesh, const json &args) = 0;
+			/// Time of the density in the mass matrix: the initial time, or 1 without `time` in the input, like the loads of static problems.
+			/// All time steps use the same matrix, so with inertia it is an error if the density changes with time.
+			double mass_time(const assembler::Density &density, const bool has_inertia = true) const;
+			/// True if solve_problem writes the files of the option output/stats.
+			virtual bool writes_solver_stats() const { return false; }
+
 			virtual void solve_problem(
 				Eigen::MatrixXd &sol,
 				const InitialConditionOverride *initial_condition_override,
@@ -259,8 +274,12 @@ namespace polyfem
 				const double time, const int t, const double dt,
 				const Eigen::MatrixXd &solution, paraviewo::VTMWriter &vtm,
 				const std::string &block_prefix, io::OutGeometryData::WriteJobs *writes = nullptr) const;
-			void save_subsolve(const int i, const int t, const Eigen::MatrixXd &solution) const;
+			/// Write solve_<i>.vtu for save_solve_sequence_debug; step is the time step that is solved.
+			void save_subsolve(const int i, const int step, const Eigen::MatrixXd &solution) const;
 			int output_file_index(const int t) const;
+			/// Time of the output file with index 0: a continued simulation starts at
+			/// the time t0 of its checkpoint, but keeps the file indices of the first run.
+			double first_output_time(const double t0, const double dt) const;
 			void notify_time_step(const int t, const int time_steps, const double t0, const double dt) const;
 			void init_child_varform(
 				VarForm &child,
@@ -304,6 +323,7 @@ namespace polyfem
 		protected:
 			const io::ResourceIO &resources_;
 
+			/// The positions of the nodes with the given ids.
 			static void rebuild_node_positions(
 				const std::vector<basis::ElementBases> &bases,
 				const std::vector<int> &node_ids,

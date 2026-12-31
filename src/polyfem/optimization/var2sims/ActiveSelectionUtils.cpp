@@ -7,12 +7,15 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <unordered_set>
 
 #include <spdlog/fmt/fmt.h>
 
 #include <polyfem/assembler/GenericProblem.hpp>
+#include <polyfem/utils/JSONUtils.hpp>
 
 namespace polyfem::solver
 {
@@ -283,7 +286,7 @@ namespace polyfem::solver
 			{
 				int v_in = active_dirichlet_nodes(i);
 				int v = varform->primary_space().space_in_node_to_node(v_in);
-				if (v < 0 || v >= vertex_num)
+				if (v < 0 || v >= varform->primary_space().n_bases)
 				{
 					reason = fmt::format("Invalid in_node_to_node mapping: input vertex {} -> {}", v_in, v);
 					return false;
@@ -341,6 +344,75 @@ namespace polyfem::solver
 			}
 		}
 
+		return true;
+	}
+
+	bool has_boundary_id(const json &condition, const int boundary_id)
+	{
+		const std::vector<json> ids = utils::json_as_array(condition["id"]);
+		return std::find(ids.begin(), ids.end(), boundary_id) != ids.end();
+	}
+
+	bool is_boundary_time_valid(const Eigen::VectorXi &active_boundary_ids,
+								const std::string &bc_type,
+								const std::vector<std::shared_ptr<varform::DifferentiableVarForm>> &varforms,
+								std::string &reason)
+	{
+		for (auto &varform : varforms)
+		{
+			const json &args = varform->get_args();
+			for (const json &bc : utils::json_as_array(args["boundary_conditions"][bc_type]))
+			{
+				if (bc.is_string() || std::none_of(active_boundary_ids.begin(), active_boundary_ids.end(), [&](const int id) { return has_boundary_id(bc, id); }))
+					continue;
+
+				if (utils::is_param_valid(bc, "interpolation"))
+				{
+					for (const json &interpolation : utils::json_as_array(bc["interpolation"]))
+					{
+						if (interpolation["type"] != "none")
+						{
+							reason = fmt::format("\"interpolation\" of {} {} is not supported, give one value per time step", bc_type, bc["id"].dump());
+							return false;
+						}
+					}
+				}
+
+				const double t0 = args["time"]["t0"], dt = args["time"]["dt"];
+				const json times = bc.value("time_reference", json::array());
+				// "pressure_boundary" has one value, the other types have one per dimension.
+				const json values = bc_type == "pressure_boundary" ? json::array({bc["value"]}) : bc["value"];
+				for (const json &value : values)
+				{
+					if (value.is_array() && times.size() != value.size())
+					{
+						reason = fmt::format("The list of values of {} {} needs a \"time_reference\" with the same length", bc_type, bc["id"].dump());
+						return false;
+					}
+				}
+				for (int i = 0; i < times.size(); ++i)
+				{
+					if (std::abs(times[i].get<double>() - (t0 + i * dt)) > 1e-3 * dt)
+					{
+						reason = fmt::format("\"time_reference\" of {} {} must contain the initial time and the times of all steps", bc_type, bc["id"].dump());
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	bool time_step_values(const json &value, const int size, Eigen::VectorXd &values)
+	{
+		if (value.is_number())
+		{
+			values.setConstant(size, value.get<double>());
+			return true;
+		}
+		if (!value.is_array() || value.size() != size || !std::all_of(value.begin(), value.end(), [](const json &v) { return v.is_number(); }))
+			return false;
+		values = value;
 		return true;
 	}
 

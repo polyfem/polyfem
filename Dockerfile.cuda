@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.4
 
-# CUDA 12.x, cuDNN, Ubuntu 24.04, *devel* image (has nvcc, headers, etc.)
+# CUDA 13.0, cuDNN, Ubuntu 24.04, *devel* image (has nvcc, headers, etc.)
 FROM nvidia/cuda:13.0.2-cudnn-devel-ubuntu24.04
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -37,8 +37,9 @@ RUN --mount=type=cache,target=/root/.ccache \
     -DPOLYFEM_WITH_CCACHE=ON \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_FLAGS_DEBUGNOSYMBOLS="" \
-    -DIPC_TOOLKIT_WITH_CUDA=ON  \
-    -DPOLYSOLVE_WITH_CUSOLVER=ON
+    -DPOLYFEM_WITH_CUDA=ON \
+    -DPOLYSOLVE_WITH_CUSOLVER=ON \
+    -DCMAKE_CUDA_ARCHITECTURES=all-major
 
 # Build PolyFEM using ccache
 RUN --mount=type=cache,target=/root/.ccache \

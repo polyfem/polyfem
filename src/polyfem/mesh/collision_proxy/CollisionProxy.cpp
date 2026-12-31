@@ -108,8 +108,18 @@ namespace polyfem::mesh
 		Eigen::MatrixXi F_local;
 		if (tessellation == CollisionProxyTessellation::REGULAR)
 		{
-			// TODO: use max_edge_length to determine the tessellation
-			regular_grid_triangle_barycentric_coordinates(/*n=*/10, UV, F_local);
+			// Use the same grid for all faces, so that neighboring faces match
+			double longest_edge = 0;
+			for (const LocalBoundary &local_boundary : total_local_boundary)
+				for (int fi = 0; fi < local_boundary.size(); fi++)
+					longest_edge = std::max(
+						longest_edge,
+						mesh::max_edge_length(
+							extract_face_vertices(geom_bases[local_boundary.element_id()], local_boundary.local_primitive_id(fi)),
+							Eigen::RowVector3i(0, 1, 2)));
+
+			const int n_segments = std::max(1, int(std::ceil(longest_edge / max_edge_length)));
+			regular_grid_triangle_barycentric_coordinates(n_segments + 1, UV, F_local);
 		}
 
 		for (const LocalBoundary &local_boundary : total_local_boundary)
@@ -147,15 +157,15 @@ namespace polyfem::mesh
 
 				for (const basis::Basis &basis : elm.bases)
 				{
-					assert(basis.global().size() == 1);
-					const int basis_id = basis.global()[0].index;
-
 					const Eigen::MatrixXd basis_values = basis(UVW);
 
-					for (int i = 0; i < basis_values.size(); i++)
+					for (const basis::Local2Global &global : basis.global())
 					{
-						displacement_map_entries_tmp.emplace_back(
-							offset + i, basis_id, basis_values(i));
+						for (int i = 0; i < basis_values.size(); i++)
+						{
+							displacement_map_entries_tmp.emplace_back(
+								offset + i, global.index, global.val * basis_values(i));
+						}
 					}
 				}
 			}
@@ -312,9 +322,9 @@ namespace polyfem::mesh
 			// compute the displacement map entries
 			for (const basis::Basis &basis : bases[closest_element_id].bases)
 			{
-				assert(basis.global().size() == 1);
-				const int j = basis.global()[0].index;
-				displacement_map_entries.emplace_back(i, j, basis(vhat.transpose())(0));
+				const double basis_value = basis(vhat.transpose())(0);
+				for (const basis::Local2Global &global : basis.global())
+					displacement_map_entries.emplace_back(i, global.index, global.val * basis_value);
 			}
 		}
 	}

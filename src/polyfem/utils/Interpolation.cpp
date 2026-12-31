@@ -3,6 +3,8 @@
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
 
+#include <algorithm>
+
 namespace polyfem::utils
 {
 	NLOHMANN_JSON_SERIALIZE_ENUM(
@@ -63,11 +65,16 @@ namespace polyfem::utils
 			log_and_throw_error("PiecewiseInterpolation values must be an array");
 
 		points_ = params["points"].get<std::vector<double>>();
-		assert(std::is_sorted(points_.begin(), points_.end()));
 		values_ = params["values"].get<std::vector<double>>();
+		if (points_.empty() || points_.size() != values_.size())
+			log_and_throw_error("PiecewiseInterpolation needs one value for every point, but has {} points and {} values", points_.size(), values_.size());
+		if (!std::is_sorted(points_.begin(), points_.end()))
+			log_and_throw_error("PiecewiseInterpolation points must be in increasing order");
 
 		assert(params.contains("extend"));
 		extend_ = params["extend"];
+		if ((extend_ == Extend::REPEAT || extend_ == Extend::REPEAT_OFFSET) && points_.front() == points_.back())
+			log_and_throw_error("PiecewiseInterpolation needs at least two different points to repeat the values");
 	}
 
 	double PiecewiseInterpolation::eval(const double t) const
@@ -156,6 +163,8 @@ namespace polyfem::utils
 	void PiecewiseCubicInterpolation::init(const json &params)
 	{
 		PiecewiseInterpolation::init(params);
+		if (points_.size() < 2 || std::adjacent_find(points_.begin(), points_.end()) != points_.end())
+			log_and_throw_error("PiecewiseCubicInterpolation needs at least two points, all of them different");
 
 		// N+1 points ⟹ N cubic functions of the form fᵢ(x) = aᵢt³ + bᵢt² + cᵢt + dᵢ
 		//            ⟹ 4N unknowns

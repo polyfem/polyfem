@@ -1,5 +1,6 @@
 #include <polyfem/varforms/VarFormFactory.hpp>
 
+#include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/varforms/BilaplacianVarForm.hpp>
 #include <polyfem/varforms/FluidVarForm.hpp>
 #include <polyfem/varforms/IncompressibleElasticVarForm.hpp>
@@ -13,6 +14,8 @@
 #include <polyfem/varforms/diff/DifferentiableLinearElasticVarForm.hpp>
 #include <polyfem/varforms/diff/DifferentiableNonlinearElasticVarForm.hpp>
 #include <polyfem/varforms/diff/DifferentiableScalarVarForm.hpp>
+
+#include <polyfem/utils/Logger.hpp>
 
 namespace polyfem::varform
 {
@@ -88,6 +91,26 @@ namespace polyfem::varform
 					return false;
 			return true;
 		}
+
+		/// Transient options that only the nonlinear elastic forms have
+		bool needs_nonlinear_transient_form(const json &args)
+		{
+			if (!args.contains("time") || args["time"].is_null())
+				return false;
+			if (args.value("/time/quasistatic"_json_pointer, false)
+				|| has_non_empty_entries(args, "/solver/rayleigh_damping"_json_pointer))
+				return true;
+
+			// One viscosity is enough for damping. It can also be an expression, a file or a value with a unit.
+			const auto has_viscosity = [](const json &material, const std::string &name) {
+				return material.contains(name) && !(material[name].is_number() && material[name].get<double>() == 0);
+			};
+			if (args.contains("materials"))
+				for (const json &material : utils::json_as_array(args["materials"]))
+					if (has_viscosity(material, "phi") || has_viscosity(material, "psi"))
+						return true;
+			return false;
+		}
 	} // namespace
 
 	bool VarFormFactory::supports(
@@ -95,30 +118,34 @@ namespace polyfem::varform
 		const json &args,
 		const bool is_optimization)
 	{
+		return unsupported_reason(formulation, args, is_optimization).empty();
+	}
+
+	std::string VarFormFactory::unsupported_reason(
+		const std::string &formulation,
+		const json &args,
+		const bool is_optimization)
+	{
 		if (args.value("/space/remesh/enabled"_json_pointer, false))
-			return false;
+			return "space.remesh is not available";
 
 		const bool homogenization = args.contains("/constraints/macro_displacement_gradient"_json_pointer);
 		const bool has_contact = args.value("/contact/enabled"_json_pointer, false);
 		const bool has_periodic_constraints =
 			has_non_empty_entries(args, "/boundary_conditions/periodic"_json_pointer);
-		const bool periodic_contact = args.value("/contact/periodic"_json_pointer, false);
-		if (periodic_contact)
-		{
-			if (!homogenization)
-				return false;
-			if (!has_contact)
-				return false;
-			if (!has_periodic_constraints)
-				return false;
-		}
+		if (args.value("/contact/periodic"_json_pointer, false)
+			&& (!homogenization || !has_contact || !has_periodic_constraints))
+			return "contact.periodic needs contact.enabled, constraints.macro_displacement_gradient and boundary_conditions.periodic";
 
+		const bool has_time = args.contains("time") && !args["time"].is_null();
 		if (homogenization && !is_elastic_formulation(formulation))
-			return false;
-		if (homogenization && args.contains("time") && !args["time"].is_null())
+			return "constraints.macro_displacement_gradient needs an elastic material";
+		if (homogenization && has_time)
 		{
-			if (is_optimization || !args.value("/time/quasistatic"_json_pointer, false))
-				return false;
+			if (is_optimization)
+				return "constraints.macro_displacement_gradient cannot be used with time in an optimization";
+			if (!args.value("/time/quasistatic"_json_pointer, false))
+				return "constraints.macro_displacement_gradient with time needs time.quasistatic";
 		}
 
 		const bool has_file_constraints =
@@ -130,36 +157,69 @@ namespace polyfem::varform
 		const bool has_zero_mean_constraints =
 			(zero_mean.is_boolean() && zero_mean.get<bool>())
 			|| (zero_mean.is_array() && !zero_mean.empty());
-		const bool has_constraints =
-			has_file_constraints || has_periodic_constraints || has_zero_mean_constraints;
 
-		if (formulation == "ThermoElasticity")
-			return !is_optimization && !has_constraints;
-		if (formulation == "GrowthElasticity")
-			return !is_optimization && !has_constraints;
-		if (formulation == "Stokes")
-			return !is_optimization && !has_contact && !has_constraints;
-		if (formulation == "NavierStokes")
-			return !is_optimization && !has_contact && !has_constraints;
+		const std::string optimization = is_optimization ? "it cannot be used in an optimization" : "";
+		const std::string no_time = has_time ? "" : "it needs the time parameters";
+		const std::string contact = has_contact ? "contact is not supported" : "";
+		const std::string file_constraints = has_file_constraints ? "constraints.hard and constraints.soft are not supported" : "";
+		const std::string constraints = has_file_constraints        ? file_constraints
+										: has_periodic_constraints  ? "boundary_conditions.periodic is not supported"
+										: has_zero_mean_constraints ? "constraints.zero_mean is not supported"
+																	: "";
+		const auto first = [](const std::initializer_list<std::string> &reasons) {
+			for (const std::string &reason : reasons)
+				if (!reason.empty())
+					return reason;
+			return std::string();
+		};
+
+		if (formulation == "ThermoElasticity" || formulation == "GrowthElasticity")
+			return first({optimization, constraints});
+		if (formulation == "Stokes" || formulation == "NavierStokes"
+			|| formulation == "IncompressibleLinearElasticity" || formulation == "Bilaplacian")
+			return first({optimization, contact, constraints});
 		if (formulation == "NavierStokesFSI")
-			return !is_optimization
-				   && args.contains("time") && !args["time"].is_null()
-				   && (!has_contact || has_two_mesh_fsi_material(args)) && !has_constraints;
+			return first({optimization, no_time, has_two_mesh_fsi_material(args) ? "" : contact, constraints});
 		if (formulation == "OperatorSplitting")
-			return !is_optimization
-				   && args.contains("time") && !args["time"].is_null()
-				   && !has_contact && !has_constraints;
-		if (formulation == "IncompressibleLinearElasticity")
-			return !is_optimization && !has_contact && !has_constraints;
-		if (formulation == "Bilaplacian")
-			return !is_optimization && !has_contact && !has_constraints;
-
+			return first({optimization, no_time, contact, constraints});
 		if (is_scalar_formulation(formulation))
-		{
-			return !homogenization && !has_contact && !has_file_constraints;
-		}
+			return first({contact, file_constraints});
 
-		return is_elastic_formulation(formulation);
+		return is_elastic_formulation(formulation) ? "" : "the formulation is unknown";
+	}
+
+	void VarFormFactory::check_options(const std::string &formulation, json &args)
+	{
+		const bool operator_splitting = formulation == "OperatorSplitting";
+		const bool fsi = formulation == "NavierStokesFSI";
+		const bool several_fields = formulation == "ThermoElasticity" || formulation == "GrowthElasticity";
+
+		if ((operator_splitting || fsi) && args.value("/solver/advanced/lump_mass_matrix"_json_pointer, false))
+			logger().warn("solver.advanced.lump_mass_matrix has no effect on the fluid of {}.", formulation);
+
+		if (!args.contains("time") || args["time"].is_null())
+			return;
+
+		const bool has_inertia = several_fields || is_elastic_formulation(formulation) || (fsi && has_two_mesh_fsi_material(args));
+		if (!has_inertia && args.value("/time/quasistatic"_json_pointer, false))
+			logger().warn("time.quasistatic only removes the inertia of elastic problems, it is ignored for {}.", formulation);
+
+		if (!args["time"].contains("integrator"))
+			return;
+		if (args["time"]["integrator"].is_array() && !several_fields && !fsi)
+		{
+			const json integrators = args["time"]["integrator"];
+			if (integrators.size() != 1)
+				log_and_throw_error(
+					"time.integrator has {} entries, but {} uses a single time integrator.", integrators.size(), formulation);
+			args["time"]["integrator"] = integrators.front();
+		}
+		if (operator_splitting)
+		{
+			const json &integrator = args["time"]["integrator"];
+			if ((integrator.is_object() ? integrator["type"] : integrator) != "ImplicitEuler")
+				logger().warn("time.integrator is ignored, OperatorSplitting always uses a first order scheme.");
+		}
 	}
 
 	std::shared_ptr<VarForm> VarFormFactory::create(
@@ -222,7 +282,8 @@ namespace polyfem::varform
 			has_file_constraints || has_periodic_constraints || has_zero_mean_constraints;
 
 		if (is_linear_elastic_formulation(formulation)
-			&& !has_contact && !has_pressure && !has_constraints)
+			&& !has_contact && !has_pressure && !has_constraints
+			&& !needs_nonlinear_transient_form(args))
 		{
 			return is_optimization
 					   ? std::static_pointer_cast<VarForm>(std::make_shared<DifferentiableLinearElasticVarForm>(resources))
