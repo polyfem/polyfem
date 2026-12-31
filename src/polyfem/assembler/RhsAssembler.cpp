@@ -485,17 +485,16 @@ namespace polyfem
 			}
 		}
 
-		void RhsAssembler::set_bc(
-			const std::function<void(const Eigen::MatrixXi &, const Eigen::MatrixXd &, const Eigen::MatrixXd &, Eigen::MatrixXd &)> &df,
-			const std::function<void(const Eigen::MatrixXi &, const Eigen::MatrixXd &, const Eigen::MatrixXd &, const Eigen::MatrixXd &, Eigen::MatrixXd &)> &nf,
+		void RhsAssembler::set_dirichlet(
 			const std::vector<LocalBoundary> &local_boundary,
 			const std::vector<int> &bounday_nodes,
 			const QuadratureOrders &resolution,
-			const std::vector<LocalBoundary> &local_neumann_boundary,
-			const Eigen::MatrixXd &displacement,
-			const double t,
-			Eigen::MatrixXd &rhs) const
+			Eigen::MatrixXd &rhs,
+			const double t) const
 		{
+			const auto df = [&](const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, Eigen::MatrixXd &val) {
+				problem_.dirichlet_bc(mesh_, global_ids, uv, pts, t, val, fe_space_id_);
+			};
 			if (bc_method_ == "sample")
 				sample_bc(df, local_boundary, bounday_nodes, rhs);
 			else
@@ -523,7 +522,18 @@ namespace polyfem
 				}
 			}
 
-			// Neumann
+			if (obstacle_)
+				obstacle_->update_displacement(t, rhs);
+		}
+
+		void RhsAssembler::add_neumann(
+			const std::vector<int> &bounday_nodes,
+			const QuadratureOrders &resolution,
+			const std::vector<LocalBoundary> &local_neumann_boundary,
+			Eigen::MatrixXd &rhs,
+			const Eigen::MatrixXd &displacement,
+			const double t) const
+		{
 			// Only on the degrees of freedom without a Dirichlet condition
 			std::vector<bool> is_dirichlet(rhs.rows(), false);
 			for (const int node : bounday_nodes)
@@ -580,8 +590,7 @@ namespace polyfem
 						normals.row(n).normalize();
 					}
 
-					// problem_.neumann_bc(mesh_, global_primitive_ids, vals.val, t, rhs_fun);
-					nf(global_primitive_ids, uv, vals.val, normals, rhs_fun);
+					problem_.neumann_bc(mesh_, global_primitive_ids, uv, vals.val, normals, t, rhs_fun, fe_space_id_);
 
 					// UIState::ui_state().debug_data().add_points(vals.val, Eigen::RowVector3d(0,1,0));
 
@@ -643,17 +652,8 @@ namespace polyfem
 								  const Eigen::MatrixXd &displacement,
 								  const double t) const
 		{
-			set_bc(
-				[&](const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, Eigen::MatrixXd &val) {
-					problem_.dirichlet_bc(mesh_, global_ids, uv, pts, t, val, fe_space_id_);
-				},
-				[&](const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, const Eigen::MatrixXd &normals, Eigen::MatrixXd &val) {
-					problem_.neumann_bc(mesh_, global_ids, uv, pts, normals, t, val, fe_space_id_);
-				},
-				local_boundary, bounday_nodes, resolution, local_neumann_boundary, displacement, t, rhs);
-
-			if (obstacle_)
-				obstacle_->update_displacement(t, rhs);
+			set_dirichlet(local_boundary, bounday_nodes, resolution, rhs, t);
+			add_neumann(bounday_nodes, resolution, local_neumann_boundary, rhs, displacement, t);
 		}
 
 		void RhsAssembler::compute_energy_grad(const std::vector<LocalBoundary> &local_boundary,
@@ -665,7 +665,7 @@ namespace polyfem
 											   const double t,
 											   Eigen::MatrixXd &rhs) const
 		{
-			if (problem_.is_constant_in_time() || !is_rhs_time_dependent(density))
+			if (!is_rhs_time_dependent(density))
 			{
 				rhs = final_rhs;
 			}

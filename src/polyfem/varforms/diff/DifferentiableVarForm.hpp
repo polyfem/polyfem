@@ -69,6 +69,8 @@ namespace polyfem::varform
 		bool is_pressure_enabled() const;
 		bool has_constraints() const;
 		bool is_problem_linear() const;
+		/// Time of the solution of a step: static problems are solved at t = 1, static homogenization at t = 0.
+		double solution_time(const int step) const;
 
 		void build_stiffness_matrix(StiffnessMatrix &stiffness) const;
 		std::vector<int> primitive_to_node() const;

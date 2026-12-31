@@ -113,28 +113,25 @@ namespace polyfem::solver
 					utils::BoundarySampler::boundary_quadrature(lb, form.n_boundary_samples_, form.rhs_assembler_.mesh(), i, false, uv, points, normals, weights);
 					global_ids.setConstant(points.rows(), global_primitive_id);
 
+					const Eigen::MatrixXd reference_normals = normals;
+
 					vals.compute(e, form.rhs_assembler_.mesh().is_volume(), points, bases[e], gbases[e]);
 					gvals.compute(e, form.rhs_assembler_.mesh().is_volume(), points, gbases[e], gbases[e]);
+					utils::BoundarySampler::apply_surface_measure(lb, global_ids, normals, vals.jac_it, weights);
 
 					for (int n = 0; n < gvals.jac_it.size(); ++n)
 					{
 						Eigen::MatrixXd trafo = gvals.jac_it[n].inverse();
 
-						Eigen::MatrixXd deform_mat(dim, dim);
-						deform_mat.setZero();
 						if (actual_dim == dim && x.size() > 0)
 						{
 							for (const auto &b : vals.basis_values)
 								for (const auto &g : b.global)
 									for (int d = 0; d < dim; ++d)
-										deform_mat.row(d) += g.val * x(g.index * dim + d) * b.grad.row(n);
+										trafo.row(d) += g.val * x(g.index * dim + d) * b.grad.row(n);
 						}
 
-						trafo += deform_mat;
-						trafo = trafo.inverse();
-
-						Eigen::VectorXd displaced_normal = normals.row(n) * trafo;
-						normals.row(n) = displaced_normal / displaced_normal.norm();
+						normals.row(n) = (normals.row(n) * trafo.inverse()).normalized();
 					}
 
 					Eigen::MatrixXd neumann_val;
@@ -145,44 +142,16 @@ namespace polyfem::solver
 
 					const Eigen::VectorXi geom_nodes = gbases[e].local_nodes_for_primitive(global_primitive_id, form.rhs_assembler_.mesh());
 
-					if (geom_nodes.size() != dim)
+					if (geom_nodes.size() != (form.rhs_assembler_.mesh().is_volume() ? form.rhs_assembler_.mesh().n_face_vertices(global_primitive_id) : 2))
 						log_and_throw_error("Only linear geometry is supported in shape derivative!");
 
-					Eigen::VectorXd value = (p.array() * neumann_val.array()).rowwise().sum() * weights.array();
+					const Eigen::VectorXd value = (p.array() * neumann_val.array()).rowwise().sum() * weights.array();
 
-					for (long n = 0; n < geom_nodes.size(); ++n)
+					for (const assembler::AssemblyValues &v : gvals.basis_values)
 					{
-						const assembler::AssemblyValues &v = gvals.basis_values[geom_nodes(n)];
-
-						Eigen::MatrixXd velocity_div_mat;
-						{
-							if (form.rhs_assembler_.mesh().is_volume())
-							{
-								Eigen::MatrixXd V(3, 3);
-								V.row(0) = gbases[e].bases[geom_nodes(0)].global()[0].node;
-								V.row(1) = gbases[e].bases[geom_nodes(1)].global()[0].node;
-								V.row(2) = gbases[e].bases[geom_nodes(2)].global()[0].node;
-
-								velocity_div_mat = AdjointTools::face_velocity_divergence(V);
-							}
-							else
-							{
-								Eigen::MatrixXd V(2, 2);
-								V.row(0) = gbases[e].bases[geom_nodes(0)].global()[0].node;
-								V.row(1) = gbases[e].bases[geom_nodes(1)].global()[0].node;
-
-								velocity_div_mat = AdjointTools::edge_velocity_divergence(V);
-							}
-						}
-
-						// integrate j * div(gbases) over the whole boundary
-						for (int d = 0; d < dim; d++)
-						{
-							assert(v.global.size() == 1);
-							const int g_index = v.global[0].index * dim + d;
-
-							local_storage.vec(g_index) += value.sum() * velocity_div_mat(n, d);
-						}
+						assert(v.global.size() == 1);
+						for (int q = 0; q < value.size(); ++q)
+							local_storage.vec.block(v.global[0].index * dim, 0, dim, 1) += value(q) * AdjointTools::surface_divergence(v.grad_t_m.row(q), reference_normals.row(q) * gvals.jac_it[q]).transpose();
 					}
 				}
 			}

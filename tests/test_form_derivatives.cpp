@@ -510,6 +510,10 @@ TEST_CASE("cached body energy matches quadrature", "[form][body_form][energy]")
 			const double reference = data.rhs_assembler->compute_energy(x, previous,
 																		data.boundary.local_neumann_boundary, data.mass_assembler.density(), data.boundary_samples, t);
 			CHECK(std::abs(form.value(x) - reference) <= 1e-11 * std::max(1.0, std::abs(reference)));
+			// The energy is linear.
+			Eigen::VectorXd gradient;
+			form.first_derivative(x, gradient);
+			CHECK(std::abs(gradient.dot(x) - reference) <= 1e-11 * std::max(1.0, std::abs(reference)));
 		}
 	}
 }

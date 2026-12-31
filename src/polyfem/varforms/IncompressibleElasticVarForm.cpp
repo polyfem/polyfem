@@ -374,10 +374,12 @@ namespace polyfem::varform
 	{
 		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
 		logger().info("{}...", solver->name());
-		rhs_assembler_->set_bc(boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(), boundary_.local_neumann_boundary, rhs_);
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
+		rhs_assembler_->set_bc(boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(), boundary_.local_neumann_boundary, rhs);
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
-		Eigen::VectorXd b = rhs_;
+		build_stiffness_mat(A, /*t=*/1);
+		Eigen::VectorXd b = rhs;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
 	}
 

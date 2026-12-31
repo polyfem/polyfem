@@ -7,6 +7,7 @@
 #include <polyfem/quadrature/PyramidQuadrature.hpp>
 #include <polyfem/quadrature/PolygonQuadrature.hpp>
 #include <polyfem/quadrature/PolyhedronQuadrature.hpp>
+#include <polyfem/utils/RefElementSampler.hpp>
 #include <polyfem/varforms/VarForm.hpp>
 
 #include "VarFormTestAccess.hpp"
@@ -28,6 +29,7 @@ const double pi = 3.14159265358979323846264338327950288419717;
 
 namespace
 {
+
 	// double p01_exact() {
 	// 	return pi * pi / 6.0;
 	// }
@@ -317,6 +319,31 @@ TEST_CASE("Polygon quadrature is exact", "[quadrature]")
 	// int x^2 y over the rectangle and the triangle above it
 	const double expected = 4. / 3 + 23. / 15;
 	CHECK((quadr.weights.array() * quadr.points.col(0).array().square() * quadr.points.col(1).array()).sum() == Catch::Approx(expected));
+}
+
+TEST_CASE("The sampling of a polygon does not depend on its size and position", "[quadrature]")
+{
+	Eigen::MatrixXd polygon(5, 2);
+	polygon << 0, 0, 2, 0, 2, 1, 1, 2, 0, 1;
+	const double relative_area = 0.02;
+	utils::RefElementSampler sampler;
+	sampler.init(/*is_volume=*/false, /*n_elements=*/1, relative_area);
+	const auto sample = [&](const double scale, const Eigen::RowVector2d &translation) {
+		Eigen::MatrixXd points;
+		Eigen::MatrixXi faces, edges;
+		sampler.sample_polygon((scale * polygon).rowwise() + translation, points, faces, edges);
+		return faces.rows();
+	};
+	const int n_faces = sample(1, {0, 0});
+	// At least one triangle for each part of the area, like for the other elements.
+	CHECK(n_faces >= 5);
+	CHECK(n_faces <= 10 / relative_area);
+	for (const double scale : {1e-6, 1e-3, 10.})
+	{
+		CAPTURE(scale);
+		CHECK(std::abs(sample(scale, {0, 0}) - n_faces) <= 0.1 * n_faces);
+		CHECK(std::abs(sample(scale, {5 * scale, -3 * scale}) - n_faces) <= 0.1 * n_faces);
+	}
 }
 
 TEST_CASE("Polyhedron quadrature uses the order", "[quadrature]")

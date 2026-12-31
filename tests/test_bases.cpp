@@ -2360,20 +2360,82 @@ TEST_CASE("Hybrid Lagrange bases of one order are continuous", "[bases][lagrange
 	Eigen::MatrixXd vertices(12, 3);
 	vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
 		1.7, 0.5, 0, 1.7, 0.5, 1, 0.5, 0.5, 1.7, 1.4, 0.4, 1.8;
-	// (Mesh3D connects a hex to other types of cells only if its top is listed first)
-	const std::vector<std::vector<int>> cells = {{4, 5, 6, 7, 0, 1, 2, 3}, {1, 8, 2, 5, 9, 6}, {4, 5, 6, 7, 10}, {5, 6, 10, 11}, {5, 9, 6, 11}};
+	std::vector<std::vector<int>> cells = {{0, 1, 2, 3, 4, 5, 6, 7}, {1, 8, 2, 5, 9, 6}, {4, 5, 6, 7, 10}, {5, 6, 10, 11}, {5, 9, 6, 11}};
 	const auto rotations = hex_rotations();
 
 	const int order = GENERATE(1, 2, 3);
-	CAPTURE(order);
+	const bool top_first = GENERATE(false, true); // both orientations of the hex are accepted
+	const bool hex_last = GENERATE(false, true);
+	CAPTURE(order, top_first, hex_last);
+	const std::vector<int> hex = top_first ? std::vector<int>{4, 5, 6, 7, 0, 1, 2, 3} : cells[0];
+	if (hex_last)
+		std::reverse(cells.begin(), cells.end());
 	for (int i = 0; i < rotations.size(); ++i)
 	{
 		std::vector<std::vector<int>> rotated = cells;
-		rotated[0] = permuted(cells[0], rotations[i]);
+		rotated[hex_last ? 4 : 0] = permuted(hex, rotations[i]);
 		const LagrangeSpace space = lagrange_space(vertices, rotated, order, order);
 		REQUIRE(space.mesh->n_faces() == 19);
+		int n_boundary_faces = 0;
+		for (const LocalBoundary &lb : space.local_boundary)
+			n_boundary_faces += lb.size();
+		CHECK(n_boundary_faces == 14);
 		CHECK(largest_jump(space) < 1e-11);
 		CHECK(interpolation_error(space, order) < 1e-11);
+	}
+}
+
+TEST_CASE("Pyramid Lagrange bases are continuous for all orders and orientations", "[bases][lagrange3d]")
+{
+	// The common face is the base, or the triangle 1, 2, 4 with the apex of the second pyramid at any of its vertices.
+	Eigen::MatrixXd vertices(12, 3);
+	vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0.5, 0.5, 1,
+		2, 0, 0.2, 2, 1, 0.2, 1.5, 0.7, 1.6, 2, 1.2, 0.6, 2, -0.2, 0.6, 1.5, 0.3, 1.6, 0.4, 0.6, -1;
+	const std::vector<int> first = {0, 1, 2, 3, 4};
+	const std::vector<std::vector<int>> neighbors = {{0, 3, 2, 1, 11}, {1, 5, 6, 2, 4}, {2, 8, 7, 4, 1}, {4, 10, 9, 1, 2}};
+	const std::vector<std::vector<int>> rotations = {{0, 1, 2, 3, 4}, {1, 2, 3, 0, 4}, {2, 3, 0, 1, 4}, {3, 0, 1, 2, 4}};
+
+	const int order = GENERATE(1, 2, 3, 4);
+	CAPTURE(order);
+	const auto n_nodes = [](const int p) { return (p + 1) * (p + 2) * (2 * p + 3) / 6; };
+	for (const auto &second : neighbors)
+		for (const auto &r0 : rotations)
+			for (const auto &r1 : rotations)
+			{
+				// Only the used vertices.
+				std::vector<std::vector<int>> cells = {permuted(first, r0), permuted(second, r1)};
+				std::map<int, int> index;
+				for (auto &cell : cells)
+					for (int &v : cell)
+						v = index.emplace(v, int(index.size())).first->second;
+				Eigen::MatrixXd used(index.size(), 3);
+				for (const auto &[old_index, new_index] : index)
+					used.row(new_index) = vertices.row(old_index);
+
+				const LagrangeSpace space = lagrange_space(used, cells, order, order);
+				REQUIRE(space.mesh->n_faces() == 9);
+				const int n_common_nodes = second[4] == 11 ? (order + 1) * (order + 1) : (order + 1) * (order + 2) / 2;
+				REQUIRE(space.n_bases == 2 * n_nodes(order) - n_common_nodes);
+				CHECK(largest_jump(space) < 1e-10);
+				CHECK(interpolation_error(space, order) < 1e-10);
+				CHECK(count_wrong_face_nodes(space) == 0);
+			}
+}
+
+TEST_CASE("Triangles of all orders can be built", "[bases][lagrange2d]")
+{
+	Eigen::MatrixXd vertices(4, 2);
+	vertices << 0, 0, 1, 0.1, 1.1, 1, 0, 1.2;
+	const bool bernstein = GENERATE(false, true);
+	for (int order = 1; order <= (bernstein ? 4 : 7); ++order)
+	{
+		CAPTURE(bernstein, order);
+		const Eigen::VectorXi orders = Eigen::VectorXi::Constant(2, order);
+		const LagrangeSpace space = lagrange_space(vertices, {{0, 1, 2}, {2, 3, 0}}, orders, orders, bernstein);
+		CHECK(space.n_bases == (order + 1) * (order + 1));
+		CHECK(largest_jump(space) < 1e-9);
+		if (!bernstein)
+			CHECK(interpolation_error(space, order) < 1e-9);
 	}
 }
 

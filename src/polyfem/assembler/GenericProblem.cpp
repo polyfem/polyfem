@@ -193,8 +193,10 @@ namespace polyfem
 		} // namespace
 
 		NodalValues::NodalValues(const Eigen::MatrixXd &table)
-			: table_(table)
+			: table_(table), input_nodes_(table.rows())
 		{
+			for (int i = 0; i < table_.rows(); ++i)
+				input_nodes_(i) = table_(i, 0);
 			update_lookup();
 		}
 
@@ -215,7 +217,7 @@ namespace polyfem
 		{
 			for (int i = 0; i < table_.rows(); ++i)
 			{
-				const int node = table_(i, 0);
+				const int node = input_nodes_(i);
 				if (node < 0 || node >= in_node_to_node.size())
 					log_and_throw_error("The node {} in a file with nodal values is not in the mesh with {} nodes.", node, in_node_to_node.size());
 				table_(i, 0) = in_node_to_node[node];
@@ -775,17 +777,10 @@ namespace polyfem
 
 		void GenericTensorProblem::update_nodes(const Eigen::VectorXi &in_node_to_node)
 		{
-			if (updated_dirichlet_node_ordering_)
-			{
-				if (!nodal_dirichlet_mat_.empty() || !nodal_neumann_mat_.empty())
-					logger().debug("Skipping updating in nodes to nodes in problem, already done once...");
-				return;
-			}
 			for (auto &n_dirichlet : nodal_dirichlet_mat_)
 				n_dirichlet.update_nodes(in_node_to_node);
 			for (auto &n_neumann : nodal_neumann_mat_)
 				n_neumann.update_nodes(in_node_to_node);
-			updated_dirichlet_node_ordering_ = true;
 		}
 
 		void GenericTensorProblem::set_parameters(const json &params, const io::ResourceIO &resources)
@@ -1312,7 +1307,6 @@ namespace polyfem
 			for (int i = 0; i < exact_grad_.size(); ++i)
 				exact_grad_[i].clear();
 			is_all_ = false;
-			updated_dirichlet_node_ordering_ = false;
 		}
 
 		GenericScalarProblem::GenericScalarProblem(const std::string &name)
@@ -1725,13 +1719,10 @@ namespace polyfem
 
 		void GenericScalarProblem::update_nodes(const Eigen::VectorXi &in_node_to_node)
 		{
-			if (updated_dirichlet_node_ordering_)
-				return;
 			for (auto &n_dirichlet : nodal_dirichlet_mat_)
 				n_dirichlet.update_nodes(in_node_to_node);
 			for (auto &n_neumann : nodal_neumann_mat_)
 				n_neumann.update_nodes(in_node_to_node);
-			updated_dirichlet_node_ordering_ = true;
 		}
 
 		void GenericScalarProblem::set_parameters(const json &params, const io::ResourceIO &resources)
@@ -1969,7 +1960,6 @@ namespace polyfem
 			has_exact_ = false;
 			has_exact_grad_ = false;
 			is_time_dept_ = false;
-			updated_dirichlet_node_ordering_ = false;
 		}
 	} // namespace assembler
 } // namespace polyfem

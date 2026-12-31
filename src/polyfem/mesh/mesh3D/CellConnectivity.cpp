@@ -76,28 +76,25 @@ namespace polyfem::mesh
 			return -1;
 		}
 
-		/// Whether facet f1 of c1 and facet f2 of c2 have the same vertices in opposite orientation.
+		/// Whether facet f1 of c1 and facet f2 of c2 have the same vertices in the same or in the opposite cyclic order.
+		/// Neighbors do not always have opposite orientations: the vertices of a hex can be listed in both.
 		bool facets_match(const StandardCell &c1, int f1, const StandardCell &c2, int f2)
 		{
 			const int nbv = c1.n_facet_vertices(f1);
 			if (c2.n_facet_vertices(f2) != nbv)
 				return false;
-			for (int offset = 0; offset < nbv; ++offset)
+			int offset = 0;
+			while (offset < nbv && c2.facet_vertex(f2, offset) != c1.facet_vertex(f1, 0))
+				++offset;
+			if (offset == nbv)
+				return false;
+			bool same = true, opposite = true;
+			for (int v = 1; v < nbv; ++v)
 			{
-				bool match = true;
-				for (int v1 = 0; v1 < nbv; ++v1)
-				{
-					const int v2 = (nbv - v1 + offset) % nbv;
-					if (c1.facet_vertex(f1, v1) != c2.facet_vertex(f2, v2))
-					{
-						match = false;
-						break;
-					}
-				}
-				if (match)
-					return true;
+				same = same && c1.facet_vertex(f1, v) == c2.facet_vertex(f2, (offset + v) % nbv);
+				opposite = opposite && c1.facet_vertex(f1, v) == c2.facet_vertex(f2, (offset + nbv - v) % nbv);
 			}
-			return false;
+			return same || opposite;
 		}
 
 		/// Local facet of c1 glued to facet f2 of c2, or -1.
@@ -121,20 +118,18 @@ namespace polyfem::mesh
 			return -1;
 		}
 
-		/// Whether triangular facet lf1 of c1 covers half of quad facet lf2 of c2 (opposite orientation).
+		/// Whether triangular facet lf1 of c1 covers half of quad facet lf2 of c2: all its vertices are vertices of the quad.
 		bool triangular_facet_matches_quad_facet(const StandardCell &c1, int lf1, const StandardCell &c2, int lf2)
 		{
-			const int v1 = c1.facet_vertex(lf1, 0);
-			const int v2 = c1.facet_vertex(lf1, 1);
-			const int v3 = c1.facet_vertex(lf1, 2);
-			const int w1 = c2.facet_vertex(lf2, 0);
-			const int w2 = c2.facet_vertex(lf2, 1);
-			const int w3 = c2.facet_vertex(lf2, 2);
-			const int w4 = c2.facet_vertex(lf2, 3);
-			return triangles_equal(v1, v2, v3, w4, w3, w2)
-				   || triangles_equal(v1, v2, v3, w3, w2, w1)
-				   || triangles_equal(v1, v2, v3, w2, w1, w4)
-				   || triangles_equal(v1, v2, v3, w1, w4, w3);
+			for (int lv1 = 0; lv1 < 3; ++lv1)
+			{
+				bool found = false;
+				for (int lv2 = 0; lv2 < 4; ++lv2)
+					found = found || c1.facet_vertex(lf1, lv1) == c2.facet_vertex(lf2, lv2);
+				if (!found)
+					return false;
+			}
+			return true;
 		}
 
 		void connect_tets(const std::vector<StandardCell> &cells, const int n_vertices, std::vector<std::array<int, 6>> &adjacent)
@@ -243,6 +238,8 @@ namespace polyfem::mesh
 				const int v1 = cells[c1].facet_vertex(lf1, 0);
 				for (int c2 = v2cell[v1]; c2 != -1; c2 = next_cell(c2, v1))
 				{
+					if (c2 == c1)
+						continue;
 					const int lf2 = find_cell_facet(cells[c2], cells[c1], lf1);
 					if (lf2 != -1)
 					{

@@ -358,7 +358,7 @@ namespace polyfem::solver
 	void ComplianceForm::compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
 		const double dt = varform_->get_problem().is_time_dependent() ? varform_->get_args()["time"]["dt"].get<double>() : 0;
-		const double t = varform_->get_problem().is_time_dependent() ? dt * time_step + varform_->get_args()["time"]["t0"].get<double>() : 0;
+		const double t = varform_->solution_time(time_step);
 
 		SpatialIntegralForm::compute_partial_gradient_step(time_step, x, gradv);
 		gradv += weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::LameParameter, *varform_, x, [this, t, dt, time_step, &x]() {

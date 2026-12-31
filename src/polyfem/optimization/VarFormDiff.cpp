@@ -159,18 +159,47 @@ namespace polyfem
 		{
 		public:
 			explicit AdjointSolver(const varform::DifferentiableVarForm &varform)
-				: solver_(polysolve::linear::Solver::create(varform.get_args()["solver"]["adjoint_linear"], adjoint_logger()))
+				: params_(varform.get_args()["solver"]["adjoint_linear"]), solver_(make_solver(params_))
 			{
 			}
 
 			/// Solve A x = b with the values of b at the fixed rows.
+			/// The tangent of a pressure without a potential is not symmetric. Solvers that need a symmetric matrix
+			/// return a wrong solution of such a system without an error, then an LU factorization is used from there on.
 			void solve(StiffnessMatrix &A, Eigen::VectorXd &b, const std::vector<int> &fixed_rows, Eigen::VectorXd &x)
 			{
-				dirichlet_solve(solver_, A, b, fixed_rows, x, A.rows(), "", false, false, false);
+				dirichlet_solve(*solver_, A, b, fixed_rows, x, A.rows(), "", false, false, false);
+
+				// A and b contain the system with the fixed rows
+				if (uses_lu_ || (A * x - b).norm() <= 1e-6 * b.norm())
+					return;
+				const StiffnessMatrix A_transpose = A.transpose();
+				if ((A - A_transpose).norm() <= 1e-10 * A.norm())
+					return;
+
+				json lu_params = params_;
+				lu_params["solver"] = {"Eigen::PardisoLU", "Eigen::UmfPackLU", "Eigen::SparseLU"};
+				polysolve::linear::Solver::select_valid_solver(lu_params, adjoint_logger());
+				adjoint_logger().warn(
+					"The linear solver {} does not solve the adjoint system, its matrix is not symmetric. Using {}; select another solver with /solver/adjoint_linear.",
+					params_["solver"].dump(), lu_params["solver"].dump());
+
+				solver_ = make_solver(lu_params);
+				uses_lu_ = true;
+				solver_->analyze_pattern(A, A.rows());
+				solver_->factorize(A);
+				solver_->solve(b, x);
 			}
 
 		private:
-			solver::CachedLinearSolver solver_;
+			static std::unique_ptr<polysolve::linear::Solver> make_solver(const json &params)
+			{
+				return std::make_unique<solver::CachedLinearSolver>(polysolve::linear::Solver::create(params, adjoint_logger()));
+			}
+
+			const json params_;
+			std::unique_ptr<polysolve::linear::Solver> solver_;
+			bool uses_lu_ = false;
 		};
 
 		Eigen::MatrixXd solve_static_adjoint(const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache, const Eigen::MatrixXd &adjoint_rhs)
@@ -270,6 +299,13 @@ namespace polyfem
 
 					sum_alpha_p = adjoints.middleCols(i + 1, num) * bdf_coeffs;
 					sum_alpha_nu = adjoints.middleCols(cols_per_adjoint + i + 1, num) * bdf_coeffs;
+				}
+
+				if (i == 0)
+				{
+					// The prescribed values of the later steps do not depend on the initial values.
+					sum_alpha_p(varform.boundary_state().boundary_nodes, Eigen::all).setZero();
+					sum_alpha_nu(varform.boundary_state().boundary_nodes, Eigen::all).setZero();
 				}
 
 				Eigen::VectorXd rhs_ = -reduced_mass.transpose() * sum_alpha_nu - adjoint_rhs.col(i);

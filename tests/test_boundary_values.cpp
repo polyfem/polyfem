@@ -22,6 +22,8 @@ namespace
 	const json NAVIER_STOKES = {{"type", "NavierStokes"}, {"viscosity", 1}, {"velocity_space_id", 0}, {"pressure_space_id", 1}};
 	const json BILAPLACIAN = {{"type", "Bilaplacian"}, {"solution_space_id", 0}, {"auxiliary_space_id", 1}};
 	const json NEO_HOOKEAN = {{"type", "NeoHookean"}, {"E", 1000}, {"nu", 0.3}, {"rho", 1}};
+	const json LINEAR_ELASTICITY = {{"type", "LinearElasticity"}, {"E", 100}, {"nu", 0.3}, {"rho", 2}};
+	const json INCOMPRESSIBLE = {{"type", "IncompressibleLinearElasticity"}, {"E", 100}, {"nu", 0.45}, {"rho", 2}, {"displacement_space_id", 0}, {"pressure_space_id", 1}};
 
 	/// Orders for the velocity and the pressure.
 	const json TAYLOR_HOOD = json::array({json{{"fe_space", 0}, {"order", 2}}, json{{"fe_space", 1}, {"order", 1}}});
@@ -222,16 +224,16 @@ TEST_CASE("a flux on the side of a scalar problem", "[boundary_values]")
 
 TEST_CASE("repeated static solves use the same loads", "[boundary_values]")
 {
-	const std::string type = GENERATE("Laplacian", "Stokes", "Bilaplacian");
+	const json material = GENERATE(LAPLACIAN, STOKES, BILAPLACIAN, LINEAR_ELASTICITY, INCOMPRESSIBLE);
+	const std::string type = material["type"];
 	CAPTURE(type);
-	const bool stokes = type == "Stokes";
-	const json value = stokes ? json({1, 2}) : json(1);
-	const json zero = stokes ? json({0, 0}) : json(0);
+	const bool scalar = type == "Laplacian" || type == "Bilaplacian";
+	const json value = scalar ? json(1) : json({1, 2});
+	const json zero = scalar ? json(0) : json({0, 0});
 
 	TempDirectory dir;
-	json args = small_scene(dir.write("square.msh", grid_mesh(Cell::Triangle, 2)), stokes ? STOKES : type == "Laplacian" ? LAPLACIAN
-																														 : BILAPLACIAN);
-	if (stokes)
+	json args = small_scene(dir.write("square.msh", grid_mesh(Cell::Triangle, 2)), material);
+	if (type == "Stokes" || type == "IncompressibleLinearElasticity")
 		args["space"]["discr_order"] = TAYLOR_HOOD;
 	args["geometry"]["point_selection"] = json::array({json{{"id", 9}, {"box", {{0.9, 0.9}, {1.1, 1.1}}}, {"relative", false}}});
 	args["boundary_conditions"] = {
@@ -247,6 +249,234 @@ TEST_CASE("repeated static solves use the same loads", "[boundary_values]")
 		first.state->solve(repeated);
 		CHECK(relative_difference(repeated, first.solution) < 1e-10);
 	}
+}
+
+TEST_CASE("a step of linear elasticity applies every load once", "[boundary_values]")
+{
+	const bool nodal = GENERATE(false, true);
+	const bool surface = GENERATE(false, true);
+	const double dt = GENERATE(0.1, 0.01);
+	if (!nodal && !surface)
+		return;
+	CAPTURE(nodal, surface, dt);
+
+	const Eigen::Vector2d traction(3, 1), nodal_force(-1, 2);
+	const int n = 2;
+	TempDirectory dir;
+	json args = small_scene(dir.write("square.msh", grid_mesh(Cell::Triangle, n)), LINEAR_ELASTICITY);
+	args["geometry"]["point_selection"] = json::array({json{{"id", 9}, {"box", {{0.9, 0.9}, {1.1, 1.1}}}, {"relative", false}}});
+	args["boundary_conditions"]["dirichlet_boundary"] = {{{"id", 1}, {"value", {0.02, -0.01}}}};
+	if (surface)
+		args["boundary_conditions"]["neumann_boundary"] = {{{"id", 3}, {"value", {traction(0), traction(1)}}}};
+	if (nodal)
+		args["boundary_conditions"]["nodal_neumann_boundary"] = {{{"id", 9}, {"value", {nodal_force(0), nodal_force(1)}}}};
+	args["time"] = {{"tend", dt}, {"dt", dt}};
+	const auto result = run_scene(args);
+	const auto &form = *result.state->variational_formulation;
+
+	// Implicit Euler from rest: (M + dt^2 K) u = dt^2 f at the free nodes.
+	StiffnessMatrix K;
+	REQUIRE(VarFormTestAccess::build_stiffness_mat(*result.state->variational_formulation, K));
+	const Eigen::VectorXd u = result.solution;
+	Eigen::VectorXd residual = VarFormTestAccess::mass_matrix(form) * u / (dt * dt) + K * u;
+	Eigen::VectorXd load = Eigen::VectorXd::Zero(u.size());
+	std::vector<bool> visited(u.size(), false);
+	for (const basis::ElementBases &element : *VarFormTestAccess::debug_data(form).bases)
+		for (const basis::Basis &basis : element.bases)
+		{
+			const auto &g = basis.global()[0];
+			if (visited[g.index * 2])
+				continue;
+			visited[g.index * 2] = true;
+			const bool corner = g.node(1) < 1e-10 || g.node(1) > 1 - 1e-10;
+			if (surface && g.node(0) > 1 - 1e-10)
+				load.segment<2>(g.index * 2) += traction / n * (corner ? 0.5 : 1);
+			if (nodal && g.node(0) > 1 - 1e-10 && g.node(1) > 1 - 1e-10)
+				load.segment<2>(g.index * 2) += nodal_force;
+			if (g.node(0) < 1e-10)
+			{
+				CHECK((u.segment<2>(g.index * 2) - Eigen::Vector2d(0.02, -0.01)).norm() < 1e-14);
+				residual.segment<2>(g.index * 2).setZero();
+			}
+		}
+	CHECK((residual - load).norm() < 1e-9 * load.norm());
+}
+
+TEST_CASE("a static solve uses the material at the time of the loads", "[boundary_values]")
+{
+	json material = GENERATE(LINEAR_ELASTICITY, INCOMPRESSIBLE);
+	CAPTURE(material["type"]);
+	TempDirectory dir;
+	const auto solve = [&](const json &E, const json &rhs) {
+		material["E"] = E;
+		json args = small_scene(dir.write("square.msh", grid_mesh(Cell::Triangle, 2)), material);
+		if (material["type"] == "IncompressibleLinearElasticity")
+			args["space"]["discr_order"] = TAYLOR_HOOD;
+		args["boundary_conditions"] = {{"rhs", {0, rhs}}, {"dirichlet_boundary", {{{"id", 1}, {"value", {0, 0}}}}}};
+		return run_scene(args).solution;
+	};
+	// Static problems are solved at t = 1.
+	CHECK(relative_difference(solve("10*(1+2*t)", "4*t"), solve(30, 4)) < 1e-10);
+}
+
+TEST_CASE("the loads of a static form have the gradient of their energy at every time", "[boundary_values]")
+{
+	TempDirectory dir;
+	const std::string load = GENERATE("rhs", "density", "surface");
+	CAPTURE(load);
+	json material = LINEAR_ELASTICITY;
+	if (load == "density")
+		material["rho"] = "1+x+3*t";
+	json args = small_scene(dir.write("square.msh", grid_mesh(Cell::Triangle, 2)), material);
+	args["boundary_conditions"]["dirichlet_boundary"] = {{{"id", 1}, {"value", {0, 0}}}};
+	args["boundary_conditions"]["rhs"] = {load == "rhs" ? json("1+2*t") : json(1), load == "rhs" ? json("x-t") : json(0)};
+	if (load == "surface")
+		args["boundary_conditions"]["neumann_boundary"] = {{{"id", 3}, {"value", {"t", "y+t^2"}}}};
+	ElasticFixture fixture(args);
+	const auto data = fixture.data();
+	solver::BodyForm form(
+		data.rhs.size(), 0, data.boundary.boundary_nodes, data.boundary.local_boundary, data.boundary.local_neumann_boundary,
+		data.boundary_samples, data.rhs, *data.rhs_assembler, data.mass_assembler.density(), false, /*is_time_dependent=*/false);
+
+	const Eigen::VectorXd x = Eigen::VectorXd::LinSpaced(data.rhs.size(), -1, 2).array().sin();
+	const auto check = [&](const double t) {
+		CAPTURE(t);
+		Eigen::VectorXd gradient;
+		form.first_derivative(x, gradient);
+		const double energy = data.rhs_assembler->compute_energy(x, Eigen::MatrixXd(), data.boundary.local_neumann_boundary, data.mass_assembler.density(), data.boundary_samples, t);
+		REQUIRE(std::abs(energy) > 1e-3);
+		// The energy is linear.
+		CHECK(form.value(x) == Catch::Approx(energy).epsilon(1e-10));
+		CHECK(gradient.dot(x) == Catch::Approx(energy).epsilon(1e-10));
+	};
+	check(1); // the time of a static solve
+	for (const double t : {0., 0.5, 1.})
+	{
+		form.update_quantities(t, x);
+		check(t);
+	}
+}
+
+TEST_CASE("nodal values in a file follow the order of the input vertices of every mesh", "[boundary_values]")
+{
+	const bool scalar = GENERATE(true, false);
+	CAPTURE(scalar);
+	const auto exact = [](const Eigen::RowVectorXd &p) { return Eigen::Vector2d(p(0) + 2 * p(1), 3 - p(1)); };
+
+	// The values of the boundary vertices.
+	const GridMesh grid = grid_mesh(Cell::Triangle, 3);
+	TempDirectory dir;
+	const std::string values = (dir.path() / "values.txt").string();
+	{
+		std::ofstream file(values);
+		file << std::setprecision(17);
+		for (int i = 0; i < grid.vertices.size(); ++i)
+		{
+			const Eigen::Vector3d &v = grid.vertices[i];
+			if (std::min({v.x(), v.y(), 1 - v.x(), 1 - v.y()}) > 1e-10)
+				continue;
+			file << i << " " << exact(v.transpose())(0);
+			if (!scalar)
+				file << " " << exact(v.transpose())(1);
+			file << "\n";
+		}
+	}
+	json args = small_scene("unused.msh", scalar ? LAPLACIAN : LINEAR_ELASTICITY);
+	args["boundary_conditions"]["dirichlet_boundary"] = json::array({values});
+	State state;
+	state.init(args, true);
+
+	Eigen::MatrixXd vertices(grid.vertices.size(), 2);
+	for (int i = 0; i < vertices.rows(); ++i)
+		vertices.row(i) = grid.vertices[i].head<2>();
+	for (const bool reverse : {false, true, false})
+	{
+		CAPTURE(reverse);
+		// The same mesh; the nodes are numbered in the order of the elements.
+		Eigen::MatrixXi cells(grid.cells.size(), 3);
+		for (int i = 0; i < cells.rows(); ++i)
+			cells.row(reverse ? cells.rows() - 1 - i : i) = Eigen::RowVector3i::Map(grid.cells[i].data());
+		state.set_mesh(vertices, cells);
+		Eigen::MatrixXd solution;
+		state.solve(solution);
+
+		const int dim = scalar ? 1 : 2;
+		double error = 0;
+		for (const basis::ElementBases &element : *VarFormTestAccess::debug_data(*state.variational_formulation).bases)
+			for (const basis::Basis &basis : element.bases)
+			{
+				const auto &g = basis.global()[0];
+				error = std::max(error, (solution.block(g.index * dim, 0, dim, 1) - exact(g.node).head(dim)).norm());
+			}
+		CHECK(error < 1e-10);
+	}
+}
+
+TEST_CASE("patch test with a hexahedron next to another type of cell", "[boundary_values]")
+{
+	const std::string neighbor = GENERATE("prism", "pyramid", "tets");
+	const int order = GENERATE(1, 2);
+	CAPTURE(neighbor, order);
+
+	// The neighbor is on the side x = 1.
+	std::vector<Eigen::Vector3d> vertices = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+	std::vector<std::pair<int, std::vector<int>>> cells = {{5, {0, 1, 2, 3, 4, 5, 6, 7}}}; // Gmsh type and vertices
+	if (neighbor == "prism")
+	{
+		vertices.insert(vertices.end(), {{1.7, 0.5, 0}, {1.7, 0.5, 1}});
+		cells.push_back({6, {1, 8, 2, 5, 9, 6}});
+	}
+	else
+	{
+		vertices.emplace_back(1.7, 0.4, 0.5);
+		if (neighbor == "pyramid")
+			cells.push_back({7, {1, 2, 6, 5, 8}});
+		else
+		{
+			cells.push_back({4, {1, 2, 6, 8}});
+			cells.push_back({4, {1, 6, 5, 8}});
+		}
+	}
+
+	TempDirectory dir;
+	const std::string path = (dir.path() / "hybrid.msh").string();
+	{
+		std::ofstream file(path);
+		file << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n"
+			 << vertices.size() << "\n";
+		for (size_t i = 0; i < vertices.size(); ++i)
+			file << i + 1 << " " << vertices[i].transpose() << "\n";
+		file << "$EndNodes\n$Elements\n"
+			 << cells.size() << "\n";
+		for (size_t i = 0; i < cells.size(); ++i)
+		{
+			file << i + 1 << " " << cells[i].first << " 2 1 1";
+			for (const int v : cells[i].second)
+				file << " " << v + 1;
+			file << "\n";
+		}
+		file << "$EndElements\n";
+	}
+
+	// u = x: given on the left side and on the outer sides of the neighbor, no flux on the other sides of the hexahedron.
+	json args = small_scene(path, LAPLACIAN);
+	args["space"]["discr_order"] = order;
+	if (neighbor == "prism")
+		args["space"]["discr_orderq"] = order;
+	args["geometry"]["surface_selection"] = json::array({json{{"id", 1}, {"axis", "-x"}, {"position", 1e-3}, {"relative", false}},
+														 json{{"id", 2}, {"axis", "x"}, {"position", 1.01}, {"relative", false}}});
+	args["boundary_conditions"]["dirichlet_boundary"] = {{{"id", 1}, {"value", "x"}}, {{"id", 2}, {"value", "x"}}};
+	args["output"]["reference"] = {{"solution", "x"}, {"gradient", {"1", "0", "0"}}};
+	if (neighbor == "tets")
+	{
+		// The diagonal of the common side is not an edge of the hexahedron.
+		CHECK_THROWS(run_scene(args));
+		return;
+	}
+	const auto result = run_scene(args);
+	const auto errors = result.state->variational_formulation->compute_errors(result.solution);
+	CHECK(errors.l2_err < 1e-12);
+	CHECK(errors.h1_semi_err < 1e-11);
 }
 
 TEST_CASE("repeated static solves of a scene with nodal loads", "[boundary_values]")

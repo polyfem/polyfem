@@ -169,14 +169,16 @@ namespace polyfem::varform
 		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
 		logger().info("{}...", solver->name());
 
+		// rhs_ stays without boundary values, it is used again by later solves.
+		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(),
-			boundary_.local_neumann_boundary, rhs_);
+			boundary_.local_neumann_boundary, rhs);
 
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
+		build_stiffness_mat(A, /*t=*/1);
 
-		Eigen::VectorXd b = rhs_;
+		Eigen::VectorXd b = rhs;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
 		if (post_step)
 			post_step(0, sol);
@@ -217,16 +219,15 @@ namespace polyfem::varform
 			rhs_assembler_->assemble(mass_assembler_->density(), current_rhs, time);
 			current_rhs *= -1;
 
-			rhs_assembler_->set_bc(
-				std::vector<mesh::LocalBoundary>(), std::vector<int>(), elastic_boundary_samples(),
+			rhs_assembler_->add_neumann(
+				boundary_.boundary_nodes, elastic_boundary_samples(),
 				boundary_.local_neumann_boundary, current_rhs, sol, time);
 
 			current_rhs *= solve_data_.time_integrator->acceleration_scaling();
 			current_rhs += mass_ * solve_data_.time_integrator->x_tilde();
 
-			rhs_assembler_->set_bc(
-				boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(),
-				std::vector<mesh::LocalBoundary>(), current_rhs, sol, time);
+			rhs_assembler_->set_dirichlet(
+				boundary_.local_boundary, boundary_.boundary_nodes, elastic_boundary_samples(), current_rhs, time);
 
 			StiffnessMatrix A = stiffness * solve_data_.time_integrator->acceleration_scaling() + mass_;
 			Eigen::VectorXd b = current_rhs;

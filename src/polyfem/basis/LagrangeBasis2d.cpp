@@ -971,24 +971,20 @@ int LagrangeBasis2d::build_bases(
 		{
 			Eigen::MatrixXd uv(4, 2);
 			uv << 0.1, 0.1, 0.3, 0.3, 0.9, 0.01, 0.01, 0.9;
-			Eigen::MatrixXd dx(4, 1);
-			dx.setConstant(1e-6);
-			Eigen::MatrixXd uvdx = uv;
-			uvdx.col(0) += dx;
-			Eigen::MatrixXd uvdy = uv;
-			uvdy.col(1) += dx;
-			Eigen::MatrixXd grad, val, vdx, vdy;
+			const double h = 1e-5;
+			Eigen::MatrixXd grad, forward, backward;
 
 			for (int j = 0; j < n_el_bases; ++j)
 			{
 				b.bases[j].eval_grad(uv, grad);
-
-				b.bases[j].eval_basis(uv, val);
-				b.bases[j].eval_basis(uvdx, vdx);
-				b.bases[j].eval_basis(uvdy, vdy);
-
-				assert((grad.col(0) - (vdx - val) / 1e-6).norm() < 1e-4);
-				assert((grad.col(1) - (vdy - val) / 1e-6).norm() < 1e-4);
+				for (int d = 0; d < 2; ++d)
+				{
+					// Central differences, their error is small also for the large second derivatives of high orders.
+					const Eigen::RowVector2d step = h * Eigen::RowVector2d::Unit(d);
+					b.bases[j].eval_basis(uv.rowwise() + step, forward);
+					b.bases[j].eval_basis(uv.rowwise() - step, backward);
+					assert((grad.col(d) - (forward - backward) / (2 * h)).norm() < 1e-4);
+				}
 			}
 		}
 #endif

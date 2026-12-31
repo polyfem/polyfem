@@ -317,9 +317,8 @@ namespace polyfem::varform
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 		Eigen::MatrixXd load = Eigen::MatrixXd::Zero(pressure_space_.n_bases, 1);
-		auxiliary_rhs_assembler_->set_bc(
-			std::vector<mesh::LocalBoundary>(), std::vector<int>(), boundary_samples,
-			pressure_boundary_.local_neumann_boundary, load, Eigen::MatrixXd(), t);
+		auxiliary_rhs_assembler_->add_neumann(
+			std::vector<int>(), boundary_samples, pressure_boundary_.local_neumann_boundary, load, Eigen::MatrixXd(), t);
 		return load;
 	}
 

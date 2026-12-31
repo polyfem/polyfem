@@ -18,6 +18,8 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <Eigen/Geometry>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -383,6 +385,200 @@ TEST_CASE("layer thickness of two parallel sides", "[objectives]")
 	check_gradient(scene, scene.x, 1e-6, 1e-6);
 }
 
+// The top of a quadrilateral face is split in two triangles.
+TEST_CASE("layer thickness of a corner above a hexahedral surface", "[objectives]")
+{
+	const double gap = 0.1, dhat = 0.18;
+	const Cell cell = GENERATE(Cell::Hex, Cell::Tet, Cell::Prism);
+	CAPTURE(int(cell));
+
+	// The upper cube stands on its corner. Its other vertices and the edges of the lower cube are far away.
+	const Eigen::Matrix3d R = Eigen::Quaterniond::FromTwoVectors(Eigen::Vector3d(1, 1, 1), Eigen::Vector3d(0, 0, 1)).toRotationMatrix();
+	const Eigen::Vector3d tip(0.5, 0.207, 1 + gap);
+	TempDirectory dir;
+	json state = opt_state("", R"({"type": "NeoHookean", "E": 1000, "nu": 0.3})"_json);
+	state["geometry"] = json::array();
+	state["geometry"].push_back({{"mesh", dir.write("lower.msh", grid_mesh(cell, 1))}, {"surface_selection", R"([{"id": 3, "axis": "-z", "position": 0.01}, {"id": 1, "axis": "z", "position": 0.01}])"_json}});
+	state["geometry"].push_back({{"mesh", dir.write("upper.msh", grid_mesh(cell, 1, [&](const Eigen::Vector3d &p) { return Eigen::Vector3d(R * p + tip); }))}, {"surface_selection", R"([{"id": 4, "axis": "z", "position": 2}, {"id": 2, "axis": "-z", "position": 2}])"_json}});
+	// Without fixed nodes the adjoint system is singular.
+	state["boundary_conditions"] = R"({"dirichlet_boundary": [{"id": 3, "value": [0, 0, 0]}, {"id": 4, "value": [0, 0, 0]}]})"_json;
+	state["contact"] = R"({"enabled": true, "use_convergent_formulation": true, "dhat": 0.01})"_json;
+	state["solver"]["contact"] = R"({"barrier_stiffness": 100})"_json;
+
+	json functional = R"([{"type": "layer_thickness", "state": 0, "boundary_ids": [1, 2, 3, 4]}])"_json;
+	functional[0]["dhat"] = dhat;
+	OptScene scene({state}, shape_variable, functional);
+	CHECK(scene.value(scene.x) == Catch::Approx(std::pow(gap * gap - dhat * dhat, 2)).epsilon(1e-10));
+	check_gradient(scene, scene.x, 1e-6, 1e-6);
+}
+
+TEST_CASE("contact objectives need vertices on the selected surfaces", "[objectives]")
+{
+	TempDirectory dir;
+	json state = two_blocks(dir, /*gap=*/0.02);
+	json functional = GENERATE(
+		R"([{"type": "quadratic_contact_force_norm", "state": 0, "dhat": 0.05}])"_json,
+		R"([{"type": "log_contact_force_norm", "state": 0, "dhat": 0.05}])"_json,
+		R"([{"type": "layer_thickness", "state": 0, "dhat": 0.05}])"_json);
+	CAPTURE(functional.dump());
+	const std::string option = functional[0]["type"] == "layer_thickness" ? "boundary_ids" : "surface_selection";
+	const auto evaluate = [&](const std::vector<int> &ids) {
+		functional[0][option] = ids;
+		OptScene scene({state}, shape_variable, functional);
+		return scene.value(scene.x);
+	};
+	state["boundary_conditions"]["dirichlet_boundary"].push_back(R"({"id": 4, "value": [0, 0]})"_json);
+	CHECK(evaluate({2, 14}) > 0);
+	CHECK_THROWS(evaluate({77}));
+	CHECK_THROWS(evaluate(std::vector<int>()));
+}
+
+// The simulation has no loads and no contact, the distance of the blocks is only in the range of the objective.
+TEST_CASE("contact force objective in small units", "[objectives]")
+{
+	const double scale = GENERATE(1., 1e-7);
+	CAPTURE(scale);
+	TempDirectory dir;
+	const auto scaled = [&](const std::string &name, GridMesh mesh) {
+		for (Eigen::Vector3d &v : mesh.vertices)
+			v *= scale;
+		return dir.write(name, mesh);
+	};
+	json state = opt_state("", R"({"type": "NeoHookean", "E": 1, "nu": 0.3})"_json);
+	state["geometry"] = json::array();
+	state["geometry"].push_back({{"mesh", scaled("upper.msh", block(Cell::Triangle, 2, {0.13, 0.1}, {0.8, 0.5}, 1))}, {"surface_selection", {{{"threshold", 1e-6 * scale}}}}});
+	state["geometry"].push_back({{"mesh", scaled("lower.msh", block(Cell::Triangle, 2, {0, -0.5}, {1, 0.5}, 2))}, {"surface_selection", {{{"threshold", 1e-6 * scale}, {"id_offset", 10}}}}});
+	state["contact"] = {{"enabled", true}, {"use_convergent_formulation", true}, {"dhat", 1e-3 * scale}};
+	state["solver"]["contact"] = R"({"barrier_stiffness": 100})"_json;
+	state["boundary_conditions"]["dirichlet_boundary"] = R"([{"id": 4, "value": [0, 0]}, {"id": 12, "value": [0, 0]}])"_json;
+
+	json functional = R"([{"type": "quadratic_contact_force_norm", "state": 0, "surface_selection": [2, 14]}])"_json;
+	functional[0]["dhat"] = 0.2 * scale;
+	OptScene scene({state}, shape_variable, functional);
+	const double value = scene.value(scene.x);
+	REQUIRE(value > 0);
+
+	const Eigen::VectorXd direction = scale * some_direction(scene.x.size());
+	const double derivative = scene.gradient(scene.x).dot(direction) / value;
+	for (const double step : {1e-3, 1e-4})
+	{
+		const double fd = (scene.value(scene.x + step * direction) - scene.value(scene.x - step * direction)) / (2 * step) / value;
+		CAPTURE(step, derivative, fd);
+		CHECK(std::abs(fd) > 1e-2);
+		CHECK(std::abs(derivative - fd) <= 100 * step * step * std::abs(fd));
+	}
+}
+
+namespace
+{
+	/// Bends the vertical edges and moves the vertices of the top, so that the quads are not parallelograms and not flat.
+	Eigen::Vector3d distort(const Eigen::Vector3d &p)
+	{
+		return {p(0) * (1 + 0.5 * p(1)) + 0.1 * p(2), p(1) + 0.2 * p(0) * p(2), p(2) * (1 + 0.4 * p(0) - 0.3 * p(1) + 0.5 * p(0) * p(1))};
+	}
+} // namespace
+
+// The side x = 0 of the cube is mapped to the trapezoid 0 <= y <= 1, 0 <= z <= 1 + y.
+TEST_CASE("surface objective on quadrilaterals that are not parallelograms", "[objectives]")
+{
+	const Cell cell = GENERATE(Cell::Hex, Cell::Pyramid, Cell::Tet);
+	CAPTURE(int(cell));
+	TempDirectory dir;
+	const GridMesh mesh = grid_mesh(cell, 1, [](const Eigen::Vector3d &p) { return Eigen::Vector3d(p(0), p(1), p(2) * (1 + p(1))); });
+	json state = opt_state(dir.write("mesh.msh", mesh), R"({"type": "LinearElasticity", "E": 10, "nu": 0.3})"_json);
+	state["boundary_conditions"] = R"({"dirichlet_boundary": [{"id": 1, "value": ["y-1", 0, 0]}]})"_json;
+
+	// Integral of (y - 1)^2 (1 + y).
+	OptScene scene({state}, elastic_variable, R"([{"type": "displacement-target", "state": 0, "surface_selection": [1], "target_displacement": [0, 0, 0]}])"_json);
+	CHECK(scene.value(scene.x) == Catch::Approx(5. / 12).epsilon(1e-10));
+}
+
+TEST_CASE("shape gradient of a surface objective with surface loads", "[objectives]")
+{
+	const Cell cell = GENERATE(Cell::Quad, Cell::Tet, Cell::Hex, Cell::Prism, Cell::Pyramid);
+	CAPTURE(int(cell));
+	const bool is_volume = cell != Cell::Quad;
+
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(cell, is_volume ? 1 : 2, distort)), R"({"type": "LinearElasticity", "E": 10, "nu": 0.3})"_json);
+	// By the position: the sides of the distorted mesh are not flat.
+	state["geometry"]["surface_selection"] = R"([{"id": 1, "axis": "-x", "position": 0.15, "relative": false}])"_json;
+	state["geometry"]["surface_selection"].push_back(is_volume ? R"({"id": 3, "axis": "x", "position": 0.95, "relative": false})"_json : R"({"id": 3, "axis": "x", "position": 0.9, "relative": false})"_json);
+	state["boundary_conditions"] = is_volume
+									   ? R"({"dirichlet_boundary": [{"id": 1, "value": [0, 0, 0]}], "neumann_boundary": [{"id": 3, "value": [0.5, 1, -0.7]}]})"_json
+									   : R"({"dirichlet_boundary": [{"id": 1, "value": [0, 0]}], "neumann_boundary": [{"id": 3, "value": [0.5, 1]}]})"_json;
+	json functional = R"([{"type": "displacement-target", "state": 0, "surface_selection": [3]}])"_json;
+	functional[0]["target_displacement"] = is_volume ? json({0.1, 0.2, -0.1}) : json({0.1, 0.2});
+
+	OptScene scene({state}, shape_variable, functional);
+	check_gradient(scene, scene.x, 1e-4, 1e-5);
+	check_gradient(scene, scene.x, 1e-5, 1e-6);
+}
+
+// The loads and the material are zero or different at t = 0, a static problem is solved at t = 1.
+TEST_CASE("shape gradient of a static simulation with values that depend on time", "[objectives]")
+{
+	const std::string load = GENERATE("rhs", "surface", "pressure", "material");
+	const bool linear = GENERATE(true, false);
+	CAPTURE(load, linear);
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(Cell::Triangle, 2)), R"({"E": 10, "nu": 0.3})"_json);
+	state["materials"]["type"] = linear ? "LinearElasticity" : "NeoHookean";
+	state["boundary_conditions"] = R"({"dirichlet_boundary": [{"id": 1, "value": [0, 0]}]})"_json;
+	if (load == "rhs")
+		state["boundary_conditions"]["rhs"] = {0, "t"};
+	else if (load == "surface")
+		state["boundary_conditions"]["neumann_boundary"] = R"([{"id": 3, "value": ["0.2*t", "0.5*t"]}])"_json;
+	else if (load == "pressure")
+		state["boundary_conditions"]["pressure_boundary"] = R"([{"id": 3, "value": "-t"}])"_json;
+	else
+	{
+		state["materials"]["E"] = "10*(1+t)";
+		state["boundary_conditions"]["rhs"] = {0, 1};
+	}
+	json functional = R"([{"type": "position", "state": 0, "dim": 1}])"_json;
+	if (linear)
+		functional.push_back(R"({"type": "compliance", "state": 0})"_json);
+	OptScene scene({state}, shape_variable, functional);
+	check_gradient(scene, scene.x, 1e-4, 1e-5);
+	check_gradient(scene, scene.x, 1e-5, 1e-6);
+}
+
+// The end of the loaded side is fixed, its position changes the pressure force of the next node.
+TEST_CASE("shape gradient with a pressure next to a fixed side", "[objectives]")
+{
+	const Cell cell = GENERATE(Cell::Triangle, Cell::Tet);
+	CAPTURE(int(cell));
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(cell, 2)), R"({"type": "NeoHookean", "E": 10, "nu": 0.3})"_json);
+	state["boundary_conditions"] = R"({"dirichlet_boundary": [{"id": 1, "value": [0, 0]}], "pressure_boundary": [{"id": 4, "value": 1}]})"_json;
+	if (cell == Cell::Tet)
+		state["boundary_conditions"]["dirichlet_boundary"][0]["value"] = {0, 0, 0};
+	OptScene scene({state}, shape_variable, R"([{"type": "position", "state": 0, "dim": 1}])"_json);
+	check_gradient(scene, scene.x, 1e-4, 1e-5);
+	check_gradient(scene, scene.x, 1e-5, 1e-6);
+}
+
+// The end of the loaded side is free, so the pressure has no potential.
+TEST_CASE("adjoint systems that are not symmetric with a solver for symmetric matrices", "[objectives]")
+{
+	const bool transient_problem = GENERATE(false, true);
+	const std::string adjoint_solver = GENERATE("Eigen::SparseLU", "Eigen::SimplicialLDLT");
+	CAPTURE(transient_problem, adjoint_solver);
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(Cell::Triangle, 2)), R"({"type": "NeoHookean", "E": 10, "nu": 0.3, "rho": 1})"_json);
+	state["boundary_conditions"] = R"({"dirichlet_boundary": [{"id": 1, "value": [0, 0]}], "pressure_boundary": [{"id": 4, "value": 1}]})"_json;
+	state["solver"]["adjoint_linear"]["solver"] = adjoint_solver;
+	if (transient_problem)
+		state["time"] = R"({"time_steps": 3, "dt": 0.5})"_json;
+	json functional = R"([{"type": "position", "state": 0, "dim": 1}])"_json;
+	if (transient_problem)
+		functional[0] = transient("uniform", functional[0]);
+	OptScene scene({state}, elastic_variable, functional);
+	check_gradient(scene, scene.x, 1e-3, 1e-5);
+	check_gradient(scene, scene.x, 1e-4, 1e-6);
+}
+
 // The adhesion pulls the free upper block down and slows its sliding.
 TEST_CASE("gradient of a transient simulation with adhesion", "[objectives]")
 {
@@ -505,17 +701,22 @@ TEST_CASE("gradient of time integrals with the initial state", "[objectives]")
 {
 	const std::string type = GENERATE("trapezoidal", "simpson");
 	const std::string variable = GENERATE("shape", "initial");
-	CAPTURE(type, variable);
+	const bool fixed_side = GENERATE(false, true);
+	CAPTURE(type, variable, fixed_side);
 
 	TempDirectory dir;
 	json state = opt_state(dir.write("mesh.msh", grid_mesh(Cell::Triangle, 2)), R"({"type": "NeoHookean", "E": 100, "nu": 0.3, "rho": 1})"_json);
-	state["boundary_conditions"] = R"({"rhs": [0, 1]})"_json; // without fixed nodes, whose initial values are not variables
+	state["boundary_conditions"] = R"({"rhs": [0, 1]})"_json;
+	// The initial values of the nodes of this side are variables too.
+	if (fixed_side)
+		state["boundary_conditions"]["dirichlet_boundary"] = R"([{"id": 1, "value": [0, 0]}])"_json;
 	state["time"] = R"({"time_steps": 4, "dt": 0.05})"_json;
 
 	json variables = R"([{"state": 0, "composition": []}])"_json;
 	variables[0]["type"] = variable;
 	OptScene scene({state}, variables, json::array({transient(type, R"({"type": "displacement-target", "state": 0, "target_displacement": [0.1, 0.1]})"_json)}));
-	check_gradient(scene, scene.x, 1e-6, 1e-6);
+	check_gradient(scene, scene.x, 1e-3, 2e-5);
+	check_gradient(scene, scene.x, 1e-4, 1e-6);
 }
 
 TEST_CASE("minimal distance to a target rejects steps outside of the simulation", "[objectives]")
@@ -587,7 +788,7 @@ TEST_CASE("shape gradient with quadratic displacements and a normal load", "[obj
 	json variable = shape_variable;
 	variable[0]["active_dimensions"] = {0};
 	OptScene scene({state}, variable, json::array({functional}));
-	check_gradient(scene, scene.x, 1e-6, 1e-6);
+	check_gradient(scene, scene.x, 1e-4, 1e-6);
 }
 
 TEST_CASE("transient gradient does not depend on the start time", "[objectives]")

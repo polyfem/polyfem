@@ -2,6 +2,7 @@
 #include <polyfem/mesh/MeshUtils.hpp>
 
 #include <polyfem/quadrature/PolyhedronQuadrature.hpp>
+#include <polyfem/utils/Logger.hpp>
 
 #include <igl/predicates/ear_clipping.h>
 
@@ -576,11 +577,20 @@ namespace polyfem
 
 		void RefElementSampler::sample_polygon(const Eigen::MatrixXd &poly, Eigen::MatrixXd &pts, Eigen::MatrixXi &faces, Eigen::MatrixXi &edges) const
 		{
+			// area_param_ is relative to the element, which has any size here.
+			double polygon_area = 0;
+			for (int i = 0; i < poly.rows(); ++i)
+			{
+				const Eigen::RowVector2d a = poly.row(i) - poly.row(0), b = poly.row((i + 1) % poly.rows()) - poly.row(0);
+				polygon_area += (a(0) * b(1) - a(1) * b(0)) / 2;
+			}
+			const double max_area = area_param_ * std::abs(polygon_area);
 
 #ifdef POLYFEM_WITH_TRIANGLE
 			Eigen::MatrixXi E(poly.rows(), 2);
 			const Eigen::MatrixXd H(0, 2);
-			const std::string flags = "Qzqa" + std::to_string(area_param_ / 10.0);
+			// Triangle does not read exponents.
+			const std::string flags = fmt::format("Qzqa{:.30f}", max_area);
 
 			for (int i = 0; i < poly.rows(); ++i)
 				E.row(i) << i, (i + 1) % poly.rows();
@@ -596,10 +606,9 @@ namespace polyfem
 
 			igl::doublearea(poly, faces, area);
 
-			const double area_avg = area.array().sum() / poly.rows() / 2;
-
-			// every refinement divides the area by 4
-			const int n_refs = std::clamp(std::log2(area_avg / area_param_ * 10) / 2, 0., 6.);
+			// every refinement divides the area by 4, the largest triangle must become small enough
+			const double largest_area = area.lpNorm<Eigen::Infinity>() / 2;
+			const int n_refs = std::clamp(std::ceil(std::log2(largest_area / max_area) / 2 - 1e-6), 0., 6.);
 
 			Eigen::MatrixXi new_faces;
 

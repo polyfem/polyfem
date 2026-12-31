@@ -788,7 +788,7 @@ namespace polyfem::varform
 			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs);
 
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
+		build_stiffness_mat(A, /*t=*/1);
 
 		Eigen::VectorXd b = rhs;
 		solve_linear_system_with_constraints(
@@ -800,7 +800,7 @@ namespace polyfem::varform
 			space_.ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, boundary_samples, rhs_, *rhs_assembler_,
 			mass_assembler_->density(), false, false);
-		solve_data_.body_form->update_quantities(0, Eigen::VectorXd());
+		solve_data_.body_form->update_quantities(/*t=*/1, Eigen::VectorXd());
 		if (post_step)
 			post_step(0, sol);
 	}

@@ -559,12 +559,14 @@ TEST_CASE("generic tensor problem updates nodal dirichlet matrix data", "[proble
 	problem.dirichlet_nodal_value(*mesh, 2, mesh->get_node_id(2), mesh->point(2), 0, values, 0);
 	CHECK(values.row(0).isApprox(Eigen::RowVector2d(21, 22)));
 
-	// Second update_nodes call is intentionally a no-op after the first remapping.
+	// Another map converts the nodes of the file, not the converted ones.
 	Eigen::VectorXi second_map(3);
 	second_map << 2, 1, 0;
 	problem.update_nodes(second_map);
-	problem.dirichlet_nodal_value(*mesh, 2, mesh->get_node_id(2), mesh->point(2), 0, values, 0);
+	problem.dirichlet_nodal_value(*mesh, 1, mesh->get_node_id(1), mesh->point(1), 0, values, 0);
 	CHECK(values.row(0).isApprox(Eigen::RowVector2d(21, 22)));
+	problem.dirichlet_nodal_value(*mesh, 0, mesh->get_node_id(0), mesh->point(0), 0, values, 0);
+	CHECK(values.row(0).isApprox(Eigen::RowVector2d(14, 15)));
 
 	std::filesystem::remove(nodal_dirichlet_path);
 }

@@ -94,8 +94,8 @@ namespace polyfem::solver
 		bool is_formulation_mixed_; ///< True if the formulation is mixed
 		const bool reassemble_rhs_; ///< False if rhs_ is always used as it is
 
-		Eigen::MatrixXd current_rhs_; ///< Cached RHS for the current time
-		Eigen::MatrixXd energy_rhs_;  ///< Loads for the energy at t_, including lagged boundary normals
+		Eigen::MatrixXd current_rhs_; ///< Loads at t_ with the lagged boundary normals
+		bool is_load_zero_ = true;
 
 		/// @brief Update current_rhs
 		void update_current_rhs(const Eigen::VectorXd &x);

@@ -335,10 +335,10 @@ namespace polyfem
 											  : std::string();
 		resources_ = resources.with_root(resource_root);
 		args_in.erase("root_path");
-		const bool contact_dhat_was_explicit = args_in.contains("/contact/dhat"_json_pointer);
 
 		if (auto common_resources = apply_common_params(args_in, *resources_))
 			resources_ = std::move(common_resources);
+		const bool contact_dhat_was_explicit = args_in.contains("/contact/dhat"_json_pointer);
 
 		json rules;
 		jse::JSE jse;

@@ -156,12 +156,20 @@ namespace polyfem::varform
 		return primary_assembler().is_linear() && !is_contact_enabled() && !is_pressure_enabled() && !has_constraints();
 	}
 
+	double DifferentiableVarForm::solution_time(const int step) const
+	{
+		if (!get_problem().is_time_dependent())
+			return is_homogenization() ? 0 : 1;
+		const json &time = get_args()["time"];
+		return time["t0"].get<double>() + step * time["dt"].get<double>();
+	}
+
 	void DifferentiableVarForm::build_stiffness_matrix(StiffnessMatrix &stiffness) const
 	{
 		const FESpace &space = primary_space();
 		primary_assembler().assemble(
 			get_mesh().is_volume(), space.n_bases, space.basis_list(), space.geometry_basis_list(),
-			assembly_cache(), 0, stiffness);
+			assembly_cache(), solution_time(0), stiffness);
 	}
 
 	std::vector<int> DifferentiableVarForm::primitive_to_node() const

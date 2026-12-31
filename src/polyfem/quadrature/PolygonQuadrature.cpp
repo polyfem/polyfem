@@ -3,10 +3,6 @@
 
 #include <igl/predicates/ear_clipping.h>
 
-#ifdef POLYFEM_WITH_TRIANGLE
-#include <igl/triangle/triangulate.h>
-#endif
-
 #include <vector>
 #include <cassert>
 #include <iostream>
@@ -66,20 +62,6 @@ namespace polyfem
 			TriQuadrature tri_quadr;
 			tri_quadr.get_quadrature(order, tri_quadr_pts);
 
-#ifdef POLYFEM_WITH_TRIANGLE
-			Eigen::MatrixXi E(poly.rows(), 2);
-			const Eigen::MatrixXd H(0, 2);
-			const std::string flags = "Qzqa0.01";
-
-			for (int i = 0; i < poly.rows(); ++i)
-				E.row(i) << i, (i + 1) % poly.rows();
-
-			Eigen::MatrixXi tris;
-			Eigen::MatrixXd pts;
-
-			igl::triangle::triangulate(poly, E, H, flags, pts, tris);
-			assign_quadrature(tri_quadr_pts, tris, pts, quadr);
-#else
 			const int n_vertices = poly.rows();
 
 			Eigen::MatrixXi tris(n_vertices, 3);
@@ -105,7 +87,6 @@ namespace polyfem
 
 				assign_quadrature(tri_quadr_pts, tris, poly, quadr);
 			}
-#endif
 
 			assert(quadr.weights.minCoeff() >= 0);
 		}

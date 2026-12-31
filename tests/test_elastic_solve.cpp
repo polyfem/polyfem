@@ -1075,6 +1075,34 @@ TEST_CASE("the barrier activation distance follows a changed mesh", "[elastic_so
 	}
 }
 
+TEST_CASE("a given barrier activation distance is kept, also from a common file", "[elastic_solve]")
+{
+	const TempDirectory directory;
+	json args = small_scene(directory.write("mesh.msh", grid_mesh(Cell::Triangle, 10)), {{"type", "NeoHookean"}, {"E", 100}, {"nu", 0.3}});
+	const json contact = {{"enabled", true}, {"dhat", 0.3}}; // longer than the edges
+	const std::string source = GENERATE("input", "common", "patch");
+	CAPTURE(source);
+	const std::string common = (directory.path() / "common.json").string();
+	if (source == "input")
+		args["contact"] = contact;
+	else if (source == "common")
+	{
+		std::ofstream(common) << json{{"contact", contact}};
+		args["common"] = common;
+	}
+	else
+	{
+		std::ofstream(common) << json{{"contact", {{"enabled", true}}}};
+		args["common"] = common;
+		args["patch"] = {{{"op", "add"}, {"path", "/contact/dhat"}, {"value", 0.3}}};
+	}
+	State state;
+	state.init(args, true);
+	state.load_mesh();
+	VarFormTestAccess::prepare(*state.variational_formulation);
+	CHECK(NonlinearAccess::form_args(*state.variational_formulation)["contact"]["dhat"].get<double>() == 0.3);
+}
+
 // ---------------------------------------------------------------- damping, soft constraints, energies
 
 TEST_CASE("Rayleigh damping forces are the damping stiffness times the stiffness and the velocity", "[elastic_solve]")

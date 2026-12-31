@@ -28,7 +28,7 @@ namespace polyfem::solver
 		  is_formulation_mixed_(is_formulation_mixed),
 		  reassemble_rhs_(reassemble_rhs)
 	{
-		t_ = 0;
+		t_ = is_time_dependent ? 0 : 1; // static problems are solved at t = 1
 		if (!is_time_dependent)
 			update_current_rhs(Eigen::VectorXd());
 	}
@@ -37,9 +37,9 @@ namespace polyfem::solver
 	{
 		// Loads depend on time and the lagged displacement, not the line-search
 		// iterate. update_current_rhs already assembles them with those quantities.
-		if (energy_rhs_.size() == 0)
+		if (is_load_zero_)
 			return 0;
-		return rhs_assembler_.compute_energy_from_rhs(x, energy_rhs_);
+		return rhs_assembler_.compute_energy_from_rhs(x, current_rhs_);
 	}
 
 	void BodyForm::first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
@@ -77,27 +77,12 @@ namespace polyfem::solver
 			current_rhs_.bottomRows(n_pressure_bases_).setZero();
 		}
 
-		// Apply Neumann boundary conditions
-		rhs_assembler_.set_bc(
-			std::vector<mesh::LocalBoundary>(), std::vector<int>(),
-			n_boundary_samples_, local_neumann_boundary_,
-			current_rhs_, x, t_);
+		// Also at the Dirichlet nodes, where it is the external force
+		rhs_assembler_.add_neumann(
+			std::vector<int>(), n_boundary_samples_, local_neumann_boundary_, current_rhs_, x, t_);
 
-		if (reassemble_rhs_ && rhs_assembler_.problem().is_constant_in_time() && rhs_assembler_.is_rhs_time_dependent(density_))
-		{
-			// The gradient's supplied static RHS may have been assembled at a
-			// different time. Match the energy's density/load evaluation at t_.
-			rhs_assembler_.assemble(density_, energy_rhs_, t_);
-			energy_rhs_ *= -1;
-			rhs_assembler_.set_bc(
-				std::vector<mesh::LocalBoundary>(), std::vector<int>(),
-				n_boundary_samples_, local_neumann_boundary_, energy_rhs_, x, t_);
-		}
-		else
-			energy_rhs_ = current_rhs_;
 		// Preserve the constant-time energy evaluation for unloaded problems.
-		if (energy_rhs_.isZero(0))
-			energy_rhs_.resize(0, 1);
+		is_load_zero_ = current_rhs_.isZero(0);
 	}
 
 	void BodyForm::hessian_wrt_u_prev(const Eigen::VectorXd &u_prev, const double t, StiffnessMatrix &hessian) const

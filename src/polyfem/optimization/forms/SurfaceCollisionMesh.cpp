@@ -75,13 +75,27 @@ namespace polyfem::solver
 			varform.get_mesh(), n_bases, bases, varform.boundary_state().total_local_boundary,
 			node_positions, boundary_edges, boundary_triangles, displacement_map_entries);
 
+		std::vector<std::vector<int>> vertex_ids = selected_boundary_ids_of_nodes(varform, bases, node_positions.rows(), boundary_ids);
+		// The faces of hexahedra are split at their center, an additional vertex after the nodes.
+		for (const auto &lb : varform.boundary_state().total_local_boundary)
+		{
+			for (int i = 0; i < lb.size(); ++i)
+			{
+				const size_t center = size_t(n_bases) + lb.global_primitive_id(i);
+				const int boundary_id = varform.get_mesh().get_boundary_id(lb.global_primitive_id(i));
+				if (center < vertex_ids.size() && boundary_ids.count(boundary_id) > 0)
+					vertex_ids[center] = {boundary_id};
+			}
+		}
+
 		// Shared because ipc-toolkit copies can_collide at every collision search.
-		const auto ids = std::make_shared<const std::vector<std::vector<int>>>(
-			selected_boundary_ids_of_nodes(varform, bases, node_positions.rows(), boundary_ids));
+		const auto ids = std::make_shared<const std::vector<std::vector<int>>>(std::move(vertex_ids));
 
 		std::vector<bool> is_on_surface(ids->size());
 		for (size_t i = 0; i < ids->size(); ++i)
 			is_on_surface[i] = !(*ids)[i].empty();
+		if (std::none_of(is_on_surface.begin(), is_on_surface.end(), [](const bool b) { return b; }))
+			log_and_throw_adjoint_error("No boundary face of the mesh has one of the selected surface ids {}.", fmt::join(boundary_ids, ", "));
 
 		// Keep only the edges and triangles with all vertices on the selected sides.
 		const auto on_surface = [&is_on_surface](const Eigen::MatrixXi &primitives) -> Eigen::MatrixXi {

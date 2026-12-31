@@ -69,6 +69,7 @@ namespace polyfem
 			/// Whether a component of a node is free (nan).
 			bool has_free_components() const { return has_free_components_; }
 
+			/// Converts the nodes of the file; replaces the conversion of an earlier call.
 			void update_nodes(const Eigen::VectorXi &in_node_to_node);
 			/// Call update_lookup after the last change.
 			void update_values(const int node, const Eigen::RowVectorXd &values);
@@ -77,6 +78,7 @@ namespace polyfem
 
 		private:
 			Eigen::MatrixXd table_;
+			Eigen::VectorXi input_nodes_; ///< nodes of the rows in the file, before update_nodes
 			std::unordered_map<int, int> rows_;
 			bool has_free_components_ = false;
 		};

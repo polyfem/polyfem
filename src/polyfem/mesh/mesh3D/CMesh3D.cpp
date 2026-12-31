@@ -309,7 +309,10 @@ namespace polyfem
 						else
 						{
 							fs[lf] = cell_facet_to_facet[cf2];
-							fs_flag.push_back(1);
+							// The face has the vertex order of the cell that created it.
+							const auto face = mesh_.face_vs[fs[lf]];
+							const int first = std::find(face.begin(), face.end(), cells[c].facet_vertex(lf, 0)) - face.begin();
+							fs_flag.push_back(face[(first + 1) % face.size()] != cells[c].facet_vertex(lf, 1));
 						}
 					}
 					mesh_.cell_fs.push_back(fs);
@@ -395,7 +398,8 @@ namespace polyfem
 			static const std::vector<int> permute_pyramid = {0, 1, 2, 3, 4};
 			static const std::vector<int> permute_prism = {0, 1, 2, 3, 4, 5};
 			// MeshData uses the msh hex vertex ordering, the cell descriptors use
-			// geogram's (see CellConnectivity.hpp).
+			// geogram's (see CellConnectivity.hpp). This order mirrors the hex, so its
+			// facets have the opposite orientation of the ones of the other cells.
 			static const std::vector<int> permute_hex = {1, 0, 2, 3, 5, 4, 6, 7};
 
 			std::vector<StandardCell> cells;

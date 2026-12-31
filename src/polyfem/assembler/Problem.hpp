@@ -137,8 +137,6 @@ namespace polyfem
 			std::vector<int> pressure_boundary_ids_;
 			std::vector<int> pressure_cavity_ids_;
 
-			bool updated_dirichlet_node_ordering_ = false;
-
 			std::string name_;
 		};
 	} // namespace assembler

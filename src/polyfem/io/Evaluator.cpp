@@ -96,7 +96,7 @@ namespace polyfem::io
 
 		const Mesh3D &mesh3d = dynamic_cast<const Mesh3D &>(mesh);
 
-		Eigen::MatrixXd points, uv;
+		Eigen::MatrixXd points, uv, normals;
 		Eigen::VectorXd weights;
 
 		int actual_dim = 1;
@@ -122,19 +122,22 @@ namespace polyfem::io
 				if (!mesh3d.is_boundary_face(face_id))
 					continue;
 
+				BoundaryType type = BoundaryType::INVALID;
 				if (mesh3d.is_simplex(e))
-					utils::BoundarySampler::quadrature_for_tri_face(lf, 4, face_id, mesh3d, uv, points, weights);
+					type = BoundaryType::TRI;
 				else if (mesh3d.is_cube(e))
-					utils::BoundarySampler::quadrature_for_quad_face(lf, 4, face_id, mesh3d, uv, points, weights);
+					type = BoundaryType::QUAD;
 				else if (mesh3d.is_prism(e))
-					utils::BoundarySampler::quadrature_for_prism_face(lf, 4, 4, face_id, mesh3d, uv, points, weights);
+					type = BoundaryType::PRISM;
 				else if (mesh3d.is_pyramid(e))
-					utils::BoundarySampler::quadrature_for_pyramid_face(lf, 4, face_id, mesh3d, uv, points, weights);
-				else
-					assert(false);
+					type = BoundaryType::PYRAMID;
+				LocalBoundary lb(e, type);
+				lb.add_boundary_primitive(face_id, lf);
+				utils::BoundarySampler::boundary_quadrature(lb, {{4, 4}}, mesh3d, 0, false, uv, points, normals, weights);
 
 				ElementAssemblyValues vals;
 				vals.compute(e, true, points, bs, gbs);
+				utils::BoundarySampler::apply_surface_measure(lb, Eigen::VectorXi::Constant(weights.size(), face_id), normals, vals.jac_it, weights);
 				RowVectorNd loc_val(actual_dim);
 				loc_val.setZero();
 

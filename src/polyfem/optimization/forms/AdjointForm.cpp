@@ -184,7 +184,7 @@ namespace polyfem::solver
 
 	double MaxStressForm::value_unweighted_step(const int time_step, const Eigen::VectorXd &x) const
 	{
-		const double t = varform_->get_problem().is_time_dependent() ? time_step * varform_->get_args()["time"]["dt"].get<double>() + varform_->get_args()["time"]["t0"].get<double>() : 0;
+		const double t = varform_->solution_time(time_step);
 		Eigen::VectorXd max_stress;
 		max_stress.setZero(varform_->primary_space().basis_list().size());
 		utils::maybe_parallel_for(varform_->primary_space().basis_list().size(), [&](int start, int end, int thread_id) {

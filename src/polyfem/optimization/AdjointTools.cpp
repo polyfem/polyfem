@@ -112,57 +112,6 @@ namespace polyfem::solver
 		typedef DScalar1<double, Eigen::Matrix<double, Eigen::Dynamic, 1>> Diff;
 
 		template <typename T>
-		T triangle_area(const Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> &V)
-		{
-			Eigen::Matrix<T, Eigen::Dynamic, 1> l1 = V.row(1) - V.row(0);
-			Eigen::Matrix<T, Eigen::Dynamic, 1> l2 = V.row(2) - V.row(0);
-			T area = 0.5 * sqrt(pow(l1(1) * l2(2) - l1(2) * l2(1), 2) + pow(l1(0) * l2(2) - l1(2) * l2(0), 2) + pow(l1(1) * l2(0) - l1(0) * l2(1), 2));
-			return area;
-		}
-
-		Eigen::MatrixXd triangle_area_grad(const Eigen::MatrixXd &F)
-		{
-			DiffScalarBase::setVariableCount(F.size());
-			Eigen::Matrix<Diff, Eigen::Dynamic, Eigen::Dynamic> full_diff(F.rows(), F.cols());
-			for (int i = 0; i < F.rows(); i++)
-				for (int j = 0; j < F.cols(); j++)
-					full_diff(i, j) = Diff(i + j * F.rows(), F(i, j));
-			auto reduced_diff = triangle_area(full_diff);
-
-			Eigen::MatrixXd grad(F.rows(), F.cols());
-			for (int i = 0; i < F.rows(); ++i)
-				for (int j = 0; j < F.cols(); ++j)
-					grad(i, j) = reduced_diff.getGradient()(i + j * F.rows());
-
-			return grad;
-		}
-
-		template <typename T>
-		T line_length(const Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> &V)
-		{
-			Eigen::Matrix<T, Eigen::Dynamic, 1> L = V.row(1) - V.row(0);
-			T area = L.norm();
-			return area;
-		}
-
-		Eigen::MatrixXd line_length_grad(const Eigen::MatrixXd &F)
-		{
-			DiffScalarBase::setVariableCount(F.size());
-			Eigen::Matrix<Diff, Eigen::Dynamic, Eigen::Dynamic> full_diff(F.rows(), F.cols());
-			for (int i = 0; i < F.rows(); i++)
-				for (int j = 0; j < F.cols(); j++)
-					full_diff(i, j) = Diff(i + j * F.rows(), F(i, j));
-			auto reduced_diff = line_length(full_diff);
-
-			Eigen::MatrixXd grad(F.rows(), F.cols());
-			for (int i = 0; i < F.rows(); ++i)
-				for (int j = 0; j < F.cols(); ++j)
-					grad(i, j) = reduced_diff.getGradient()(i + j * F.rows());
-
-			return grad;
-		}
-
-		template <typename T>
 		Eigen::Matrix<T, 2, 1> edge_normal(const Eigen::Matrix<T, 4, 1> &V)
 		{
 			Eigen::Matrix<T, 2, 1> v1 = V.segment(0, 2);
@@ -184,7 +133,7 @@ namespace polyfem::solver
 			return normal;
 		}
 
-		Eigen::MatrixXd extract_lame_params(const std::map<std::string, Assembler::ParamFunc> &lame_params, const int e, const int t, const Eigen::MatrixXd &local_pts, const Eigen::MatrixXd &pts)
+		Eigen::MatrixXd extract_lame_params(const std::map<std::string, Assembler::ParamFunc> &lame_params, const int e, const double t, const Eigen::MatrixXd &local_pts, const Eigen::MatrixXd &pts)
 		{
 			Eigen::MatrixXd params = Eigen::MatrixXd::Zero(local_pts.rows(), 2);
 
@@ -218,8 +167,6 @@ namespace polyfem::solver
 		const int dim = varform.get_mesh().dimension();
 		const int actual_dim = varform.get_problem().is_scalar() ? 1 : dim;
 		const int n_elements = int(bases.size());
-		const double t0 = varform.get_problem().is_time_dependent() ? varform.get_args()["time"]["t0"].get<double>() : 0.0;
-		const double dt = varform.get_problem().is_time_dependent() ? varform.get_args()["time"]["dt"].get<double>() : 0.0;
 
 		double integral = 0;
 		if (spatial_integral_type == SpatialIntegralType::Volume)
@@ -229,7 +176,7 @@ namespace polyfem::solver
 				LocalThreadScalarStorage &local_storage = utils::get_local_thread_storage(storage, thread_id);
 
 				IntegrableFunctional::ParameterType params;
-				params.t = dt * cur_step + t0;
+				params.t = varform.solution_time(cur_step);
 				params.step = cur_step;
 
 				Eigen::MatrixXd u, grad_u;
@@ -268,11 +215,12 @@ namespace polyfem::solver
 				Eigen::MatrixXd uv;
 				Eigen::MatrixXd points, normal;
 				Eigen::VectorXd weights;
+				Eigen::VectorXi global_primitive_ids;
 
 				Eigen::MatrixXd u, grad_u;
 				Eigen::MatrixXd result;
 				IntegrableFunctional::ParameterType params;
-				params.t = dt * cur_step + t0;
+				params.t = varform.solution_time(cur_step);
 				params.step = cur_step;
 
 				for (int lb_id = start; lb_id < end; ++lb_id)
@@ -290,6 +238,8 @@ namespace polyfem::solver
 
 						assembler::ElementAssemblyValues &vals = local_storage.vals;
 						vals.compute(e, varform.get_mesh().is_volume(), points, bases[e], gbases[e]);
+						global_primitive_ids.setConstant(weights.size(), global_primitive_id);
+						utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normal, vals.jac_it, weights);
 						io::Evaluator::interpolate_at_local_vals(e, dim, actual_dim, vals, solution, u, grad_u);
 
 						const Eigen::MatrixXd lame_params = extract_lame_params(varform.primary_assembler().parameters(), e, params.t, points, vals.val);
@@ -310,7 +260,7 @@ namespace polyfem::solver
 		{
 			std::vector<bool> traversed(varform.primary_space().n_bases, false);
 			IntegrableFunctional::ParameterType params;
-			params.t = dt * cur_step + t0;
+			params.t = varform.solution_time(cur_step);
 			params.step = cur_step;
 			for (int e = 0; e < bases.size(); e++)
 			{
@@ -352,8 +302,6 @@ namespace polyfem::solver
 		const auto &bases = varform.primary_space().basis_list();
 		const int dim = varform.get_mesh().dimension();
 		const int actual_dim = varform.get_problem().is_scalar() ? 1 : dim;
-		const double t0 = varform.get_problem().is_time_dependent() ? varform.get_args()["time"]["t0"].get<double>() : 0.0;
-		const double dt = varform.get_problem().is_time_dependent() ? varform.get_args()["time"]["dt"].get<double>() : 0.0;
 
 		const int n_elements = int(bases.size());
 		term.setZero(varform.primary_space().geometry->n_bases * dim, 1);
@@ -368,7 +316,7 @@ namespace polyfem::solver
 				Eigen::MatrixXd u, grad_u, j_val, dj_dgradu, dj_dx;
 
 				IntegrableFunctional::ParameterType params;
-				params.t = cur_time_step * dt + t0;
+				params.t = varform.solution_time(cur_time_step);
 				params.step = cur_time_step;
 
 				for (int e = start; e < end; ++e)
@@ -436,11 +384,12 @@ namespace polyfem::solver
 
 				Eigen::MatrixXd uv, points, normal;
 				Eigen::VectorXd &weights = local_storage.da;
+				Eigen::VectorXi global_primitive_ids;
 
 				Eigen::MatrixXd u, grad_u, x, grad_x, j_val, dj_dgradu, dj_dgradx, dj_dx;
 
 				IntegrableFunctional::ParameterType params;
-				params.t = cur_time_step * dt + t0;
+				params.t = varform.solution_time(cur_time_step);
 				params.step = cur_time_step;
 
 				for (int lb_id = start; lb_id < end; ++lb_id)
@@ -461,6 +410,8 @@ namespace polyfem::solver
 						// io::Evaluator::interpolate_at_local_vals(varform.get_mesh(), varform.get_problem().is_scalar(), gbases, gbases, e, points, global_positions, x, grad_x);
 
 						vals.compute(e, varform.get_mesh().is_volume(), points, gbases[e], gbases[e]);
+						global_primitive_ids.setConstant(weights.size(), global_primitive_id);
+						utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normal, vals.jac_it, weights);
 
 						// normal = normal * vals.jac_it[0]; // assuming linear geometry
 
@@ -495,36 +446,16 @@ namespace polyfem::solver
 
 						const auto nodes = gbases[e].local_nodes_for_primitive(lb.global_primitive_id(i), varform.get_mesh());
 
-						if (nodes.size() != dim)
+						if (nodes.size() != (varform.get_mesh().is_volume() ? varform.get_mesh().n_face_vertices(global_primitive_id) : 2))
 							log_and_throw_adjoint_error("Only linear geometry is supported in differentiable surface integral functional!");
 
-						Eigen::MatrixXd velocity_div_mat;
-						if (varform.get_mesh().is_volume())
-						{
-							Eigen::Matrix3d V;
-							for (int d = 0; d < 3; d++)
-								V.row(d) = gbases[e].bases[nodes(d)].global()[0].node;
-							velocity_div_mat = face_velocity_divergence(V);
-						}
-						else
-						{
-							Eigen::Matrix2d V;
-							for (int d = 0; d < 2; d++)
-								V.row(d) = gbases[e].bases[nodes(d)].global()[0].node;
-							velocity_div_mat = edge_velocity_divergence(V);
-						}
-
 						Eigen::MatrixXd grad_u_q, tau_q, grad_x_q;
-						for (long n = 0; n < nodes.size(); ++n)
-						{
-							const assembler::AssemblyValues &v = vals.basis_values[nodes(n)];
-
-							local_storage.vec.block(v.global[0].index * dim, 0, dim, 1) += j_val.sum() * velocity_div_mat.row(n).transpose();
-						}
-
 						for (long n = 0; n < n_loc_bases_; ++n)
 						{
 							const assembler::AssemblyValues &v = vals.basis_values[n];
+
+							for (int q = 0; q < weights.size(); ++q)
+								local_storage.vec.block(v.global[0].index * dim, 0, dim, 1) += j_val.row(q).sum() * surface_divergence(v.grad_t_m.row(q), normal.row(q) * vals.jac_it[q]).transpose();
 
 							if (j.depend_on_x())
 								local_storage.vec.block(v.global[0].index * dim, 0, dim, 1) += dj_dx.transpose() * v.val;
@@ -582,21 +513,22 @@ namespace polyfem::solver
 	{
 		Eigen::VectorXd elasticity_term, rhs_term, pressure_term, contact_term, adhesion_term;
 
+		const double t = varform.solution_time(0);
 		one_form.setZero(varform.primary_space().geometry->n_bases * varform.get_mesh().dimension());
 		Eigen::MatrixXd adjoint_zeroed = adjoint;
 		adjoint_zeroed(varform.boundary_state().boundary_nodes, Eigen::all).setZero();
 
 		// if (j.depend_on_u() || j.depend_on_gradu())
 		{
-			ElasticForceDerivative::force_shape_derivative(*varform.solve_data()->elastic_form, 0, varform.primary_space().geometry->n_bases, sol, sol, adjoint_zeroed, elasticity_term);
+			ElasticForceDerivative::force_shape_derivative(*varform.solve_data()->elastic_form, t, varform.primary_space().geometry->n_bases, sol, sol, adjoint_zeroed, elasticity_term);
 			if (varform.solve_data()->body_form)
-				BodyForceDerivative::force_shape_derivative(*varform.solve_data()->body_form, varform.primary_space().geometry->n_bases, 0, varform.solve_data()->body_form->x_prev(), adjoint_zeroed, diff_cache.basis_nodes_to_gbasis_nodes(), rhs_term);
+				BodyForceDerivative::force_shape_derivative(*varform.solve_data()->body_form, varform.primary_space().geometry->n_bases, t, varform.solve_data()->body_form->x_prev(), adjoint_zeroed, diff_cache.basis_nodes_to_gbasis_nodes(), rhs_term);
 			else
 				rhs_term.setZero(one_form.size());
 
 			if (varform.solve_data()->pressure_form)
 			{
-				PressureForceDerivative::force_shape_derivative(*varform.solve_data()->pressure_form, varform.primary_space().geometry->n_bases, 0, sol, adjoint_zeroed, pressure_term);
+				PressureForceDerivative::force_shape_derivative(*varform.solve_data()->pressure_form, varform.primary_space().geometry->n_bases, t, sol, adjoint_zeroed, pressure_term);
 				pressure_term = diff_cache.basis_nodes_to_gbasis_nodes() * pressure_term;
 			}
 			else
@@ -846,7 +778,7 @@ namespace polyfem::solver
 	{
 		Eigen::MatrixXd adjoint_zeroed = adjoint;
 		adjoint_zeroed(varform.boundary_state().boundary_nodes, Eigen::all).setZero();
-		ElasticForceDerivative::force_material_derivative(*varform.solve_data()->elastic_form, 0, sol, sol, adjoint_zeroed, one_form);
+		ElasticForceDerivative::force_material_derivative(*varform.solve_data()->elastic_form, varform.solution_time(0), sol, sol, adjoint_zeroed, one_form);
 	}
 
 	void AdjointTools::dJ_material_transient_adjoint_term(
@@ -1000,12 +932,6 @@ namespace polyfem::solver
 		// \partial_q \hat{J}^0 - p_0^T \partial_q g^v - \mu_0^T \partial_q g^u
 		one_form.segment(0, ndof) = -adjoint_nu.col(0); // adjoint_nu[0] actually stores adjoint_mu[0]
 		one_form.segment(ndof, ndof) = -adjoint_p.col(0);
-
-		for (int b : varform.boundary_state().boundary_nodes)
-		{
-			one_form(b) = 0;
-			one_form(ndof + b) = 0;
-		}
 	}
 
 	void AdjointTools::dJ_dirichlet_static_adjoint_term(
@@ -1074,7 +1000,7 @@ namespace polyfem::solver
 			double pressure_term = PressureForceDerivative::force_pressure_derivative(
 				*varform.solve_data()->pressure_form,
 				varform.primary_space().geometry->n_bases,
-				0,
+				varform.solution_time(0),
 				boundary_ids[i],
 				sol,
 				adjoint);
@@ -1140,8 +1066,6 @@ namespace polyfem::solver
 		const int dim = varform.get_mesh().dimension();
 		const int actual_dim = varform.get_problem().is_scalar() ? 1 : dim;
 		const int n_elements = int(bases.size());
-		const double t0 = varform.get_problem().is_time_dependent() ? varform.get_args()["time"]["t0"].get<double>() : 0.0;
-		const double dt = varform.get_problem().is_time_dependent() ? varform.get_args()["time"]["dt"].get<double>() : 0.0;
 
 		term = Eigen::MatrixXd::Zero(varform.primary_space().n_bases * actual_dim, 1);
 
@@ -1159,7 +1083,7 @@ namespace polyfem::solver
 				Eigen::MatrixXd dj_du, dj_dgradu, dj_dgradx;
 
 				IntegrableFunctional::ParameterType params;
-				params.t = dt * cur_step + t0;
+				params.t = varform.solution_time(cur_step);
 				params.step = cur_step;
 
 				for (int e = start; e < end; ++e)
@@ -1236,13 +1160,14 @@ namespace polyfem::solver
 				Eigen::MatrixXd uv, samples, gtmp;
 				Eigen::MatrixXd points, normal;
 				Eigen::VectorXd weights;
+				Eigen::VectorXi global_primitive_ids;
 
 				Eigen::MatrixXd u, grad_u;
 				Eigen::MatrixXd lambda, mu;
 				Eigen::MatrixXd dj_du, dj_dgradu, dj_dgradu_local;
 
 				IntegrableFunctional::ParameterType params;
-				params.t = dt * cur_step + t0;
+				params.t = varform.solution_time(cur_step);
 				params.step = cur_step;
 
 				for (int lb_id = start; lb_id < end; ++lb_id)
@@ -1260,6 +1185,8 @@ namespace polyfem::solver
 
 						assembler::ElementAssemblyValues &vals = local_storage.vals;
 						vals.compute(e, varform.get_mesh().is_volume(), points, bases[e], gbases[e]);
+						global_primitive_ids.setConstant(weights.size(), global_primitive_id);
+						utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normal, vals.jac_it, weights);
 						io::Evaluator::interpolate_at_local_vals(e, dim, actual_dim, vals, solution, u, grad_u);
 
 						const Eigen::MatrixXd lame_params = extract_lame_params(varform.primary_assembler().parameters(), e, params.t, points, vals.val);
@@ -1332,7 +1259,7 @@ namespace polyfem::solver
 		{
 			std::vector<bool> traversed(varform.primary_space().n_bases, false);
 			IntegrableFunctional::ParameterType params;
-			params.t = dt * cur_step + t0;
+			params.t = varform.solution_time(cur_step);
 			params.step = cur_step;
 			for (int e = 0; e < bases.size(); e++)
 			{
@@ -1413,14 +1340,9 @@ namespace polyfem::solver
 		return grad;
 	}
 
-	Eigen::MatrixXd AdjointTools::edge_velocity_divergence(const Eigen::MatrixXd &V)
+	RowVectorNd AdjointTools::surface_divergence(const RowVectorNd &grad, const RowVectorNd &normal)
 	{
-		return line_length_grad(V) / line_length<double>(V);
-	}
-
-	Eigen::MatrixXd AdjointTools::face_velocity_divergence(const Eigen::MatrixXd &V)
-	{
-		return triangle_area_grad(V) / triangle_area<double>(V);
+		return grad - grad.dot(normal) / normal.squaredNorm() * normal;
 	}
 
 	void AdjointTools::scaled_jacobian(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, Eigen::VectorXd &quality)

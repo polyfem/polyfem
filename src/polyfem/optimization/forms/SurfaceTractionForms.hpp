@@ -34,7 +34,7 @@ namespace polyfem::solver
 		void compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const override;
 		void solution_changed_step(const int time_step, const Eigen::VectorXd &x) override
 		{
-			if (curr_x_.size() > 0 && (curr_x_ - x).norm() < 1e-8)
+			if (curr_x_.size() == x.size() && curr_x_ == x)
 				return;
 
 			collision_set_indicator_.setZero();
