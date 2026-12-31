@@ -1,15 +1,11 @@
 # VarForm Architecture
 
-## Status
+This document describes how PolyFEM separates the application (`State`) from the
+variational formulations (`VarForm`), and what each part owns. The aims are:
 
-This document describes the VarForm architecture on the `varform` branch after
-removing the legacy `State`.
-
-The current migration target is:
-
-- make the new forward-simulation path small and understandable;
-- move physics-specific solve and output behavior into VarForms;
-- keep shared FEM, mesh, solver, and assembler code independent of `State`;
+- a small and understandable path for forward simulations;
+- physics-specific solve and output code inside the VarForms;
+- shared FEM, mesh, solver, and assembler code that does not depend on `State`.
 
 ## Runtime Routing
 
@@ -19,12 +15,32 @@ The current migration target is:
 2. Forward simulations run through `polyfem::State`.
 3. `State::init` infers the formulation from the materials and asks
    `VarFormFactory` to create it, rejecting unsupported configurations.
+4. Optimizations (an input with `states`) create the differentiable VarForms of
+   their states through the same factory.
+
+`VarFormFactory::unsupported_reason` returns the first option that a
+formulation does not support, and `check_options` warns about the ones it
+ignores. `create` then chooses the class:
+
+| formulation | VarForm |
+| --- | --- |
+| `Laplacian`, `Helmholtz`, `Electrostatics` | `ScalarVarForm` |
+| `LinearElasticity`, `HookeLinearElasticity` | `LinearElasticVarForm`, or a nonlinear elastic form if the input needs one (see below) |
+| other elastic materials, `MultiModels`, `MaterialSum` | `NonlinearElasticStaticVarForm`, or `NonlinearElasticTransientVarForm` with a `time` block |
+| `Stokes`, `NavierStokes`, `OperatorSplitting` | `StokesVarForm`, `NavierStokesVarForm`, `OperatorSplittingVarForm` |
+| `IncompressibleLinearElasticity`, `Bilaplacian` | `IncompressibleElasticVarForm`, `BilaplacianVarForm` |
+| `ThermoElasticity`, `GrowthElasticity`, `NavierStokesFSI` | `ThermoElasticVarForm`, `GrowthElasticVarForm`, `NavierStokesFSIVarForm` |
+
+A linear elastic material uses the nonlinear forms with contact, follower or
+cavity pressures, file, periodic or zero-mean constraints, a macro displacement
+gradient, and, in time-dependent problems, with quasistatic steps, Rayleigh
+damping, or viscous damping.
 
 ## Ownership Boundaries
 
 ### `polyfem::State`
 
-The new `State` is a thin application facade. It owns:
+`State` is a thin application facade. It owns:
 
 - validated and defaulted input arguments;
 - logger and thread initialization;
@@ -37,41 +53,59 @@ solution.
 
 ### `varform::VarForm`
 
-Every current VarForm has one primary FE space. The base class owns the data and
-operations shared by that primary space:
+The base class owns what every formulation has:
 
-- the mesh and geometric mapping data;
-- the primary FE bases and discretization orders;
-- the primary assembler, mass assemblers, RHS assembler, and assembly caches;
-- boundary-node and boundary-element data;
-- preparation, common output, statistics, and output-file lifecycle;
-- the formulation's input arguments, units, paths, and timings.
+- the mesh;
+- the problem (boundary conditions, right-hand side, exact solution);
+- the input arguments, units, output path, statistics, and timings;
+- preparation, the common output, checkpoints, and the output-file lifecycle.
 
-The base class does not attempt to represent every FE space in a future
-multiphysics problem.
+It does not own FE spaces, assemblers, or matrices. `build_fe_space` builds an
+`FESpace` (bases, orders, node maps, and the geometric mapping, which several
+spaces can share) and its `VarFormBoundaryState` for the derived class that owns
+them.
 
 ### Derived VarForms
 
-Derived VarForms own physics-specific behavior and any additional FE spaces.
+Derived VarForms own the physics-specific behavior and all FE spaces. Each has a
+primary space, `space_`, with its assemblers, caches, and boundary state; the
+forms with more unknowns own one more set for each additional space.
 
 - `ScalarVarForm` owns scalar linear solves.
-- `ElasticVarForm` owns output and initialization shared by elasticity forms.
+- `ElasticVarForm` owns the displacement space, and output and initialization
+  shared by the elastic forms.
 - `LinearElasticVarForm` owns linear static and transient elasticity solves.
 - `NonlinearElasticVarForm` owns nonlinear/contact state shared by its static
   and transient subclasses.
-- `FluidVarForm` owns velocity-pressure mixed data shared by Stokes and
-  Navier-Stokes.
-- `IncompressibleElasticVarForm` owns its duplicated pressure space and mixed
+- `FluidVarForm` owns the velocity and pressure spaces shared by `StokesVarForm`
+  (one linear solve per step) and `NavierStokesVarForm` (one nonlinear solve per
+  step).
+- `OperatorSplittingVarForm` owns a velocity and a pressure space, and advances
+  them with separate advection, diffusion, and projection steps.
+- `NavierStokesFSIVarForm` adds the displacement of the fluid mesh to the fluid
+  spaces. With a separate solid mesh it also owns a child
+  `NonlinearElasticTransientVarForm` for the solid. All blocks are solved in one
+  nonlinear problem.
+- `IncompressibleElasticVarForm` owns the pressure space of the mixed
+  formulation and the mixed assemblers.
+- `BilaplacianVarForm` owns the space of the auxiliary variable and the mixed
   assemblers.
-- `BilaplacianVarForm` owns its duplicated auxiliary scalar space and mixed
-  assemblers.
+- `ThermoElasticVarForm` adds a temperature space to
+  `NonlinearElasticVarForm`, with its own problem, mass matrix, and time
+  integrator, and solves both fields in one nonlinear problem.
+- `GrowthElasticVarForm` adds a growth space to `NonlinearElasticVarForm`. The
+  growth is prescribed, or solved in increments of a pseudo-time; there is no
+  `time` block.
 
-Duplicating auxiliary-space bookkeeping in mixed VarForms is intentional. It
-keeps the base class honest: the only universal FE-space assumption is that a
-formulation has at least one primary space.
+The classes in `varforms/diff` derive from the scalar, linear elastic, and
+nonlinear elastic forms and implement `DifferentiableVarForm`, the interface
+that optimizations use. No other form can be differentiated.
 
-`mesh/MMGRemesh` remains a shared mesh utility used by optimization remeshing;
-it does not depend on the removed legacy `State` or its remeshing subsystem.
+Duplicating auxiliary-space bookkeeping in mixed VarForms is intentional, it
+keeps assumptions about the number and the meaning of the spaces out of the base
+class.
+
+`mesh/MMGRemesh` is a shared mesh utility that is used by the remeshing in optimizations.
 
 ## Boundary conditions
 
@@ -94,7 +128,7 @@ loads to select nonlinear elasticity where needed.
 
 ## Lifecycle
 
-The intended new-path lifecycle is:
+The lifecycle of a forward simulation is:
 
 ```text
 State::init(args)
@@ -102,13 +136,14 @@ State::init(args)
   -> select and initialize VarForm
 
 State::load_mesh(...)
-  -> construct mesh
-  -> VarForm::set_mesh(mesh)
+  -> construct mesh and obstacles
+  -> VarForm::set_geometry(geometry)
   -> VarForm-specific mesh initialization
 
 State::solve(solution)
   -> VarForm::solve(solution)
-  -> prepare primary and auxiliary spaces
+  -> VarForm::prepare(): spaces, right-hand side, mass matrix
+  -> continue from the checkpoint, if there is one
   -> solve static or transient problem
 
 caller
@@ -119,7 +154,7 @@ caller
 
 Preparation is an internal, idempotent lifecycle step. Production callers use
 `solve()`, while tests that need prepared FEM data use `VarFormTestAccess`.
-`init()` and `set_mesh()` invalidate prepared data, and derived VarForms clear
+`set_args()`, `init()` and `set_geometry()` invalidate prepared data, and derived VarForms clear
 their owned solve state during reset.
 
 ## Solution Layout
@@ -128,26 +163,42 @@ All VarForms expose one `Eigen::MatrixXd` solution.
 
 Single-space forms store only their primary unknowns.
 
-Mixed forms store one stacked solution:
+Forms with several spaces store one stacked solution, the primary space first:
 
-```text
-[ primary-space DOFs ]
-[ auxiliary-space DOFs ]
-```
+| VarForm | blocks |
+| --- | --- |
+| `FluidVarForm`, `OperatorSplittingVarForm` | velocity, pressure, and the multiplier of the average pressure if no boundary condition fixes the pressure level |
+| `NavierStokesFSIVarForm` | velocity, pressure, mesh displacement; with a solid mesh also the solid displacement and the multipliers of the interface conditions; the multiplier of the average pressure, if needed |
+| `IncompressibleElasticVarForm` | displacement, pressure |
+| `BilaplacianVarForm` | solution, auxiliary variable |
+| `ThermoElasticVarForm` | displacement, temperature |
+| `GrowthElasticVarForm` | displacement, growth |
 
 Each mixed VarForm is responsible for:
 
 - computing its block sizes;
 - expanding primary matrices into the stacked system;
 - splitting the stacked solution for solving and output;
-- keeping algebraic auxiliary variables out of primary time integration.
+- keeping algebraic auxiliary variables out of time integration.
 
-This is the intended direction for future multiphysics work: callers see one
-solution, while the VarForm owns its block interpretation.
+Callers see one solution, while the VarForm owns its block interpretation.
+
+## Checkpoints
+
+A checkpoint stores the input, the mesh, the stacked solution, and the state of
+every time integrator. `VarForm::serialize_checkpoint` and
+`deserialize_checkpoint` handle the solution; a derived form overrides both to
+add the node ordering of its spaces (`write_checkpoint_ordering`), so that a
+different numbering of the nodes in the continued simulation is detected, or
+corrected if `input/checkpoint/reorder` is set. The primary integrator is stored in
+`/checkpoint/state/primary_integrator`; `ThermoElasticVarForm` adds
+`temperature_integrator`, and `NavierStokesFSIVarForm` adds
+`mesh_motion_integrator` and `solid_integrator`. They are restored with
+`restore_checkpoint_integrator`.
 
 ## Output Architecture
 
-Output intentionally remains part of the VarForm lifecycle for this change.
+Output is part of the VarForm lifecycle.
 The writer and VarForm are coupled by small data contracts rather than by
 writer access to VarForm internals.
 
@@ -224,10 +275,10 @@ A new mixed or multiphysics VarForm should additionally:
 
 ## Test Strategy
 
-The migration needs four complementary kinds of tests:
+The forms need four complementary kinds of tests:
 
-- routing tests: verify supported and unsupported scenes select the intended
-  state path;
+- routing tests: verify that supported scenes select the intended VarForm and
+  unsupported ones are rejected;
 - numerical integration tests: verify stored error metrics for representative
   formulations;
 - output contract tests: verify field names, associations, dimensions, and
@@ -235,26 +286,8 @@ The migration needs four complementary kinds of tests:
 - restart tests: verify every transient VarForm can save and resume its own
   time-integrator state.
 
-
 ## Known Gaps
 
-The following are known migration or hardening tasks, not intended parts of the
-final architecture:
-
-- restore and diagnose the disabled 2D homogenization integration test;
-- design state-file naming and restart behavior for VarForms with multiple
-  independent time integrators;
-
-## Deferred Work
-
-Thermoelasticity is intentionally deferred. It will be the first substantial
-test of:
-
-- multiple named or identified FE spaces;
-- multiple time integrators in one VarForm;
-- coupled nonlinear and auxiliary blocks;
-- FE-space selection in materials, boundary conditions, and discretization
-  configuration.
-
-That work should build on the current ownership boundary rather than making the
-base `VarForm` a container for every possible auxiliary space.
+- The scene `standard/homogenization.json` still fails and is listed in
+  `tests/known_issues.txt`.
+- Only the scalar and elastic forms can be used in optimizations.

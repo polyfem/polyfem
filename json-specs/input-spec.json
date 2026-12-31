@@ -132,7 +132,7 @@
         "pointer": "/tests/err_lp",
         "default": 0,
         "type": "float",
-        "doc": "Reference $L^8$ solution's gradient norm."
+        "doc": "Reference $L^8$ solution's norm."
     },
     {
         "pointer": "/tests/margin",
@@ -270,7 +270,7 @@
             ".ply",
             ".mesh"
         ],
-        "doc": "Path of the mesh file to load."
+        "doc": "Path of the mesh file to load. Simulated meshes: .msh, .hybrid or .obj. Obstacles: .msh, .obj, .mesh, .stl, .ply, .off or .wrl."
     },
     {
         "pointer": "/geometry/*/type",
@@ -283,7 +283,7 @@
             "mesh_array"
         ],
         "default": "mesh",
-        "doc": "Type of geometry, currently only one supported. In future we will add stuff like planes, spheres, etc."
+        "doc": "Type of geometry. mesh: a mesh file; mesh_array: copies of a mesh on a grid; plane: an infinite plane; ground: the plane y = height; mesh_sequence: an animated mesh with one file per frame. plane, ground and mesh_sequence are only for obstacles."
     },
     {
         "pointer": "/geometry/*/extract",
@@ -295,7 +295,7 @@
             "surface"
         ],
         "default": "volume",
-        "doc": "Used to extract stuff from the mesh. Eg extract surface extracts the surface from a tet mesh."
+        "doc": "Part of an obstacle that takes part in the contact: surface (the boundary edges in 2D), edges or points. volume, the default, means surface for obstacles. Simulated meshes need volume."
     },
     {
         "pointer": "/geometry/*/unit",
@@ -395,7 +395,7 @@
         "pointer": "/geometry/*/volume_selection",
         "type": "include",
         "spec_file": "selection.json",
-        "doc": "Selection of volume elements"
+        "doc": "Selection of volume elements. Ignored for obstacles."
     },
     {
         "pointer": "/geometry/*/volume_selection",
@@ -422,7 +422,7 @@
         "pointer": "/geometry/*/surface_selection",
         "type": "include",
         "spec_file": "selection.json",
-        "doc": "Selection of surface elements"
+        "doc": "Selection of surface elements. For an obstacle, only a single integer: the ID of its displacement in boundary_conditions/obstacle_displacements or boundary_conditions/dirichlet_boundary."
     },
     {
         "pointer": "/geometry/*/surface_selection",
@@ -441,7 +441,7 @@
         ],
         "default": null,
         "#type_name": "box_side",
-        "doc": "Assigns ids to sides touching the bbox of the model using a threshold. Assigns 1+offset to left, 2+offset to bottom, 3+offset to right, 4+offset to top, 5+offset to front, 6+offset to back, 7+offset to everything else."
+        "doc": "Assigns ids to the sides of the bounding box of the geometry: 1 + id_offset at the minimum of x (left), 2 at the minimum of y (bottom), 3 at the maximum of x (right), 4 at the maximum of y (top), in 3D 5 at the minimum of z (back) and 6 at the maximum of z (front), and 7 for all the others. A primitive is on a side if its barycenter is closer to it than threshold; the first side in this order counts."
     },
     {
         "pointer": "/geometry/*/point_selection/*/id_offset",
@@ -453,13 +453,13 @@
         "pointer": "/geometry/*/curve_selection",
         "type": "object",
         "default": null,
-        "doc": "Selection of curves"
+        "doc": "Not available, accepted for old input files: any value except null is an error for a simulated mesh and ignored for an obstacle."
     },
     {
         "pointer": "/geometry/*/point_selection",
         "type": "include",
         "spec_file": "selection.json",
-        "doc": "Selection of points"
+        "doc": "Selection of points. Ignored for obstacles."
     },
     {
         "pointer": "/geometry/*/point_selection",
@@ -478,7 +478,7 @@
         ],
         "default": null,
         "#type_name": "box_side",
-        "doc": "Assigns ids to sides touching the bbox of the model using a threshold. Assigns 1+offset to left, 2+offset to bottom, 3+offset to right, 4+offset to top, 5+offset to front, 6+offset to back, 7+offset to everything else."
+        "doc": "Assigns ids to the sides of the bounding box of the geometry: 1 + id_offset at the minimum of x (left), 2 at the minimum of y (bottom), 3 at the maximum of x (right), 4 at the maximum of y (top), in 3D 5 at the minimum of z (back) and 6 at the maximum of z (front), and 7 for all the others. A primitive is on a side if its barycenter is closer to it than threshold; the first side in this order counts."
     },
     {
         "pointer": "/geometry/*/surface_selection/*/id_offset",
@@ -508,13 +508,13 @@
         "pointer": "/geometry/*/advanced/normalize_mesh",
         "type": "bool",
         "default": false,
-        "doc": "Rescale the mesh to it fits in the biunit cube"
+        "doc": "Translate and scale the mesh uniformly before all other transformations, so that the minimum corner of its bounding box is the origin and its longest side is 1. Ignored for obstacles."
     },
     {
         "pointer": "/geometry/*/advanced/force_linear_geometry",
         "type": "bool",
         "default": false,
-        "doc": "Discard high-order nodes for curved geometries"
+        "doc": "Not available, accepted for old input files: true is an error for a simulated mesh and ignored for an obstacle."
     },
     {
         "pointer": "/geometry/*/advanced/refinement_location",
@@ -526,7 +526,7 @@
         "pointer": "/geometry/*/advanced/min_component",
         "type": "int",
         "default": -1,
-        "doc": "Size of the minimum component for collision"
+        "doc": "Not available, accepted for old input files: any value except -1 is an error for a simulated mesh and ignored for an obstacle."
     },
     {
         "pointer": "/geometry/*/is_obstacle",
@@ -583,7 +583,7 @@
             ".ply",
             ".mesh"
         ],
-        "doc": "Path of the mesh file to load."
+        "doc": "Path of the mesh of one frame: .msh, .obj, .mesh, .stl, .ply, .off or .wrl."
     },
     {
         "pointer": "/geometry/*/fps",
@@ -693,7 +693,7 @@
             "local_relaxation",
             "type"
         ],
-        "doc": "Settings for adaptive remeshing"
+        "doc": "Not available, accepted for old input files: adaptive remeshing of the simulated mesh was removed, enabled: true is an error and the other settings have no effect."
     },
     {
         "pointer": "/space/remesh/enabled",
@@ -933,7 +933,7 @@
         "pointer": "/space/advanced/discr_order_max",
         "default": 4,
         "type": "int",
-        "doc": "Maximal discretization order in adaptive p-refinement and hp-refinement"
+        "doc": "Highest order that the a priori p-refinement (use_p_ref) assigns to an element, at most 4."
     },
     {
         "pointer": "/space/advanced/isoparametric",
@@ -955,13 +955,13 @@
         "pointer": "/space/advanced/n_boundary_samples",
         "default": -1,
         "type": "int",
-        "doc": "Per-element number of boundary samples for analytic Dirichlet and Neumann boundary conditions."
+        "doc": "Quadrature order for integrals over the boundary (Neumann conditions, pressures, and Dirichlet conditions with bc_method lsq); on edges and along the sides of quads it is the number of points. The larger one of this value and 2p+1 is used, where p is the highest order of the solution and of the geometry."
     },
     {
         "pointer": "/space/advanced/quadrature_order",
         "default": -1,
         "type": "int",
-        "doc": "Minimal quadrature order to use in matrix and rhs assembly; the actual order is determined as min(2*(p-1)+1,quadrature_order)."
+        "doc": "Quadrature order for matrices and right-hand sides; on quads, hexes and along the height of prisms it is the number of points per direction. If it is > 0, it replaces the automatic order for all elements. The automatic one is max(2(p-1), 1) on triangles and tets (max(2p-1, 1) for Navier-Stokes) and 2p on quads, hexes, prisms and pyramids of order p. Polyhedra use at least 4."
     },
     {
         "pointer": "/space/advanced/use_corner_quadrature",
@@ -973,7 +973,7 @@
         "pointer": "/space/advanced/mass_quadrature_order",
         "default": -1,
         "type": "int",
-        "doc": "Minimal quadrature order to use in mass matrix assembler; the actual order is determined as min(2*p+1,quadrature_order)"
+        "doc": "Quadrature order for mass matrices, with the same meaning as quadrature_order. If it is > 0, it replaces the automatic order 2p for elements of order p."
     },
     {
         "pointer": "/space/advanced/integral_constraints",
@@ -991,19 +991,19 @@
         "pointer": "/space/advanced/force_no_ref_for_harmonic",
         "default": false,
         "type": "bool",
-        "doc": "If true, do not do uniform global refinement if the mesh contains polygonal elements."
+        "doc": "Not available, accepted for old input files: it has no effect. Meshes with polygons are never refined automatically, use n_refs of the geometry."
     },
     {
         "pointer": "/space/advanced/B",
         "default": 3,
-        "type": "int",
-        "doc": "The target deviation of the error on elements from perfect element error, for a priori geometry-dependent p-refinement, see 'Decoupling .. ' paper."
+        "type": "float",
+        "doc": "Factor of the error allowed for an element in the a priori p-refinement (use_p_ref), relative to the error of a regular element with the average edge length: smaller values raise the order of more elements. See the paper 'Decoupling Simulation Accuracy from Mesh Quality'."
     },
     {
         "pointer": "/space/advanced/h1_formula",
         "default": false,
         "type": "bool",
-        "doc": ""
+        "doc": "Use the estimate of the $H^1$ error instead of the one of the $L^2$ error in the a priori p-refinement (use_p_ref)."
     },
     {
         "pointer": "/space/advanced/count_flipped_els",
@@ -1318,19 +1318,19 @@
         "pointer": "/contact/use_area_weighting",
         "default": true,
         "type": "bool",
-        "doc": "If using the convergent formulation, whether or not to use area weighting. Currently not implemented."
+        "doc": "If using the convergent formulation, whether or not to use area weighting."
     },
     {
         "pointer": "/contact/use_improved_max_operator",
         "default": true,
         "type": "bool",
-        "doc": "If using the convergent formulation, whether or not to use improved max operator. Currently not implemented."
+        "doc": "If using the convergent formulation, whether or not to use the improved max operator. Not used if collision_set_type is not IPC."
     },
     {
         "pointer": "/contact/use_physical_barrier",
         "default": true,
         "type": "bool",
-        "doc": "If using the convergent formulation, whether or not to use physical barrier stiffness. Currently not implemented."
+        "doc": "If using the convergent formulation, whether or not to use physical barrier stiffness. Not used if barrier is not default."
     },
     {
         "pointer": "/contact/collision_set_type",
@@ -1535,11 +1535,6 @@
         "doc": "Maximum number of threads used; 0 is unlimited."
     },
     {
-        "pointer": "/solver/linear/adjoint_solver",
-        "type": "include",
-        "spec_file": "linear-solver-spec.json"
-    },
-    {
         "pointer": "/solver/augmented_lagrangian",
         "default": null,
         "type": "object",
@@ -1680,19 +1675,19 @@
         "pointer": "/solver/contact/friction_iterations",
         "default": 1,
         "type": "int",
-        "doc": "Maximum number of update iterations for lagged friction formulation (see IPC paper)."
+        "doc": "Maximum number of update iterations for the lagged friction formulation (see IPC paper). 0 disables friction, a negative value means no limit."
     },
     {
         "pointer": "/solver/contact/tangential_adhesion_iterations",
         "default": 1,
         "type": "int",
-        "doc": "Maximum number of update iterations for lagged tangential adhesion formulation (see IPC paper)."
+        "doc": "Maximum number of update iterations for the lagged tangential adhesion formulation (see IPC paper). A negative value means no limit; 0 has the same effect as 1, set tangential_adhesion_coefficient to 0 to disable it."
     },
     {
         "pointer": "/solver/contact/friction_convergence_tol",
         "default": 0.01,
         "type": "float",
-        "doc": "Tolerence for friction convergence"
+        "doc": "Tolerance for the convergence of all lagged terms (friction, tangential adhesion, damping, regularization): the iterations stop when the norm of the gradient is below this value times units/characteristic_length, and times dt for time-dependent problems."
     },
     {
         "pointer": "/solver/contact/barrier_stiffness",
@@ -1828,7 +1823,7 @@
         "pointer": "/solver/advanced/lump_mass_matrix",
         "default": false,
         "type": "bool",
-        "doc": "If true, use diagonal mass matrix with entries on the diagonal equal to the sum of entries in each row of the full mass matrix.}"
+        "doc": "If true, use diagonal mass matrix with entries on the diagonal equal to the sum of entries in each row of the full mass matrix."
     },
     {
         "pointer": "/solver/advanced/lagged_regularization_weight",
@@ -2304,7 +2299,7 @@
         "pointer": "/boundary_conditions/pressure_cavity",
         "default": [],
         "type": "list",
-        "doc": "Gas in a closed cavity of an elastic problem. The value is the pressure above the atmospheric one in the undeformed configuration (a positive value pushes on the walls); it changes with the volume of the cavity like in an adiabatic process. The surface with one id has to be the whole boundary of the cavity or end at fixed nodes."
+        "doc": "Gas in a closed cavity of an elastic problem. The value is minus the pressure of the gas above the atmospheric one (101300 Pa) in the undeformed configuration: a negative value pushes on the walls, like for pressure_boundary. The pressure changes with the volume of the cavity as in an adiabatic process (exponent 1.4). The surface with one id has to be the whole boundary of the cavity or end at fixed nodes."
     },
     {
         "pointer": "/boundary_conditions/pressure_cavity/*",
@@ -2569,31 +2564,31 @@
         "pointer": "/constraints/macro_displacement_gradient/fixed_components",
         "type": "list",
         "default": [],
-        "doc": "Flattened macro displacement-gradient components held at their prescribed values."
+        "doc": "Indices of the components held at their prescribed values: the component in row i and column j has the index i * dim + j, both counted from 0. All other components are unknowns."
     },
     {
         "pointer": "/constraints/macro_displacement_gradient/fixed_components/*",
         "type": "int",
         "min": 0,
-        "doc": "Flattened macro displacement-gradient component."
+        "doc": "Index of a component, row * dim + column."
     },
     {
         "pointer": "/constraints/hard",
         "default": [],
         "type": "list",
-        "doc": "list of file containing hard constraints"
+        "doc": "List of files with hard constraints Ax = b, x is the displacement."
     },
     {
         "pointer": "/constraints/hard/*",
         "default": "",
         "type": "string",
-        "doc": "constraint hdf5 file for hard constraint Ax=b. The file must contain these datasets: local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
+        "doc": "Path of an HDF5 file with a hard constraint Ax = b. Datasets: b and A, a dense matrix or a sparse one in the group A_triplets (rows, cols, values, shape). If b has one column per dimension, the columns of A are nodes and every row holds for each component of the displacement; if b has a single column, the columns of A are degrees of freedom (node * dim + component). The nodes are numbered as the vertices of the input mesh; the optional dataset local2global gives the vertex of each node of A instead."
     },
     {
         "pointer": "/constraints/soft",
         "default": [],
         "type": "list",
-        "doc": "list of file containing soft constraints"
+        "doc": "List of soft constraints, penalties of the form w/2 ||Ax - b||^2, x is the displacement."
     },
     {
         "pointer": "/constraints/soft/*",
@@ -2603,19 +2598,19 @@
             "weight",
             "data"
         ],
-        "doc": "constraint hdf5 file for soft constraint w/2||Ax-b||^2. The file must contain these datasets: weight w, local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
+        "doc": "Soft constraint w/2 ||Ax - b||^2."
     },
     {
         "pointer": "/constraints/soft/*/weight",
         "default": 0,
         "type": "float",
-        "doc": "weight"
+        "doc": "Weight w of the penalty."
     },
     {
         "pointer": "/constraints/soft/*/data",
         "default": "",
         "type": "string",
-        "doc": "constraint hdf5 file for soft constraint w/2||Ax-b||^2. The file must contain these datasets: local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/col A_triplets/rows A_triplets/shape"
+        "doc": "Path of an HDF5 file with A, b and optionally local2global, in the format of the hard constraints."
     },
     {
         "pointer": "/output",
@@ -2721,7 +2716,7 @@
         "pointer": "/output/paraview/high_order_mesh",
         "default": true,
         "type": "bool",
-        "doc": "Enables/disables high-order output for paraview. Supported only for isoparametric or linear meshes with high-order solutions."
+        "doc": "Write the solution on the elements of the mesh, as higher-order Lagrange cells of VTK if needed, instead of sampling it on a fine linear mesh. Only for meshes with linear geometry, unless options/force_high_order is set."
     },
     {
         "pointer": "/output/paraview/volume",
@@ -2751,7 +2746,7 @@
         "pointer": "/output/paraview/fields",
         "default": [],
         "type": "list",
-        "doc": "list of names of fields to export. If empty, all fields are exported. Tensor fields are requested without the index of their column: cauchy_stress, pk1_stress, pk2_stress, F, and with _avg for the averages at the nodes."
+        "doc": "List of names of fields to export. If empty, all fields that the options enable are exported, except the ones that are written only if they are listed here: solution_gradient, pressure_gradient, traction_force, gradient_of_elastic_potential, gradient_of_contact_potential and adaptive_dhat. Tensor fields are requested without the index of their column: cauchy_stress, pk1_stress, pk2_stress, F, and with _avg for the averages at the nodes."
     },
     {
         "pointer": "/output/paraview/fields/*",
@@ -2923,13 +2918,13 @@
         "pointer": "/output/data/stress_mat",
         "default": "",
         "type": "string",
-        "doc": "Exports stress"
+        "doc": "File name to write the Cauchy stress to, one row per quadrature point, element by element (rule of order discr_order): xx, yy, xy in 2D and xx, yy, zz, xy, xz, yz in 3D."
     },
     {
         "pointer": "/output/data/mises",
         "default": "",
         "type": "string",
-        "doc": "File name to write per-node Von Mises stress values to."
+        "doc": "File name to write the von Mises stress to, one value per quadrature point, element by element, in the order of stress_mat."
     },
     {
         "pointer": "/output/data/nodes",
@@ -3045,13 +3040,13 @@
         "pointer": "/output/advanced/save_solve_sequence_debug",
         "default": false,
         "type": "bool",
-        "doc": "saves AL internal steps, for debugging"
+        "doc": "If true, saves the solution after every step of the augmented Lagrangian, for debugging."
     },
     {
         "pointer": "/output/advanced/save_ccd_debug_meshes",
         "default": false,
         "type": "bool",
-        "doc": "saves AL internal steps, for debugging"
+        "doc": "If true, for every line search with contact, writes the collision mesh at the start and at the end of the full step to debug_ccd_0.ply and debug_ccd_1.ply (overwritten every time), and stops with an error if the step that the CCD allows still has intersections. For debugging."
     },
     {
         "pointer": "/output/advanced/save_time_sequence",

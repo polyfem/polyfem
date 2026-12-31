@@ -112,7 +112,7 @@ In total there are 5 kinds of active optimization parameter selection:
 - `active_boundary_ids`: specify boundary id (selection id).
    Supported by: dirichlet boundary var2sim, pressure var2sim
 
-All of them can accept either a json array of int (ex. `"active_geometry_nodes": [1, 2, 3]`) or a file containing such indices. By default, active selection is an empty json list, which implies all active.
+All of them accept a json array of int (ex. `"active_geometry_nodes": [1, 2, 3]`). `active_geometry_nodes` also accepts the path of a text file with the indices. By default, active selection is an empty json list, which implies all active.
 
 **Example: boundary id and time slice selection**
 

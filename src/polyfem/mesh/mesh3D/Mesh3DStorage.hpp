@@ -149,7 +149,7 @@ namespace polyfem
 		///
 		/// The input topology is: points, face_vs (vertices of each face, in order
 		/// around it), cell_fs and cell_fs_flag (faces of each cell and whether
-		/// each one is oriented inward), cell_hex, cell_input_vs and cell_kernel
+		/// the normal of each one points outside the cell), cell_hex, cell_input_vs and cell_kernel
 		/// (and cell_vs for the HEX type). MeshProcessing3D::build_connectivity
 		/// derives everything else:
 		/// - edges sorted by (min, max) vertex id, edge_vs = (min, max);

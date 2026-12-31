@@ -37,6 +37,26 @@ namespace polyfem::mesh
 			return type;
 		}
 
+		/// Warns about the options that are set for an obstacle but only apply to simulated meshes.
+		void warn_ignored_obstacle_options(const json &geometry)
+		{
+			std::vector<std::string> ignored;
+			for (const char *key : {"volume_selection", "point_selection", "geometry_selection", "curve_selection"})
+				if (is_param_valid(geometry, key))
+					ignored.push_back(key);
+
+			const json advanced = geometry.value("advanced", json::object());
+			if (advanced.value("normalize_mesh", false))
+				ignored.push_back("advanced/normalize_mesh");
+			if (advanced.value("force_linear_geometry", false))
+				ignored.push_back("advanced/force_linear_geometry");
+			if (advanced.value("min_component", -1) != -1)
+				ignored.push_back("advanced/min_component");
+
+			if (!ignored.empty())
+				logger().warn("Obstacles ignore the option(s) {}.", fmt::join(ignored, ", "));
+		}
+
 		/// Appends the meshes in order. Every append rebuilds the topology of the whole result, so that merging
 		/// neighbors first takes O(n log n) time instead of O(n^2).
 		std::unique_ptr<Mesh> merge_meshes(std::vector<std::unique_ptr<Mesh>> meshes)
@@ -599,6 +619,7 @@ namespace polyfem::mesh
 				continue;
 
 			const std::string type = geometry_type(geometry);
+			warn_ignored_obstacle_options(geometry);
 			if (type == "mesh" || type == "mesh_array")
 			{
 				SurfaceMesh loaded = load_surface(geometry, dim);

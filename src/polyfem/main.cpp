@@ -132,7 +132,7 @@ int run(int argc, char **argv)
 	command_line.add_option("-o,--output_dir", output_dir, "Directory for output files")->check(CLI::ExistingDirectory | CLI::NonexistentPath);
 
 	bool is_strict = true;
-	command_line.add_flag("-s,--strict_validation,!--ns,!--no_strict_validation", is_strict, "Disables strict validation of input JSON");
+	command_line.add_flag("-s,--strict_validation,!--ns,!--no_strict_validation", is_strict, "Reports unknown options in the input as errors (default); --ns or --no_strict_validation turns this off");
 
 	bool fallback_solver = false;
 	command_line.add_flag("--enable_overwrite_solver", fallback_solver, "If solver in input is not present, falls back to default.");

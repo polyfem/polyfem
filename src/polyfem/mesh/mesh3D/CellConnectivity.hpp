@@ -15,7 +15,7 @@ namespace polyfem::mesh
 	};
 
 	/// Local facets of a standard cell: for each facet, its local vertices,
-	/// ordered so that the facet normal points outside the cell.
+	/// ordered so that the facet normal points inside a cell of positive volume.
 	struct CellDescriptor
 	{
 		int n_vertices;

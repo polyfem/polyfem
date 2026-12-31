@@ -23,8 +23,8 @@ namespace polyfem
 
 		// Returns thread specific storage for further use in `maybe_parallel_for()`.
 		// The return type depends on the threading library used.
-		//     TBB         ⟹ `std::vector<LocalStorage>`
-		//     C++ Threads ⟹ `tbb::enumerable_thread_specific<LocalStorage>`
+		//     TBB         ⟹ `tbb::enumerable_thread_specific<LocalStorage>`
+		//     C++ Threads ⟹ `std::vector<LocalStorage>`
 		//     none        ⟹ `std::array<LocalStorage, 1>`
 		template <typename LocalStorage>
 		inline auto create_thread_storage(const LocalStorage &initial_local_storage);

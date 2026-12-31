@@ -149,12 +149,6 @@
         "doc": "Minimum scaled Jacobian that triggers remeshing."
     },
     {
-        "pointer": "/states/*/reuse_stiffness_factorization",
-        "default": -1,
-        "type": "int",
-        "doc": "Specify the state ID, whose stiffness matrix factorization is used to solve this state. Only relevant for linear problems."
-    },
-    {
         "pointer": "/output",
         "default": null,
         "type": "object",
@@ -488,85 +482,6 @@
         "doc": "A function that is applied to the optimization variables, the entries are applied in the given order."
     },
     {
-        "pointer": "/variable_to_simulation/*/composition/*/dimension",
-        "type": "int"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation",
-        "type": "object",
-        "default": null,
-        "optional": [
-            "translation",
-            "rotation",
-            "rotation_mode",
-            "scale",
-            "dimensions"
-        ]
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/rotation_mode",
-        "type": "string",
-        "default": "xyz",
-        "doc": "Type of rotation, supported are any permutation of [xyz]+, axis_angle, quaternion, or rotation_vector."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/translation",
-        "type": "list",
-        "default": [],
-        "doc": "Translate (two entries for 2D problems or three entries for 3D problems)."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/rotation",
-        "type": "list",
-        "default": [],
-        "doc": "Rotate, in 2D, one number, the rotation angle, in 3D, three or four Euler angles, axis+angle, or a unit quaternion. Depends on rotation mode."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/scale",
-        "type": "list",
-        "default": [],
-        "doc": "Scale by specified factors along axes (two entries for 2D problems or three entries for 3D problems)."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/dimensions",
-        "type": "float",
-        "default": 1,
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/dimensions",
-        "type": "list",
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/dimensions/*",
-        "type": "float",
-        "default": 0
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/translation/*",
-        "type": "float",
-        "default": 0
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/rotation/*",
-        "default": 0,
-        "type": "float"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/transformation/scale/*",
-        "default": 0,
-        "type": "float"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/dimensions",
-        "type": "list"
-    },
-    {
-        "pointer": "/variable_to_simulation/*/composition/*/dimensions/*",
-        "type": "int"
-    },
-    {
         "pointer": "/parameters",
         "type": "string",
         "options": [
@@ -680,7 +595,7 @@
         "pointer": "/solver/advanced/solve_in_order",
         "default": [],
         "type": "list",
-        "doc": "Run forward simulations in order."
+        "doc": "Not used, accepted for old input files. The order of the forward simulations follows from initial_guess of the states."
     },
     {
         "pointer": "/solver/advanced/solve_in_order/*",
