@@ -3,12 +3,18 @@
 #include <polyfem/mesh/mesh3D/MeshProcessing3D.hpp>
 #include <polyfem/mesh/MeshLoader.hpp>
 #include <polyfem/mesh/MeshData.hpp>
+#include <polyfem/mesh/MeshReader.hpp>
 #include <polyfem/io/ResourceIO.hpp>
+#include <polyfem/utils/Logger.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+#include <spdlog/sinks/ostream_sink.h>
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 using namespace polyfem;
 using namespace polyfem::mesh;
@@ -407,4 +413,220 @@ TEST_CASE("hex meshes are oriented so that every hex corner has a positive Jacob
 		check_storage_invariants(*mesh);
 		check_navigation(*mesh);
 	}
+}
+
+namespace
+{
+	/// Mesh of polyhedra from the vertices of the faces of every cell, listed with the normal outside.
+	std::unique_ptr<Mesh> polyhedra(const Eigen::MatrixXd &vertices, const std::vector<std::vector<std::vector<int>>> &cells)
+	{
+		std::stringstream faces, cell_faces;
+		int n_faces = 0;
+		for (const auto &cell : cells)
+		{
+			cell_faces << cell.size();
+			for (int i = 0; i < cell.size(); ++i)
+				cell_faces << " " << n_faces + i;
+			cell_faces << "\n"
+					   << cell.size();
+			for (const auto &face : cell)
+			{
+				cell_faces << " 1";
+				faces << face.size();
+				for (const int v : face)
+					faces << " " << v;
+				faces << "\n";
+				++n_faces;
+			}
+			cell_faces << "\n";
+		}
+
+		std::stringstream input;
+		input << vertices.rows() << " " << n_faces << " " << 3 * cells.size() << "\n"
+			  << vertices << "\n"
+			  << faces.str() << cell_faces.str();
+		for (int c = 0; c < cells.size(); ++c)
+			input << "0\n";
+		return Mesh::create(MeshReader::read_hybrid(input, "test.hybrid"));
+	}
+
+	/// Number of faces of the cells whose flag does not tell whether the face is listed with the normal outside.
+	int n_wrong_orientations(const Mesh3D &mesh)
+	{
+		int n_wrong = 0;
+		for (int c = 0; c < mesh.n_cells(); ++c)
+		{
+			const Eigen::RowVector3d center = mesh.cell_barycenter(c);
+			for (int lf = 0; lf < mesh.n_cell_faces(c); ++lf)
+			{
+				const int f = mesh.cell_face(c, lf);
+				const Eigen::RowVector3d face_center = mesh.face_barycenter(f);
+				Eigen::RowVector3d normal = Eigen::RowVector3d::Zero();
+				for (int lv = 0; lv < mesh.n_face_vertices(f); ++lv)
+				{
+					const Eigen::RowVector3d a = mesh.point(mesh.face_vertex(f, lv)) - face_center;
+					const Eigen::RowVector3d b = mesh.point(mesh.face_vertex(f, (lv + 1) % mesh.n_face_vertices(f))) - face_center;
+					normal += a.cross(b);
+				}
+				n_wrong += (normal.dot(face_center - center) > 0) != bool(mesh.cell_face_orientation(c, lf));
+			}
+		}
+		return n_wrong;
+	}
+
+	std::vector<std::vector<int>> shift_vertices(std::vector<std::vector<int>> faces, const int offset)
+	{
+		for (auto &face : faces)
+			for (int &v : face)
+				v += offset;
+		return faces;
+	}
+
+	const std::vector<std::vector<int>> octahedron = {{0, 2, 4}, {2, 1, 4}, {1, 3, 4}, {3, 0, 4}, {2, 0, 5}, {1, 2, 5}, {3, 1, 5}, {0, 3, 5}};
+
+	Eigen::MatrixXd octahedron_vertices()
+	{
+		Eigen::MatrixXd vertices(6, 3);
+		vertices << 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1;
+		return vertices;
+	}
+} // namespace
+
+TEST_CASE("the area of a quad does not depend on its first vertex", "[mesh_test][mesh3d_storage]")
+{
+	// Prism of height 1 over the quad (0,0), (2,0), (2,1), (0,3), which has area 4
+	Eigen::MatrixXd vertices(8, 3);
+	vertices << 0, 0, 0, 2, 0, 0, 2, 1, 0, 0, 3, 0,
+		0, 0, 1, 2, 0, 1, 2, 1, 1, 0, 3, 1;
+	for (int first = 0; first < 4; ++first)
+	{
+		CAPTURE(first);
+		Eigen::MatrixXi cell(1, 8);
+		for (int i = 0; i < 4; ++i)
+		{
+			cell(i) = (first + i) % 4;
+			cell(4 + i) = 4 + (first + i) % 4;
+		}
+		const auto mesh = Mesh::create(MeshData(vertices, cell));
+		const auto &mesh3d = dynamic_cast<const Mesh3D &>(*mesh);
+		double total = 0;
+		for (int f = 0; f < mesh3d.n_faces(); ++f)
+		{
+			if (std::abs(mesh3d.face_barycenter(f)(2) - 0.5) > 0.4)
+				CHECK(mesh3d.quad_area(f) == Catch::Approx(4));
+			total += mesh3d.quad_area(f);
+		}
+		CHECK(total == Catch::Approx(2 * 4 + 2 + 1 + 3 + std::sqrt(8)));
+	}
+}
+
+TEST_CASE("prisms and pyramids are ordered for every list of faces", "[mesh_test][mesh3d_storage]")
+{
+	Eigen::MatrixXd vertices(6, 3);
+	vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1;
+	std::vector<std::vector<int>> prism = {{0, 2, 1}, {3, 4, 5}, {0, 1, 4, 3}, {1, 2, 5, 4}, {2, 0, 3, 5}};
+
+	Eigen::MatrixXd pyramid_vertices(5, 3);
+	pyramid_vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0.5, 0.5, 1;
+	std::vector<std::vector<int>> pyramid = {{0, 3, 2, 1}, {0, 1, 4}, {1, 2, 4}, {2, 3, 4}, {3, 0, 4}};
+
+	for (int first = 0; first < 5; ++first)
+	{
+		CAPTURE(first);
+		std::rotate(prism.begin(), prism.begin() + 1, prism.end());
+		std::rotate(pyramid.begin(), pyramid.begin() + 1, pyramid.end());
+
+		{
+			const auto mesh = polyhedra(vertices, {prism});
+			const auto &m = dynamic_cast<const Mesh3D &>(*mesh);
+			REQUIRE(m.is_prism(0));
+			const auto v = m.get_ordered_vertices_from_prism(0);
+			const auto p = [&](const int i) { return Eigen::RowVector3d(m.point(v[i])); };
+			CHECK((p(1) - p(0)).cross(p(2) - p(0)).dot(p(3) - p(0)) == Catch::Approx(1));
+			// The two triangles have the same order.
+			for (int i = 1; i < 3; ++i)
+				CHECK((p(3 + i) - p(i) - p(3) + p(0)).norm() < 1e-14);
+		}
+		{
+			const auto mesh = polyhedra(pyramid_vertices, {pyramid});
+			const auto &m = dynamic_cast<const Mesh3D &>(*mesh);
+			REQUIRE(m.is_pyramid(0));
+			const auto v = m.get_ordered_vertices_from_pyramid(0);
+			const auto p = [&](const int i) { return Eigen::RowVector3d(m.point(v[i])); };
+			CHECK(p(4)(2) == 1); // the apex is last
+			CHECK((p(1) - p(0)).cross(p(3) - p(0)).dot(p(4) - p(0)) == Catch::Approx(1));
+			CHECK((p(2) - p(1) - p(3) + p(0)).norm() < 1e-14);
+		}
+	}
+}
+
+TEST_CASE("polyhedra with the vertex count of a standard cell stay polyhedra", "[mesh_test][mesh3d_storage]")
+{
+	const auto mesh = polyhedra(octahedron_vertices(), {octahedron});
+	CHECK_FALSE(mesh->is_prism(0));
+	CHECK(mesh->is_polytope(0));
+
+	// A square pyramid whose base is split into two triangles has 5 vertices and 6 triangles.
+	Eigen::MatrixXd vertices(5, 3);
+	vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0.5, 0.5, 1;
+	const auto bipyramid = polyhedra(vertices, {{{0, 3, 2}, {0, 2, 1}, {0, 1, 4}, {1, 2, 4}, {2, 3, 4}, {3, 0, 4}}});
+	CHECK_FALSE(bipyramid->is_pyramid(0));
+	CHECK(bipyramid->is_polytope(0));
+}
+
+TEST_CASE("the tag of a hexahedron does not depend on its vertex order", "[mesh_test][mesh3d_storage]")
+{
+	// A pyramid touches four of the eight vertices, and all of them are on the boundary.
+	Eigen::MatrixXd vertices(9, 3);
+	vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0.5, 0.5, 2;
+	for (const std::vector<int> &hex : {std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7}, std::vector<int>{7, 6, 5, 4, 3, 2, 1, 0}})
+	{
+		CAPTURE(hex.front());
+		Eigen::MatrixXi cells(2, 8);
+		cells << 0, 0, 0, 0, 0, 0, 0, 0,
+			4, 5, 6, 7, 8, -1, -1, -1;
+		for (int i = 0; i < 8; ++i)
+			cells(0, i) = hex[i];
+		CHECK(Mesh::create(MeshData(vertices, cells))->elements_tag()[0] == ElementType::INTERFACE_CUBE);
+	}
+}
+
+TEST_CASE("refined polyhedra are oriented in every connected component", "[mesh_test][mesh3d_storage]")
+{
+	// Two separate octahedra; the faces of the second one are listed inside out.
+	Eigen::MatrixXd vertices(12, 3);
+	vertices << octahedron_vertices(), octahedron_vertices().rowwise() + Eigen::RowVector3d(5, 0, 0);
+	auto inverted = shift_vertices(octahedron, 6);
+	for (auto &face : inverted)
+		std::reverse(face.begin(), face.end());
+
+	const auto mesh = polyhedra(vertices, {octahedron, inverted});
+	for (int level = 0; level < 2; ++level)
+	{
+		mesh->refine(1, 0.5);
+		CAPTURE(level, mesh->n_cells());
+		CHECK(n_wrong_orientations(dynamic_cast<const Mesh3D &>(*mesh)) == 0);
+	}
+}
+
+TEST_CASE("refinement warns when it changes the cell type", "[mesh_test][mesh3d_storage]")
+{
+	const auto refine_messages = [](Mesh &mesh) {
+		std::ostringstream messages;
+		const auto level = logger().level();
+		logger().set_level(spdlog::level::warn);
+		logger().sinks().push_back(std::make_shared<spdlog::sinks::ostream_sink_mt>(messages));
+		mesh.refine(1, 0.5);
+		logger().sinks().pop_back();
+		logger().set_level(level);
+		return messages.str();
+	};
+
+	Eigen::MatrixXd vertices(6, 3);
+	vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1;
+	Eigen::MatrixXi prism(1, 6), tet(1, 4);
+	prism << 0, 1, 2, 3, 4, 5;
+	tet << 0, 1, 2, 3;
+	CHECK(refine_messages(*Mesh::create(MeshData(vertices, prism))).find("hexahedra and polyhedra") != std::string::npos);
+	CHECK(refine_messages(*Mesh::create(MeshData(vertices.topRows(4), tet))).empty());
 }

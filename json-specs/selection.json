@@ -10,12 +10,12 @@
         "extensions": [
             ".txt"
         ],
-        "doc": "Load ids from a file; the file is required to have one ID per element of the geometry"
+        "doc": "Load ids from a file with one row per primitive. Either a single column with the ID of every primitive, in the order of the mesh (for a surface selection, all edges in 2D and all faces in 3D, also the interior ones), or the ID followed by the zero-based vertices of the primitive in any order; then, primitives that are not listed are not selected."
     },
     {
         "pointer": "/*/threshold",
         "type": "float",
-        "doc": "Threshold for box side selection."
+        "doc": "Threshold for box side selection, in the units of the coordinates. If negative, 1e-7 in 2D and 1e-2 in 3D."
     },
     {
         "pointer": "/*",
@@ -29,7 +29,7 @@
         ],
         "default": null,
         "#type_name": "file",
-        "doc": "Load ids from a file; the file is required to have one ID per element of the geometry"
+        "doc": "Load ids from a file with one row per primitive. Either a single column with the ID of every primitive, in the order of the mesh (for a surface selection, all edges in 2D and all faces in 3D, also the interior ones), or the ID followed by the zero-based vertices of the primitive in any order; then, primitives that are not listed are not selected."
     },
     {
         "pointer": "/*",
@@ -115,7 +115,7 @@
         "pointer": "/*/boundary_only",
         "type": "bool",
         "default": true,
-        "doc": "If true, only elements with at least a face on the geometry boundary are selected."
+        "doc": "If true, only primitives on the boundary of the geometry are selected. Used by surface and point selections; volume and geometry selections ignore it."
     },
     {
         "pointer": "/*/file",
@@ -123,7 +123,7 @@
         "extensions": [
             ".txt"
         ],
-        "doc": "Load ids from a file; the file is required to have one ID per element of the geometry"
+        "doc": "Load ids from a file with one row per primitive. Either a single column with the ID of every primitive, in the order of the mesh (for a surface selection, all edges in 2D and all faces in 3D, also the interior ones), or the ID followed by the zero-based vertices of the primitive in any order; then, primitives that are not listed are not selected."
     },
     {
         "pointer": "/*/id",

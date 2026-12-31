@@ -224,7 +224,7 @@
             "is_obstacle"
         ],
         "type_name": "plane",
-        "doc": "Plane geometry object defined by its origin and normal."
+        "doc": "Plane obstacle through a point, with the normal on the side of the simulated bodies. In 2D, it is a segment centered at the projection of the mesh on the line, which extends on each side by ten times the diagonal of the bounding box of the mesh."
     },
     {
         "pointer": "/geometry/*",
@@ -238,7 +238,7 @@
             "is_obstacle"
         ],
         "type_name": "ground",
-        "doc": "Plane orthogonal to gravity defined by its height."
+        "doc": "Plane obstacle y = height with the simulated bodies above it, in 2D and 3D, for any direction of gravity."
     },
     {
         "pointer": "/geometry/*",
@@ -320,7 +320,7 @@
         "pointer": "/geometry/*/transformation/rotation_mode",
         "type": "string",
         "default": "xyz",
-        "doc": "Type of rotation, supported are any permutation of [xyz]+, axis_angle, quaternion, or rotation_vector."
+        "doc": "Type of rotation in 3D: a sequence of the letters x, y, z (rotations about the fixed axes, applied from left to right), axis_angle, quaternion, or rotation_vector."
     },
     {
         "pointer": "/geometry/*/transformation/translation",
@@ -332,24 +332,19 @@
         "pointer": "/geometry/*/transformation/rotation",
         "type": "list",
         "default": [],
-        "doc": "Rotate, in 2D, one number, the rotation angle, in 3D, three or four Euler angles, axis+angle, or a unit quaternion. Depends on rotation mode."
+        "doc": "Rotate. In 2D, the angle in degrees. In 3D, it depends on rotation_mode: for a sequence of axes, the angles [x, y, z] in degrees about each axis (in this order for every sequence), or one angle if the mode is a single axis; for axis_angle, [angle in degrees, x, y, z]; for quaternion, [x, y, z, w]; for rotation_vector, the axis times the angle in degrees."
     },
     {
         "pointer": "/geometry/*/transformation/scale",
         "type": "list",
         "default": [],
-        "doc": "Scale by specified factors along axes (two entries for 2D problems or three entries for 3D problems)."
-    },
-    {
-        "pointer": "/geometry/*/transformation/dimensions",
-        "type": "float",
-        "default": 1,
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
+        "doc": "Scale by specified factors along axes (two entries for 2D problems or three entries for 3D problems), or by one number along all of them. The factors of a simulated mesh must be positive."
     },
     {
         "pointer": "/geometry/*/transformation/dimensions",
         "type": "list",
-        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems."
+        "default": [],
+        "doc": "Scale the object so that bounding box dimensions match specified dimensions, 2 entries for 2D problems, 3 entries for 3D problems. It replaces scale; for a mesh sequence, it is the size of the first mesh, and the others are scaled by the same factors."
     },
     {
         "pointer": "/geometry/*/transformation/dimensions/*",
@@ -495,7 +490,7 @@
         "pointer": "/geometry/*/n_refs",
         "type": "int",
         "default": 0,
-        "doc": "number of uniform refinements"
+        "doc": "Number of uniform refinements. A tetrahedral mesh is split into tetrahedra; in every other 3D mesh, the cells that are not hexahedra are split into hexahedra around a polyhedron."
     },
     {
         "pointer": "/geometry/*/advanced",

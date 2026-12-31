@@ -4,15 +4,22 @@
 #include <polyfem/solver/SolveData.hpp>
 #include <polyfem/solver/forms/Form.hpp>
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
+#include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/getRSS.h>
 
 #include <spdlog/fmt/fmt.h>
+
+#include <iomanip>
+#include <limits>
 
 namespace polyfem::io
 {
 	EnergyCSVWriter::EnergyCSVWriter(const std::string &path, const solver::SolveData &solve_data)
 		: file(path), solve_data(solve_data)
 	{
+		if (!file)
+			logger().error("Unable to write the energies to {}", path);
+		file << std::setprecision(std::numeric_limits<double>::max_digits10);
 		file << "i,";
 		for (const auto &[name, _] : solve_data.named_forms())
 			file << name << ",";
@@ -47,6 +54,8 @@ namespace polyfem::io
 		const double dt)
 		: file(path), n_bases(n_bases), n_elements(n_elements), t0(t0), dt(dt)
 	{
+		if (!file)
+			logger().error("Unable to write the runtime statistics to {}", path);
 		file << "step,time,forward,remeshing,global_relaxation,peak_mem,#V,#T" << std::endl;
 	}
 

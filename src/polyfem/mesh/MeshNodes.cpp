@@ -184,6 +184,18 @@ namespace polyfem::mesh
 		return primitive_to_node_[primitive_id];
 	}
 
+	bool MeshNodes::starts_at(const int start, const int n, const RowVectorNd &p) const
+	{
+		return (nodes_.row(start) - p).squaredNorm() <= (nodes_.row(start + n - 1) - p).squaredNorm();
+	}
+
+	int MeshNodes::closest_node(const int start, const int n, const RowVectorNd &p) const
+	{
+		Eigen::Index closest;
+		(nodes_.middleRows(start, n).rowwise() - p).rowwise().squaredNorm().minCoeff(&closest);
+		return primitive_to_node_[start + closest];
+	}
+
 	std::vector<int> MeshNodes::node_ids_from_edge(const Navigation::Index &index, const int n_new_nodes)
 	{
 		std::vector<int> res;
@@ -240,7 +252,7 @@ namespace polyfem::mesh
 		{
 			const auto [v, _] = mesh2d->edge_node(index, n_new_nodes, 1);
 
-			if ((node_position(start_node_id) - v).norm() < 1e-10)
+			if (starts_at(start, n_new_nodes, v))
 			{
 				for (int i = 0; i < n_new_nodes; ++i)
 				{
@@ -295,7 +307,7 @@ namespace polyfem::mesh
 		else
 		{
 			const auto [v, _] = mesh3d->edge_node(index, n_new_nodes, 1);
-			if ((node_position(start_node_id) - v).norm() < 1e-10)
+			if (starts_at(start, n_new_nodes, v))
 			{
 				for (int i = 0; i < n_new_nodes; ++i)
 				{
@@ -472,20 +484,7 @@ namespace polyfem::mesh
 					for (int j = 1; j <= end; ++j)
 					{
 						const auto [p, _] = mesh3d->face_node(index, n_new_nodes, n_new_nodesq, i, j);
-
-						bool found = false;
-						for (int k = start; k < start + total_nodes; ++k)
-						{
-							const double dist = (nodes_.row(k) - p).norm();
-							if (dist < 1e-10)
-							{
-								res.push_back(primitive_to_node_[k]);
-								found = true;
-								break;
-							}
-						}
-
-						assert(found);
+						res.push_back(closest_node(start, total_nodes, p));
 					}
 				}
 			}
@@ -503,20 +502,7 @@ namespace polyfem::mesh
 					for (int j = 1; j <= end; ++j)
 					{
 						const auto [p, _] = mesh3d->face_node(index, n_new_nodes, n_new_nodesq, j, i);
-
-						bool found = false;
-						for (int k = start; k < start + total_nodes; ++k)
-						{
-							const double dist = (nodes_.row(k) - p).norm();
-							if (dist < 1e-10)
-							{
-								res.push_back(primitive_to_node_[k]);
-								found = true;
-								break;
-							}
-						}
-
-						assert(found);
+						res.push_back(closest_node(start, total_nodes, p));
 					}
 				}
 			}
@@ -603,20 +589,7 @@ namespace polyfem::mesh
 					for (int j = 1; j <= end; ++j)
 					{
 						const auto [p, _] = mesh3d->face_node(index, n_new_nodes, i, j);
-
-						bool found = false;
-						for (int k = start; k < start + total_nodes; ++k)
-						{
-							const double dist = (nodes_.row(k) - p).norm();
-							if (dist < 1e-10)
-							{
-								res.push_back(primitive_to_node_[k]);
-								found = true;
-								break;
-							}
-						}
-
-						assert(found);
+						res.push_back(closest_node(start, total_nodes, p));
 					}
 				}
 			}

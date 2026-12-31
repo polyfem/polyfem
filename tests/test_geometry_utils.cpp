@@ -479,7 +479,7 @@ TEST_CASE("geometry loader affine transformations", "[geometry][geometry_loader]
 	VectorNd dims3(3);
 	dims3 << 2.0, 0.0, 4.0;
 	json dimensions_transform = identity_transform();
-	dimensions_transform["dimensions"] = json::array({4.0, 6.0});
+	dimensions_transform["dimensions"] = json::array({4.0, 6.0, 0.0});
 	dimensions_transform["rotation"] = json::array();
 	dimensions_transform["translation"] = json::array({1.0, 2.0, 3.0});
 	GeometryLoader::construct_affine_transformation(0.5, dimensions_transform, dims3, A, b);

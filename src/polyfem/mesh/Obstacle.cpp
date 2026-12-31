@@ -299,7 +299,7 @@ namespace polyfem
 				vis_v_.resize(size_x + 1, 2);
 				for (int x = 0; x <= size_x; ++x)
 				{
-					vis_v_.row(x) = (x - size_x / 2.0) * tangent;
+					vis_v_.row(x) = point() + (x - size_x / 2.0) * tangent;
 				}
 
 				vis_e_.resize(size_x, 2);
@@ -329,12 +329,14 @@ namespace polyfem
 					tangent_y = normal.cross(cross_y).normalized();
 				}
 
+				const auto vertex = [](const int x, const int y) { return x * (size_y + 1) + y; };
+
 				vis_v_.resize((size_x + 1) * (size_y + 1), 3);
 				for (int x = 0; x <= size_x; ++x)
 				{
 					for (int y = 0; y <= size_y; ++y)
 					{
-						vis_v_.row(x * size_y + y) = (x - size_x / 2.0) * tangent_x + (y - size_y / 2.0) * tangent_y;
+						vis_v_.row(vertex(x, y)) = point() + (x - size_x / 2.0) * tangent_x + (y - size_y / 2.0) * tangent_y;
 					}
 				}
 
@@ -343,8 +345,8 @@ namespace polyfem
 				{
 					for (int y = 0; y < size_y; ++y)
 					{
-						vis_f_.row(2 * (x * size_x + y)) << x * size_x + y, x * size_x + y + 1, (x + 1) * size_x + y;
-						vis_f_.row(2 * (x * size_x + y) + 1) << x * size_x + y + 1, (x + 1) * size_x + (y + 1), (x + 1) * size_x + y;
+						vis_f_.row(2 * (x * size_y + y)) << vertex(x, y), vertex(x, y + 1), vertex(x + 1, y);
+						vis_f_.row(2 * (x * size_y + y) + 1) << vertex(x, y + 1), vertex(x + 1, y + 1), vertex(x + 1, y);
 					}
 				}
 

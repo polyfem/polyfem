@@ -217,24 +217,27 @@ namespace polyfem
 				return Eigen::Matrix3d::Identity(3, 3);
 			}
 
+			const auto check_size = [&](const Eigen::Index size, const Eigen::Index expected) {
+				if (size != expected)
+					log_and_throw_error("Rotation {} with rotation_mode \"{}\" needs {} entries.", jr.dump(), mode, expected);
+			};
+
 			Eigen::VectorXd r;
-			if (jr.is_number())
+			if (jr.is_number() || jr.size() == 1)
 			{
+				if (mode != "x" && mode != "y" && mode != "z")
+					log_and_throw_error("Rotation {} is a single angle, which needs rotation_mode \"x\", \"y\" or \"z\", not \"{}\".", jr.dump(), mode);
 				r.setZero(3);
-				assert(mode.size() == 1); // must be either "x", "y", or "z"
-				int i = mode[0] - 'x';
-				assert(i >= 0 && i < 3);
-				r[i] = jr.get<double>();
+				r[mode[0] - 'x'] = (jr.is_number() ? jr : jr[0]).get<double>();
 			}
 			else
 			{
-				assert(jr.is_array());
 				r = jr;
 			}
 
 			if (mode == "axis_angle")
 			{
-				assert(r.size() == 4);
+				check_size(r.size(), 4);
 				double angle = deg2rad(r[0]); // NOTE: assumes input angle is in degrees
 				Eigen::Vector3d axis = r.tail<3>().normalized();
 				return Eigen::AngleAxisd(angle, axis).toRotationMatrix();
@@ -242,8 +245,8 @@ namespace polyfem
 
 			if (mode == "quaternion")
 			{
-				assert(r.size() == 4);
-				Eigen::Vector4d q = r.normalized();
+				check_size(r.size(), 4);
+				Eigen::Vector4d q = r.normalized(); // x, y, z, w
 				return Eigen::Quaterniond(q).toRotationMatrix();
 			}
 
@@ -252,7 +255,7 @@ namespace polyfem
 
 			if (mode == "rotation_vector")
 			{
-				assert(r.size() == 3);
+				check_size(r.size(), 3);
 				double angle = r.norm();
 				if (angle != 0)
 				{
@@ -264,12 +267,21 @@ namespace polyfem
 				}
 			}
 
+			if (mode.empty() || mode.find_first_not_of("xyz") != std::string::npos)
+				log_and_throw_error(
+					"Unknown rotation_mode \"{}\"; use a sequence of the letters x, y, and z, or axis_angle, quaternion, or rotation_vector.", mode);
+			// The angles are about x, y, and z; the last ones can be missing if the mode does not use them.
+			const int n_used = *std::max_element(mode.begin(), mode.end()) - 'x' + 1;
+			if (r.size() < n_used)
+				check_size(r.size(), n_used);
+			else if (r.size() > 3)
+				check_size(r.size(), 3);
+
 			Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
 
 			for (int i = 0; i < mode.size(); i++)
 			{
 				int j = mode[i] - 'x';
-				assert(j >= 0 && j < 3);
 				Eigen::Vector3d axis = Eigen::Vector3d::Zero();
 				axis[j] = 1;
 				R = Eigen::AngleAxisd(r[j], axis).toRotationMatrix() * R;

@@ -50,12 +50,12 @@ namespace polyfem::io
 		return load(path, vertices, cells, elements, weights, body_ids, boundary_elements, boundary_ids, node_data_name, node_data);
 	}
 
-	bool MshReader::load(const std::string &path, Eigen::MatrixXd &vertices, Eigen::MatrixXi &cells, std::vector<std::vector<int>> &elements, std::vector<std::vector<double>> &weights, std::vector<int> &body_ids, std::vector<std::vector<int>> &boundary_elements, std::vector<int> &boundary_ids)
+	bool MshReader::load(const std::string &path, Eigen::MatrixXd &vertices, Eigen::MatrixXi &cells, std::vector<std::vector<int>> &elements, std::vector<std::vector<double>> &weights, std::vector<int> &body_ids, std::vector<std::vector<int>> &boundary_elements, std::vector<int> &boundary_ids, int *cell_dimension)
 	{
 		std::vector<std::string> node_data_name;
 		std::vector<std::vector<double>> node_data;
 
-		return load(path, vertices, cells, elements, weights, body_ids, boundary_elements, boundary_ids, node_data_name, node_data);
+		return load(path, vertices, cells, elements, weights, body_ids, boundary_elements, boundary_ids, node_data_name, node_data, cell_dimension);
 	}
 
 	bool MshReader::load(const std::string &path, Eigen::MatrixXd &vertices, Eigen::MatrixXi &cells, std::vector<std::vector<int>> &elements, std::vector<std::vector<double>> &weights, std::vector<int> &body_ids, std::vector<std::string> &node_data_name, std::vector<std::vector<double>> &node_data)
@@ -66,7 +66,7 @@ namespace polyfem::io
 		return load(path, vertices, cells, elements, weights, body_ids, boundary_elements, boundary_ids, node_data_name, node_data);
 	}
 
-	bool MshReader::load(const std::string &path, Eigen::MatrixXd &vertices, Eigen::MatrixXi &cells, std::vector<std::vector<int>> &elements, std::vector<std::vector<double>> &weights, std::vector<int> &body_ids, std::vector<std::vector<int>> &boundary_elements, std::vector<int> &boundary_ids, std::vector<std::string> &node_data_name, std::vector<std::vector<double>> &node_data)
+	bool MshReader::load(const std::string &path, Eigen::MatrixXd &vertices, Eigen::MatrixXi &cells, std::vector<std::vector<int>> &elements, std::vector<std::vector<double>> &weights, std::vector<int> &body_ids, std::vector<std::vector<int>> &boundary_elements, std::vector<int> &boundary_ids, std::vector<std::string> &node_data_name, std::vector<std::vector<double>> &node_data, int *cell_dimension)
 	{
 		if (!std::filesystem::exists(path))
 		{
@@ -96,14 +96,22 @@ namespace polyfem::io
 		const int max_tag = nodes.max_node_tag;
 		int dim = -1;
 
-		assert(els.entity_blocks.size() > 0);
 		for (const auto &e : els.entity_blocks)
 		{
 			dim = std::max(dim, e.entity_dim);
 		}
-		assert(dim == 2 || dim == 3);
+		if (dim != 2 && dim != 3)
+			log_and_throw_error("{} contains neither surface nor volume elements.", path);
+		if (cell_dimension != nullptr)
+			*cell_dimension = dim;
 
-		vertices.resize(n_vertices, dim);
+		// Surface elements are a 2D mesh or a surface in 3D, which needs z.
+		bool is_3d = dim == 3;
+		for (const auto &n : nodes.entity_blocks)
+			for (int i = 2; i < n.num_nodes_in_block * 3; i += 3)
+				is_3d = is_3d || n.data[i] != 0;
+
+		vertices.resize(n_vertices, is_3d ? 3 : 2);
 		std::vector<int> tag_to_index = std::vector<int>(max_tag + 1, -1);
 		if (n_vertices != max_tag)
 			logger().warn("MSH file contains more node tags than nodes, condensing nodes which will break input node ordering.");
@@ -115,10 +123,8 @@ namespace polyfem::io
 			{
 				const int node_id = n_vertices != max_tag ? (index++) : (n.tags[i / 3] - 1);
 
-				if (dim == 2)
-					vertices.row(node_id) << n.data[i], n.data[i + 1];
-				if (dim == 3)
-					vertices.row(node_id) << n.data[i], n.data[i + 1], n.data[i + 2];
+				for (int d = 0; d < vertices.cols(); ++d)
+					vertices(node_id, d) = n.data[i + d];
 
 				assert(n.tags[i / 3] < tag_to_index.size());
 				tag_to_index[n.tags[i / 3]] = node_id;
@@ -163,8 +169,18 @@ namespace polyfem::io
 				cells_cols = std::max(cells_cols, 5);
 				num_els += e.num_elements_in_block;
 			}
+			else
+			{
+				log_and_throw_error("{} contains elements of the unsupported Gmsh type {} ({} nodes).",
+									path, type, mshio::nodes_per_element(type));
+			}
 		}
-		assert(cells_cols > 0);
+
+		const auto node_index = [&](const size_t tag) {
+			if (tag >= tag_to_index.size() || tag_to_index[tag] < 0)
+				log_and_throw_error("{} contains an element with node {}, which is not in the list of nodes.", path, tag);
+			return tag_to_index[tag];
+		};
 
 		std::unordered_map<int, int> entity_tag_to_physical_tag;
 		std::unordered_map<int, int> boundary_entity_tag_to_physical_tag;
@@ -202,12 +218,7 @@ namespace polyfem::io
 			{
 				std::vector<int> corners(n_corners);
 				for (int j = 0; j < n_corners; ++j)
-				{
-					const int node_tag = e.data[i + j + 1];
-					assert(node_tag >= 0 && node_tag < tag_to_index.size());
-					corners[j] = tag_to_index[node_tag];
-					assert(corners[j] >= 0 && corners[j] < n_vertices);
-				}
+					corners[j] = node_index(e.data[i + j + 1]);
 				boundary_elements.emplace_back(std::move(corners));
 				boundary_ids.push_back(physical_tag->second);
 			}
@@ -246,18 +257,10 @@ namespace polyfem::io
 				{
 					int index = 0;
 					for (int j = i + 1; j <= i + local_cells_cols; ++j)
-					{
-						const int v_index = tag_to_index[e.data[j]];
-						assert(v_index < n_vertices);
-						cells(cell_index, index++) = v_index;
-					}
+						cells(cell_index, index++) = node_index(e.data[j]);
 
 					for (int j = i + 1; j < i + 1 + n_nodes; ++j)
-					{
-						const int v_index = tag_to_index[e.data[j]];
-						assert(v_index < n_vertices);
-						elements[cell_index].push_back(v_index);
-					}
+						elements[cell_index].push_back(node_index(e.data[j]));
 
 					const auto &it = entity_tag_to_physical_tag.find(e.entity_tag);
 					body_ids[cell_index] =

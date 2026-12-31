@@ -7,6 +7,7 @@
 
 #include <igl/barycentric_coordinates.h>
 
+#include <algorithm>
 #include <unordered_map>
 
 using namespace polyfem::utils;
@@ -166,6 +167,9 @@ namespace polyfem
 			}
 			else
 			{
+				if (std::any_of(elements_tag().begin(), elements_tag().end(), [](const ElementType tag) { return tag == ElementType::SIMPLEX || tag == ElementType::PRISM || tag == ElementType::PYRAMID; }))
+					logger().warn("Refinement splits the tets, prisms, and pyramids of a mesh with several cell types into hexahedra and polyhedra.");
+
 				for (size_t i = 0; i < elements_tag().size(); ++i)
 				{
 					if (elements_tag()[i] == ElementType::INTERIOR_POLYTOPE || elements_tag()[i] == ElementType::BOUNDARY_POLYTOPE)
@@ -1261,7 +1265,6 @@ namespace polyfem
 				if (mesh_.cell_hex[c])
 				{
 					bool attaching_non_hex = false, on_boundary = false;
-					;
 					for (auto vid : ele_vs)
 					{
 						for (auto eleid : mesh_.vertex_hs[vid])
@@ -1271,11 +1274,8 @@ namespace polyfem
 								break;
 							}
 						if (mesh_.vertex_boundary[vid])
-						{
 							on_boundary = true;
-							break;
-						}
-						if (on_boundary || attaching_non_hex)
+						if (attaching_non_hex)
 							break;
 					}
 					if (attaching_non_hex)
@@ -1421,15 +1421,27 @@ namespace polyfem
 				}
 			}
 
-			// TODO correct?
+			// The number of vertices is not enough: for example, an octahedron has as many as a prism.
 			for (int c = 0; c < mesh_.n_cells(); ++c)
 			{
 				const int nv = mesh_.cell_vs.row_size(c);
-				if (nv == 4)
+				if (nv < 4 || nv > 6)
+					continue;
+
+				int n_triangles = 0, n_quads = 0;
+				for (auto fid : mesh_.cell_fs[c])
+				{
+					n_triangles += mesh_.face_vs.row_size(fid) == 3;
+					n_quads += mesh_.face_vs.row_size(fid) == 4;
+				}
+				if (n_triangles + n_quads != mesh_.cell_fs.row_size(c))
+					continue;
+
+				if (nv == 4 && n_triangles == 4 && n_quads == 0)
 					ele_tag[c] = ElementType::SIMPLEX;
-				else if (nv == 5)
+				else if (nv == 5 && n_triangles == 4 && n_quads == 1)
 					ele_tag[c] = ElementType::PYRAMID;
-				else if (nv == 6)
+				else if (nv == 6 && n_triangles == 2 && n_quads == 3)
 					ele_tag[c] = ElementType::PRISM;
 			}
 		}
@@ -1446,11 +1458,12 @@ namespace polyfem
 			const auto v3 = point(vertices[2]);
 			const auto v4 = point(vertices[3]);
 
+			// Triangles v1, v2, v3 and v1, v3, v4
 			const Eigen::Vector3d e0 = (v2 - v1).transpose();
 			const Eigen::Vector3d e1 = (v3 - v1).transpose();
 
-			const Eigen::Vector3d e2 = (v2 - v4).transpose();
-			const Eigen::Vector3d e3 = (v3 - v4).transpose();
+			const Eigen::Vector3d e2 = (v3 - v1).transpose();
+			const Eigen::Vector3d e3 = (v4 - v1).transpose();
 
 			return e0.cross(e1).norm() / 2 + e2.cross(e3).norm() / 2;
 		}

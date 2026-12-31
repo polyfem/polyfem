@@ -994,6 +994,7 @@ namespace polyfem::varform
 				const basis::ElementBases &bs = space_.basis_list()[e];
 				const basis::ElementBases &gbs = space_.geometry_basis_list()[e];
 				vals.compute(e, mesh_->is_volume(), points, bs, gbs);
+				utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normals, vals.jac_it, weights);
 
 				for (int n = 0; n < normals.rows(); ++n)
 				{

@@ -187,13 +187,15 @@ namespace polyfem
 			const std::filesystem::path &path,
 			const std::optional<double> quality_threshold)
 		{
-			mesh::MmgOptions options;
-			options.optim = true;
-
 			Eigen::MatrixXd vertices;
 			Eigen::MatrixXi elements;
 			opt_state.varforms[state]->get_vertices(vertices);
 			opt_state.varforms[state]->get_elements(elements);
+
+			mesh::MmgOptions options;
+			options.optim = true;
+			// The distance to the input boundary is a length: scale it with the mesh.
+			options.hausd *= (vertices.colwise().maxCoeff() - vertices.colwise().minCoeff()).norm();
 
 			Eigen::MatrixXd remeshed_vertices;
 			Eigen::MatrixXi remeshed_boundary;

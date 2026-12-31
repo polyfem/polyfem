@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <istream>
 #include <string>
 #include <vector>
 
@@ -48,9 +49,9 @@ namespace polyfem::io
 			std::vector<std::vector<int>> &L);
 
 		/// @brief Read a mesh from an already opened ascii obj file
-		/// @param[in] obj_file  pointer to already opened .obj file
+		/// @param[in] obj_file  already opened .obj file
 		static bool read(
-			FILE *obj_file,
+			std::istream &obj_file,
 			std::vector<std::vector<double>> &V,
 			std::vector<std::vector<double>> &TC,
 			std::vector<std::vector<double>> &N,

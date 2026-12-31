@@ -988,5 +988,59 @@ namespace polyfem
 
 			return true;
 		}
+
+		void utils::BoundarySampler::apply_surface_measure(
+			const LocalBoundary &local_boundary,
+			const Eigen::VectorXi &global_primitive_ids,
+			const Eigen::MatrixXd &normals,
+			const std::vector<Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3>> &jac_it,
+			Eigen::VectorXd &weights)
+		{
+			for (int i = 0; i < local_boundary.size(); ++i)
+			{
+				Eigen::MatrixXd corners; // of the facet in the reference element
+				switch (local_boundary.type())
+				{
+				case BoundaryType::TRI_LINE:
+					corners = tri_local_node_coordinates_from_edge(local_boundary[i]);
+					break;
+				case BoundaryType::QUAD_LINE:
+					corners = quad_local_node_coordinates_from_edge(local_boundary[i]);
+					break;
+				case BoundaryType::TRI:
+					corners = tet_local_node_coordinates_from_face(local_boundary[i]);
+					break;
+				case BoundaryType::QUAD:
+					corners = hex_local_node_coordinates_from_face(local_boundary[i]);
+					break;
+				case BoundaryType::PRISM:
+					corners = prism_local_node_coordinates_from_face(local_boundary[i]);
+					break;
+				case BoundaryType::PYRAMID:
+					corners = pyramid_local_node_coordinates_from_face(local_boundary[i]);
+					break;
+				default:
+					return; // no reference element
+				}
+
+				double reference_area = (corners.row(1) - corners.row(0)).norm();
+				if (corners.cols() == 3)
+				{
+					const Eigen::RowVector3d e0 = corners.row(1) - corners.row(0);
+					const Eigen::RowVector3d e1 = corners.row(2) - corners.row(1);
+					reference_area = e0.cross(e1).norm() / (corners.rows() == 3 ? 2 : 1);
+				}
+
+				double flat_area = 0;
+				for (int n = 0; n < weights.size(); ++n)
+					if (global_primitive_ids(n) == local_boundary.global_primitive_id(i))
+						flat_area += weights(n);
+
+				// jac_it is the inverse Jacobian, and the normal belongs to a facet with area |det J| |J^-T n|.
+				for (int n = 0; n < weights.size(); ++n)
+					if (global_primitive_ids(n) == local_boundary.global_primitive_id(i))
+						weights(n) *= reference_area / flat_area * (normals.row(n) * jac_it[n]).norm() / std::abs(jac_it[n].determinant());
+			}
+		}
 	} // namespace utils
 } // namespace polyfem

@@ -659,8 +659,7 @@ namespace polyfem::io
 		{
 			const int el = lb.element_id();
 			const basis::ElementBases &b = bases[el];
-			Eigen::MatrixXd ref_nodes;
-			if (b.bases.empty() || !element_ref_nodes(mesh, el, b, ref_nodes))
+			if (b.bases.empty())
 				continue;
 
 			// the rational pyramid bases are 0/0 at the apex (z=1), which is a
@@ -668,12 +667,17 @@ namespace polyfem::io
 			// evaluated below via the nodal limit (apex basis 1, all others 0)
 			int apex_node = -1;
 			if (mesh.is_pyramid(el))
+			{
+				Eigen::MatrixXd ref_nodes;
+				if (!element_ref_nodes(mesh, el, b, ref_nodes))
+					continue;
 				for (int i = 0; i < ref_nodes.rows(); ++i)
 					if (std::abs(ref_nodes(i, 2) - 1.0) < 1e-12)
 					{
 						apex_node = i;
 						break;
 					}
+			}
 
 			for (int j = 0; j < lb.size(); ++j)
 			{
@@ -737,6 +741,15 @@ namespace polyfem::io
 					const auto it = std::find(local_to_global.begin(), local_to_global.end(), gv[k]);
 					assert(it != local_to_global.end());
 					c[k] = ref_vertices.row(std::distance(local_to_global.begin(), it));
+				}
+
+				// The faces of hexahedra are listed in the opposite direction of the ones of the other cells: use the
+				// direction with the normal inside for all of them; the triangles are inverted below.
+				const Eigen::RowVector3d center = ref_vertices.colwise().mean();
+				if ((c[1] - c[0]).cross(c[2] - c[0]).dot(c[0] - center) > 0)
+				{
+					std::reverse(gv.begin() + 1, gv.end());
+					std::reverse(c.begin() + 1, c.end());
 				}
 
 				Eigen::MatrixXd pts;
@@ -955,6 +968,7 @@ namespace polyfem::io
 			std::vector<bool> visited_node(n_bases, false);
 
 			std::stringstream print_warning;
+			int n_skipped_quads = 0;
 
 			// Hybrid (prism/pyramid) meshes: element orders can differ across an
 			// interface (anisotropic prisms promote their tet/pyramid neighbors),
@@ -1147,7 +1161,7 @@ namespace polyfem::io
 
 						if (loc_nodes.size() != 4)
 						{
-							logger().trace("skipping element {} since it is not Q1", eid);
+							++n_skipped_quads;
 							continue;
 						}
 
@@ -1548,6 +1562,8 @@ namespace polyfem::io
 
 			if (print_warning.str().size() > 0)
 				logger().warn("Skipping faces as theys have {} nodes, boundary export supported up to p4", print_warning.str());
+			if (n_skipped_quads > 0)
+				logger().warn("Skipping {} hexahedron faces that are not linear in the boundary export", n_skipped_quads);
 
 			// downstream consumers (e.g. the shape-derivative code) expect every
 			// FE node to have a row, as the pre-split extraction guaranteed

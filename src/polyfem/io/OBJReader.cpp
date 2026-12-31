@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 
 #include <igl/edges.h>
 #include <igl/list_to_matrix.h>
@@ -22,10 +23,10 @@ namespace polyfem::io
 {
 	namespace
 	{
-		std::string remove_newline(std::string s)
+		/// Numbers up to the first word that is not a number.
+		std::vector<double> read_numbers(std::istream &words)
 		{
-			s.erase(std::remove(s.begin(), s.end(), '\n'), s.end());
-			return s;
+			return {std::istream_iterator<double>(words), std::istream_iterator<double>()};
 		}
 	} // namespace
 
@@ -40,8 +41,8 @@ namespace polyfem::io
 		std::vector<std::vector<int>> &L)
 	{
 		// Open file, and check for error
-		FILE *obj_file = fopen(obj_file_name.c_str(), "r");
-		if (obj_file == NULL)
+		std::ifstream obj_file(obj_file_name);
+		if (!obj_file)
 		{
 			logger().error("OBJReader::read: {:s} could not be opened!", obj_file_name);
 			return false;
@@ -50,7 +51,7 @@ namespace polyfem::io
 	}
 
 	bool OBJReader::read(
-		FILE *obj_file,
+		std::istream &obj_file,
 		std::vector<std::vector<double>> &V,
 		std::vector<std::vector<double>> &TC,
 		std::vector<std::vector<double>> &N,
@@ -77,30 +78,27 @@ namespace polyfem::io
 		std::string l("l");
 		std::string tic_tac_toe("#");
 
-		const int LINE_MAX_LEN = 2048;
-
-		char line[LINE_MAX_LEN];
+		std::string line;
 		int line_no = 1;
-		while (fgets(line, LINE_MAX_LEN, obj_file) != NULL)
+		while (std::getline(obj_file, line))
 		{
-			char type[LINE_MAX_LEN];
+			std::istringstream words(line);
 			// Read first word containing type
-			if (sscanf(line, "%s", type) == 1)
+			std::string type;
+			if (words >> type)
 			{
-				// Get pointer to rest of line right after type
-				char *rest_of_line = &line[strlen(type)];
 				if (type == v)
 				{
-					std::istringstream ls(&line[1]);
-					std::vector<double> vertex{std::istream_iterator<double>(ls),
-											   std::istream_iterator<double>()};
+					std::vector<double> vertex = read_numbers(words);
+					// A weight or a color can follow the coordinates.
+					if (vertex.size() > 3)
+						vertex.resize(3);
 
 					// if (vertex.size() < 3) {
 					//     logger().error(
 					//         "OBJReader::read: vertex on line {:d} should have at "
 					//         "least 3 coordinates",
 					//         line_no);
-					//     fclose(obj_file);
 					//     return false;
 					// }
 
@@ -108,44 +106,31 @@ namespace polyfem::io
 				}
 				else if (type == vn)
 				{
-					double x[3];
-					int count =
-						sscanf(rest_of_line, "%lf %lf %lf\n", &x[0], &x[1], &x[2]);
-					if (count != 3)
+					std::vector<double> normal = read_numbers(words);
+					if (normal.size() < 3)
 					{
 						logger().error(
 							"OBJReader::read: normal on line {:d} should have 3 "
 							"coordinates",
 							line_no);
-						fclose(obj_file);
 						return false;
 					}
-					std::vector<double> normal(count);
-					for (int i = 0; i < count; i++)
-					{
-						normal[i] = x[i];
-					}
+					normal.resize(3);
 					N.push_back(normal);
 				}
 				else if (type == vt)
 				{
-					double x[3];
-					int count =
-						sscanf(rest_of_line, "%lf %lf %lf\n", &x[0], &x[1], &x[2]);
-					if (count != 2 && count != 3)
+					std::vector<double> tex = read_numbers(words);
+					if (tex.size() < 2)
 					{
 						logger().error(
 							"OBJReader::read: texture coords on line {:d} should have "
 							"2 or 3 coordinates (has {:d})",
-							line_no, count);
-						fclose(obj_file);
+							line_no, tex.size());
 						return false;
 					}
-					std::vector<double> tex(count);
-					for (int i = 0; i < count; i++)
-					{
-						tex[i] = x[i];
-					}
+					if (tex.size() > 3)
+						tex.resize(3);
 					TC.push_back(tex);
 				}
 				else if (type == f)
@@ -163,31 +148,28 @@ namespace polyfem::io
 					std::vector<int> ftc;
 					std::vector<int> fn;
 					// Read each "word" after type
-					char word[LINE_MAX_LEN];
-					int offset;
-					while (sscanf(rest_of_line, "%s%n", word, &offset) == 1)
+					std::string word;
+					while (words >> word)
 					{
-						// adjust offset
-						rest_of_line += offset;
 						// Process word
 						long int i, it, in;
-						if (sscanf(word, "%ld/%ld/%ld", &i, &it, &in) == 3)
+						if (sscanf(word.c_str(), "%ld/%ld/%ld", &i, &it, &in) == 3)
 						{
 							f.push_back(shift(i));
 							ftc.push_back(shift_t(it));
 							fn.push_back(shift_n(in));
 						}
-						else if (sscanf(word, "%ld/%ld", &i, &it) == 2)
+						else if (sscanf(word.c_str(), "%ld/%ld", &i, &it) == 2)
 						{
 							f.push_back(shift(i));
 							ftc.push_back(shift_t(it));
 						}
-						else if (sscanf(word, "%ld//%ld", &i, &in) == 2)
+						else if (sscanf(word.c_str(), "%ld//%ld", &i, &in) == 2)
 						{
 							f.push_back(shift(i));
 							fn.push_back(shift_n(in));
 						}
-						else if (sscanf(word, "%ld", &i) == 1)
+						else if (sscanf(word.c_str(), "%ld", &i) == 1)
 						{
 							f.push_back(shift(i));
 						}
@@ -197,7 +179,6 @@ namespace polyfem::io
 								"OBJReader::read: face on line {:d} has invalid "
 								"element format",
 								line_no);
-							fclose(obj_file);
 							return false;
 						}
 					}
@@ -220,15 +201,17 @@ namespace polyfem::io
 						logger().error(
 							"OBJReader::read: face on line {:d} has invalid format",
 							line_no);
-						fclose(obj_file);
 						return false;
 					}
 				}
 				else if (type == l)
 				{
-					std::istringstream ls(&line[1]);
-					std::vector<int> polyline{std::istream_iterator<int>(ls),
-											  std::istream_iterator<int>()};
+					// Read the vertex index of each "v" or "v/vt"
+					std::vector<int> polyline;
+					std::string word;
+					int vertex;
+					while (words >> word && sscanf(word.c_str(), "%d", &vertex) == 1)
+						polyline.push_back(vertex);
 
 					if (polyline.size() < 2)
 					{
@@ -236,7 +219,6 @@ namespace polyfem::io
 							"OBJReader::read: line element on line {:d} should have "
 							"at least 2 vertices",
 							line_no);
-						fclose(obj_file);
 						return false;
 					}
 
@@ -249,20 +231,16 @@ namespace polyfem::io
 					L.push_back(polyline);
 				}
 				else if (
-					strlen(type) >= 1
-					&& (type[0] == '#' || type[0] == 'g' || type[0] == 's'
-						|| strcmp("usemtl", type) == 0
-						|| strcmp("mtllib", type) == 0))
+					type[0] == '#' || type[0] == 'g' || type[0] == 's'
+					|| type == "usemtl" || type == "mtllib")
 				{
 					// ignore comments or other stuff
 				}
 				else
 				{
 					// ignore any other lines
-					std::string line_no_newline = remove_newline(line);
 					logger().warn(
-						"OBJReader::read: ignored non-comment line {:d}: {:s}", line_no,
-						line_no_newline);
+						"OBJReader::read: ignored non-comment line {:d}: {:s}", line_no, line);
 				}
 			}
 			else
@@ -271,7 +249,6 @@ namespace polyfem::io
 			}
 			line_no++;
 		}
-		fclose(obj_file);
 
 		assert(F.size() == FN.size());
 		assert(F.size() == FTC.size());

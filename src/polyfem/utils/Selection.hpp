@@ -4,6 +4,8 @@
 #include <polyfem/Common.hpp>
 #include <polyfem/io/ResourceIO.hpp>
 
+#include <map>
+
 namespace polyfem
 {
 	namespace utils
@@ -201,7 +203,9 @@ namespace polyfem
 			int id(const size_t element_id, const std::vector<int> &vs, const RowVectorNd &p) const override;
 
 		private:
-			std::vector<std::pair<int, std::vector<int>>> data_;
+			std::string path_;
+			/// IDs by the sorted vertices of the primitive; empty for a file with one ID per primitive.
+			std::map<std::vector<int>, int> vertices_to_id_;
 		};
 	} // namespace utils
 } // namespace polyfem

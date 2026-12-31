@@ -97,6 +97,14 @@ namespace polyfem
 		private:
 			int count_nonnegative_nodes(int start_i, int end_i) const;
 
+			// Elements that share an edge or a face compute the same node positions up to rounding, in a different
+			// order. These functions compare positions by distance and do not need a tolerance.
+
+			/// Whether p is the first and not the last of the n primitives from start on.
+			bool starts_at(const int start, const int n, const RowVectorNd &p) const;
+			/// Node closest to p among the n primitives from start on.
+			int closest_node(const int start, const int n, const RowVectorNd &p) const;
+
 			const Mesh &mesh_;
 			const bool connect_nodes_;
 			// Offset to pack primitives ids into a single vector

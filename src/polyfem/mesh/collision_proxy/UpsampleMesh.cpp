@@ -4,11 +4,15 @@
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 
-#include <igl/remove_duplicate_vertices.h>
+#include <SimpleBVH/BVH.hpp>
 #include <igl/barycentric_coordinates.h>
 #ifdef POLYFEM_WITH_TRIANGLE
 #include <igl/triangle/triangulate.h>
 #endif
+
+#include <algorithm>
+#include <array>
+#include <cmath>
 
 namespace polyfem::mesh
 {
@@ -52,35 +56,55 @@ namespace polyfem::mesh
 		std::vector<Eigen::Triplet<double>> &W_out,
 		const double epsilon)
 	{
-		/// indices: #V_out by 1 list of indices so V_out = V(indices,:)
-		/// inverse: #V by 1 list of indices so V = V_out(inverse,:)
-		Eigen::VectorXi indices, inverse;
-		igl::remove_duplicate_vertices(
-			V, F, epsilon, V_out, indices, inverse, F_out);
-		assert(indices.size() == V_out.rows());
-		assert(inverse.size() == V.rows());
+		if (V.rows() == 0)
+			log_and_throw_error("Unable to stitch an empty mesh");
 
-		// Find indices of vertices that were removed
-		std::sort(indices.data(), indices.data() + indices.size());
-		std::vector<int> removed_indices;
-		removed_indices.reserve(V.rows() - indices.size());
-		for (int i = 0, j = 0; i < V.rows(); i++)
+		std::vector<std::array<Eigen::Vector3d, 2>> boxes(
+			V.rows(), {{Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()}});
+		for (int i = 0; i < V.rows(); i++)
 		{
-			if (j < indices.size() && indices(j) == i)
-				j++;
-			else
-				removed_indices.push_back(i);
+			boxes[i][0].head(V.cols()) = V.row(i);
+			boxes[i][1].head(V.cols()) = V.row(i);
 		}
-		assert(removed_indices.size() == V.rows() - indices.size());
-		assert(std::is_sorted(removed_indices.begin(), removed_indices.end()));
+		SimpleBVH::BVH bvh;
+		bvh.init(boxes);
+
+		const double tolerance = epsilon * (V.colwise().maxCoeff() - V.colwise().minCoeff()).norm();
+
+		std::vector<int> kept;               // V_out = V(kept, :)
+		Eigen::VectorXi in_to_out(V.rows()); // V = V_out(in_to_out, :)
+		std::vector<bool> is_kept(V.rows(), false);
+		std::vector<unsigned int> candidates;
+		for (int i = 0; i < V.rows(); i++)
+		{
+			candidates.clear();
+			bvh.intersect_box(boxes[i][0].array() - tolerance, boxes[i][1].array() + tolerance, candidates);
+
+			const auto duplicate = std::find_if(candidates.begin(), candidates.end(), [&](const unsigned int j) {
+				return j < i && is_kept[j] && (V.row(i) - V.row(j)).norm() <= tolerance;
+			});
+			if (duplicate != candidates.end())
+			{
+				in_to_out(i) = in_to_out(*duplicate);
+			}
+			else
+			{
+				in_to_out(i) = kept.size();
+				is_kept[i] = true;
+				kept.push_back(i);
+			}
+		}
+
+		V_out = V(kept, Eigen::all);
+		F_out = F.unaryExpr([&](const int i) { return in_to_out(i); });
 
 		// Filter out the weights that correspond to duplicate vertices
 		W_out.clear();
 		W_out.reserve(W.size());
 		for (const Eigen::Triplet<double> &w : W)
 		{
-			if (!std::binary_search(removed_indices.begin(), removed_indices.end(), w.row()))
-				W_out.emplace_back(inverse(w.row()), w.col(), w.value());
+			if (is_kept[w.row()])
+				W_out.emplace_back(in_to_out(w.row()), w.col(), w.value());
 		}
 	}
 
@@ -238,11 +262,14 @@ namespace polyfem::mesh
 		// Align the triangle with the z axis
 		Eigen::MatrixXd V_2D = V * R.transpose();
 		const double z = V_2D(0, 2); // Save the z-offset
-		assert((abs(V_2D.col(2).array() - z) < 1e-10).all());
+		assert((abs(V_2D.col(2).array() - z) < 1e-10 * std::max(1.0, V.cwiseAbs().maxCoeff())).all());
 		V_2D.conservativeResize(Eigen::NoChange, 2); // Drop the z coordinate
 
+		// Triangle needs a maximum area with a fixed number of decimals: use max_edge_length as the unit.
+		V_2D /= max_edge_length;
 		igl::triangle::triangulate(
-			V_2D, E, Eigen::MatrixXi(), fmt::format("Ya{:f}qQ", max_area), V, F);
+			V_2D, E, Eigen::MatrixXi(), fmt::format("Ya{:f}qQ", max_area / (max_edge_length * max_edge_length)), V, F);
+		V *= max_edge_length;
 
 		V.conservativeResize(V.rows(), 3);
 		V.col(2).setConstant(z); // Restore the z-offset
@@ -252,7 +279,7 @@ namespace polyfem::mesh
 		int fi = 0;
 		for (int i = 0; i < F.rows(); i++)
 		{
-			if (utils::triangle_area(V(F.row(i), Eigen::all)) > 1e-12)
+			if (utils::triangle_area(V(F.row(i), Eigen::all)) > 1e-10 * max_area)
 			{
 				F.row(fi++) = F.row(i);
 			}

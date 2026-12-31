@@ -25,7 +25,8 @@ namespace polyfem::io
 			std::vector<std::vector<double>> &weights,
 			std::vector<int> &body_ids,
 			std::vector<std::vector<int>> &boundary_elements,
-			std::vector<int> &boundary_ids);
+			std::vector<int> &boundary_ids,
+			int *cell_dimension = nullptr);
 
 		static bool load(
 			const std::string &path,
@@ -37,6 +38,9 @@ namespace polyfem::io
 			std::vector<std::string> &node_data_name,
 			std::vector<std::vector<double>> &node_data);
 
+		/// @param[out] vertices       node positions; 2 columns if the cells are triangles or quads in the
+		///                            plane z = 0, otherwise 3
+		/// @param[out] cell_dimension 2 for triangles and quads, 3 for volume cells
 		static bool load(
 			const std::string &path,
 			Eigen::MatrixXd &vertices,
@@ -47,6 +51,7 @@ namespace polyfem::io
 			std::vector<std::vector<int>> &boundary_elements,
 			std::vector<int> &boundary_ids,
 			std::vector<std::string> &node_data_name,
-			std::vector<std::vector<double>> &node_data);
+			std::vector<std::vector<double>> &node_data,
+			int *cell_dimension = nullptr);
 	};
 } // namespace polyfem::io

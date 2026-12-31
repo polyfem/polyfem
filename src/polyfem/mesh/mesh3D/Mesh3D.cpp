@@ -14,6 +14,21 @@ namespace polyfem
 
 	namespace mesh
 	{
+		namespace
+		{
+			/// Index on the first face of the cell with this number of vertices.
+			Navigation3D::Index first_index_on_face(const Mesh3D &mesh, const int cell, const int n_vertices)
+			{
+				for (int lf = 0; lf < mesh.n_cell_faces(cell); ++lf)
+				{
+					const Navigation3D::Index index = mesh.get_index_from_element(cell, lf, 0);
+					if (mesh.n_face_vertices(index.face) == n_vertices)
+						return index;
+				}
+				log_and_throw_error("Cell {} has no face with {} vertices.", cell, n_vertices);
+			}
+		} // namespace
+
 		double Mesh3D::tri_area(const int gid) const
 		{
 			const int n_vertices = n_face_vertices(gid);
@@ -550,16 +565,10 @@ namespace polyfem
 		std::array<int, 6> Mesh3D::get_ordered_vertices_from_prism(const int element_index) const
 		{
 			assert(is_prism(element_index));
-			auto idx = get_index_from_element(element_index);
 			std::array<int, 6> v;
 
-			Navigation3D::Index start = idx;
-
-			for (int i = 0; i < 3; ++i)
-				idx = next_around_face(idx);
-
-			if (idx.vertex != start.vertex)
-				start = switch_face(idx);
+			// Start from a triangle, which can be at any position in the faces of the cell.
+			Navigation3D::Index start = first_index_on_face(*this, element_index, 3);
 
 			for (int i = 0; i < 3; ++i)
 			{
@@ -580,33 +589,10 @@ namespace polyfem
 
 		std::array<int, 5> Mesh3D::get_ordered_vertices_from_pyramid(const int element_index) const
 		{
-			auto idx = get_index_from_element(element_index);
 			std::array<int, 5> v;
 
-			Navigation3D::Index base; // we want to start navigation from base
-			if (n_face_vertices(idx.face) == 4)
-			{
-				base = idx;
-			}
-			else
-			{
-				Navigation3D::Index tmp = idx;
-				bool found = false;
-				for (int k = 0; k < 3; ++k)
-				{
-					auto nb = switch_face(tmp);
-					if (n_face_vertices(nb.face) == 4)
-					{
-						base = nb;
-						found = true;
-						break;
-					}
-					tmp = next_around_face(tmp);
-				}
-				assert(found);
-			}
-
-			idx = base;
+			// Start from the base, which can be at any position in the faces of the cell.
+			Navigation3D::Index idx = first_index_on_face(*this, element_index, 4);
 			for (int lv = 0; lv < 4; ++lv)
 			{
 				v[lv] = idx.vertex;

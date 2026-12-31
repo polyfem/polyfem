@@ -135,7 +135,12 @@ namespace polyfem
 			}
 			for (int i = 0; i < F.rows(); i++)
 			{
-				add_element(F.row(i), -1);
+				// Orient the triangles counterclockwise, as in CMesh2D
+				Eigen::Vector3i v = F.row(i);
+				const Eigen::Vector2d e0 = V.row(v[1]) - V.row(v[0]), e1 = V.row(v[2]) - V.row(v[0]);
+				if (e0.x() * e1.y() - e0.y() * e1.x() < 0)
+					std::swap(v[1], v[2]);
+				add_element(v, -1);
 			}
 
 			prepare_mesh();

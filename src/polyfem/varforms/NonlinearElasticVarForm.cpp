@@ -434,6 +434,17 @@ namespace polyfem::varform
 		std::vector<Eigen::Triplet<double>> displacement_map_entries;
 		std::vector<std::set<int>> collision_body_ids; // per vertex; empty = no body-pair filtering
 
+		// extract_boundary_mesh supports only linear hexahedra, unless the mesh also has prisms or pyramids.
+		const bool has_high_order_hexes =
+			mesh.is_volume()
+			&& std::any_of(total_local_boundary.begin(), total_local_boundary.end(), [&](const mesh::LocalBoundary &lb) {
+				   const auto &element_bases = bases[lb.element_id()].bases;
+				   return mesh.is_cube(lb.element_id()) && !element_bases.empty() && element_bases.front().order() > 1;
+			   })
+			&& std::none_of(total_local_boundary.begin(), total_local_boundary.end(), [&](const mesh::LocalBoundary &lb) {
+				   return mesh.is_prism(lb.element_id()) || mesh.is_pyramid(lb.element_id());
+			   });
+
 		const auto extract_default_collision_mesh = [&]() {
 			if (!mesh.is_volume() && args.at("/space/basis_type"_json_pointer) == "Bernstein")
 			{
@@ -448,7 +459,7 @@ namespace polyfem::varform
 					collision_vertices, collision_edges, collision_triangles, displacement_map_entries,
 					0, &geom_bases);
 			}
-			else if (args.at("/space/basis_type"_json_pointer) == "Spline")
+			else if (args.at("/space/basis_type"_json_pointer) == "Spline" || has_high_order_hexes)
 			{
 				io::OutGeometryData::extract_boundary_mesh_sampled(
 					mesh, n_bases - obstacle.n_vertices(), bases, total_local_boundary,
@@ -583,6 +594,45 @@ namespace polyfem::varform
 			}
 		}
 
+		// The collision mesh supports planes only in 3D. In 2D, add one long segment that has no DOFs.
+		std::vector<Eigen::Hyperplane<double, 3>> collision_planes;
+		if (!obstacle.planes().empty() && mesh.is_volume())
+		{
+			if (args.at("/contact/use_gcp_formulation"_json_pointer).get<bool>() || args.at("/contact/use_esp_formulation"_json_pointer).get<bool>())
+				log_and_throw_error("The contact formulations gcp and esp do not support plane and ground obstacles in 3D; use a mesh as the obstacle.");
+
+			for (const mesh::Obstacle::Plane &plane : obstacle.planes())
+				collision_planes.emplace_back(Eigen::Vector3d(plane.normal()), Eigen::Vector3d(plane.point()));
+		}
+		else if (!obstacle.planes().empty())
+		{
+			if (displacement_map_entries.empty())
+			{
+				assert(collision_vertices.rows() == n_bases);
+				for (int i = 0; i < n_bases; ++i)
+					displacement_map_entries.emplace_back(i, i, 1.0);
+			}
+
+			RowVectorNd min, max;
+			mesh.bounding_box(min, max);
+			const Eigen::Vector2d center = (min + max).transpose() / 2;
+			const double half_length = 10 * (max - min).norm();
+
+			for (const mesh::Obstacle::Plane &plane : obstacle.planes())
+			{
+				const Eigen::Vector2d normal = plane.normal(), tangent(normal.y(), -normal.x());
+				const Eigen::Vector2d middle = center - normal.dot(center - plane.point()) * normal;
+
+				Eigen::Matrix2d segment;
+				segment.row(0) = middle - half_length * tangent;
+				segment.row(1) = middle + half_length * tangent;
+				utils::append_rows(collision_edges, Eigen::RowVector2i(collision_vertices.rows(), collision_vertices.rows() + 1));
+				utils::append_rows(collision_vertices, segment);
+				is_orientable_vertex.resize(collision_vertices.rows(), false);
+				is_fixed_vertex.resize(collision_vertices.rows(), true);
+			}
+		}
+
 		std::vector<bool> is_on_surface = ipc::CollisionMesh::construct_is_on_surface(
 			collision_vertices.rows(), collision_edges);
 		for (const int vid : collision_codim_vids)
@@ -600,6 +650,7 @@ namespace polyfem::varform
 		collision_mesh_ = ipc::CollisionMesh(
 			is_on_surface, is_orientable_vertex, is_fixed_vertex, collision_vertices, collision_edges, collision_triangles,
 			displacement_map);
+		collision_mesh_.planes = std::move(collision_planes);
 
 		collision_mesh_.can_collide = [&collision_mesh_, num_fe_collision_vertices](size_t vi, size_t vj) {
 			// obstacles do not collide with other obstacles
@@ -644,7 +695,7 @@ namespace polyfem::varform
 		const int n_tiles = 2;
 		const int tile_count = 1 << dim;
 
-		if (obstacle.n_vertices() != 0)
+		if (obstacle.n_vertices() != 0 || !obstacle.planes().empty())
 		{
 			log_and_throw_error("Periodic contact does not support obstacles.");
 		}
@@ -1391,6 +1442,13 @@ namespace polyfem::varform
 					collision_mesh_.edges(), collision_mesh_.faces());
 				log_and_throw_error("Unable to solve, initial solution has intersections!");
 			}
+
+			for (const mesh::Obstacle::Plane &plane : obstacle.planes())
+				for (int v = 0; v < displaced.rows(); ++v)
+					if (!collision_mesh_.is_obstacle_vertex(v) && plane.normal().dot(displaced.row(v).transpose() - plane.point()) <= 0)
+						log_and_throw_error(
+							"Unable to solve, the initial position of the mesh is not on the side of the normal of the {} obstacle through ({}).",
+							mesh_->is_volume() ? "plane" : "line", fmt::join(plane.point(), ", "));
 		}
 
 		// --------------------------------------------------------------------

@@ -5,6 +5,8 @@
 
 #include <Eigen/Dense>
 
+#include <vector>
+
 namespace polyfem
 {
 	namespace utils
@@ -55,6 +57,23 @@ namespace polyfem
 			static bool boundary_quadrature(const mesh::LocalBoundary &local_boundary, const QuadratureOrders &order, const mesh::Mesh &mesh, const bool skip_computation, Eigen::MatrixXd &uv, Eigen::MatrixXd &points, Eigen::MatrixXd &normals, Eigen::VectorXd &weights, Eigen::VectorXi &global_primitive_ids);
 			// compute quadrature for one boundary facet, uv are local (ref) values, samples are global coordinates
 			static bool boundary_quadrature(const mesh::LocalBoundary &local_boundary, const QuadratureOrders &order, const mesh::Mesh &mesh, const int i, const bool skip_computation, Eigen::MatrixXd &uv, Eigen::MatrixXd &points, Eigen::MatrixXd &normal, Eigen::VectorXd &weights);
+
+			/// @brief Replace the weights of boundary_quadrature by weights for the curved surface.
+			///
+			/// The weights of boundary_quadrature distribute the area of the flat facet evenly. This is exact only if the
+			/// geometric map is affine on the facet, so not for curved facets and for quads that are not parallelograms.
+			///
+			/// @param[in] local_boundary boundary facets of one element
+			/// @param[in] global_primitive_ids facet of every quadrature point
+			/// @param[in] normals normals of the facets in the reference element, as from boundary_quadrature
+			/// @param[in] jac_it Jacobians of the geometric map as in ElementAssemblyValues
+			/// @param[in,out] weights weights of the quadrature points
+			static void apply_surface_measure(
+				const mesh::LocalBoundary &local_boundary,
+				const Eigen::VectorXi &global_primitive_ids,
+				const Eigen::MatrixXd &normals,
+				const std::vector<Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3>> &jac_it,
+				Eigen::VectorXd &weights);
 		};
 	} // namespace utils
 } // namespace polyfem

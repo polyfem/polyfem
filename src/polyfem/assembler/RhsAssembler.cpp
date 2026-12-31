@@ -544,6 +544,7 @@ namespace polyfem
 					global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
 					vals.compute(e, mesh_.is_volume(), points, bs, gbs);
+					utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normals, vals.jac_it, weights);
 					if (displacement_bases_ && displacement.size() > 0)
 						displacement_vals.compute(e, mesh_.is_volume(), points, (*displacement_bases_)[e], gbs);
 
@@ -790,6 +791,7 @@ namespace polyfem
 					const basis::ElementBases &bs = bases_[e];
 
 					vals.compute(e, mesh_.is_volume(), points, bs, gbs);
+					utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normals, vals.jac_it, weights);
 
 					for (int n = 0; n < vals.jac_it.size(); ++n)
 					{
@@ -916,6 +918,7 @@ namespace polyfem
 					Eigen::MatrixXd reference_normals = normals;
 
 					vals.compute(e, mesh_.is_volume(), points, bs, gbs);
+					utils::BoundarySampler::apply_surface_measure(lb, global_primitive_ids, normals, vals.jac_it, weights);
 
 					std::vector<std::vector<Eigen::MatrixXd>> grad_normal;
 					for (int n = 0; n < vals.jac_it.size(); ++n)
