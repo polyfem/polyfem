@@ -67,6 +67,9 @@ namespace polyfem
 			void sample_polygon(const Eigen::MatrixXd &poly, Eigen::MatrixXd &pts, Eigen::MatrixXi &faces, Eigen::MatrixXi &edges) const;
 			void sample_polyhedron(const Eigen::MatrixXd &vertices, const Eigen::MatrixXi &f, Eigen::MatrixXd &pts, Eigen::MatrixXi &faces, Eigen::MatrixXi &edges) const;
 
+			/// Moves points at the apex of the reference pyramid slightly inside, the pyramid bases are 0/0 there
+			static void avoid_pyramid_apex(Eigen::MatrixXd &V);
+
 			inline int num_samples() const
 			{
 				return is_volume_ ? std::max(2., round(1. / pow(area_param_, 1. / 3.) + 1)) : std::max(2., round(1. / sqrt(area_param_) + 1));

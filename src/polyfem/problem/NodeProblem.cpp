@@ -72,9 +72,9 @@ namespace polyfem
 			assert(dirichlet_[p_id] == is_dirichlet);
 
 			const auto &vals = data_[p_id];
-			assert(uv.size() == vals.size());
+			assert(uv.size() >= vals.size());
 
-			return (uv.array() * vals.transpose().array()).sum();
+			return uv.row(0).head(vals.size()).dot(vals);
 		}
 
 		NodeProblem::NodeProblem(const std::string &name)

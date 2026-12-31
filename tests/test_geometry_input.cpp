@@ -236,9 +236,6 @@ TEST_CASE("the collision surface is closed and oriented for every cell type and 
 
 	if ((cells == "serendipity hex" && order != 2) || (cells == "pyramid" && order > 2))
 		return;
-	// The node positions of cubic hexahedra do not match their bases.
-	if (cells == "hex" && order == 3)
-		return;
 
 	const std::string mesh_path = (dir.path() / "cube.msh").string();
 	if (cells == "pyramid")

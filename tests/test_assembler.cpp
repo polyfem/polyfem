@@ -32,7 +32,9 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <new>
 #include <type_traits>
 
 using namespace polyfem;
@@ -2382,4 +2384,18 @@ TEST_CASE("amips_power_multi_element", "[assembler]")
 	REQUIRE(e0 != Catch::Approx(1.0).margin(1e-8));
 
 	REQUIRE(e2 == Catch::Approx(e1 * e1).margin(1e-12));
+}
+
+TEST_CASE("element values have defined members before compute", "[assembler]")
+{
+	// Unused memory is not zero in general: fill it to make missing initializers visible.
+	alignas(ElementAssemblyValues) unsigned char memory[sizeof(ElementAssemblyValues)];
+	std::memset(memory, 0x5a, sizeof(memory));
+
+	ElementAssemblyValues *values = new (memory) ElementAssemblyValues;
+	CHECK_FALSE(values->is_volume_);
+	CHECK(values->element_id == -1);
+	const ElementAssemblyValues copy = *values;
+	CHECK(copy.element_id == -1);
+	values->~ElementAssemblyValues();
 }

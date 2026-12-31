@@ -667,24 +667,6 @@ namespace polyfem::mesh
 				}
 			}
 		}
-		else if (mesh3d->is_prism(index.element))
-		{
-			assert(n_new_nodes == 1);
-			int loc_index = 0;
-
-			const int primitive_id = start + loc_index;
-
-			const auto [node, node_id] = mesh3d->cell_node(index, n_new_nodes, 0, 0, 0);
-			primitive_to_node_[primitive_id] = n_nodes();
-
-			in_ordered_vertices_.push_back(node_id);
-			node_to_primitive_.push_back(primitive_id);
-			node_to_primitive_gid_.push_back(index.element);
-
-			nodes_.row(primitive_id) = node;
-			res.push_back(primitive_to_node_[primitive_id]);
-			assert(in_ordered_vertices_.size() == n_nodes());
-		}
 		else if (mesh3d->is_pyramid(index.element))
 		{
 			// n_new_nodes = p-1, mirrors create_point_set interior loop in pyramid_bases.py
@@ -733,6 +715,36 @@ namespace polyfem::mesh
 			assert(res.size() == size_t(n_new_nodes * n_new_nodes * n_new_nodes));
 #endif
 
+		return res;
+	}
+
+	std::vector<int> MeshNodes::node_ids_from_cell(const Navigation3D::Index &index, const int n_new_nodes, const int n_new_nodesq)
+	{
+		const Mesh3D *mesh3d = dynamic_cast<const Mesh3D *>(&mesh_);
+		assert(mesh3d->is_prism(index.element));
+		assert(n_new_nodes * (n_new_nodes + 1) / 2 * n_new_nodesq <= max_nodes_per_cell_);
+
+		std::vector<int> res;
+		int primitive_id = primitive_from_cell(index.element);
+		for (int k = 1; k <= n_new_nodesq; ++k)
+		{
+			for (int i = 1; i <= n_new_nodes; ++i)
+			{
+				for (int j = 1; j <= n_new_nodes - i + 1; ++j, ++primitive_id)
+				{
+					const auto [node, node_id] = mesh3d->cell_node(index, n_new_nodes, n_new_nodesq, i, j, k);
+					primitive_to_node_[primitive_id] = n_nodes();
+
+					in_ordered_vertices_.push_back(node_id);
+					node_to_primitive_.push_back(primitive_id);
+					node_to_primitive_gid_.push_back(index.element);
+
+					nodes_.row(primitive_id) = node;
+					res.push_back(primitive_to_node_[primitive_id]);
+					assert(in_ordered_vertices_.size() == n_nodes());
+				}
+			}
+		}
 		return res;
 	}
 

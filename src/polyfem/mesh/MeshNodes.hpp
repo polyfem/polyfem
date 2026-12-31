@@ -36,6 +36,8 @@ namespace polyfem
 			std::vector<int> node_ids_from_face(const Navigation3D::Index &index, const int n_new_nodes);
 			std::vector<int> node_ids_from_face(const Navigation3D::Index &index, const int n_new_nodes, const int n_new_nodesq);
 			std::vector<int> node_ids_from_cell(const Navigation3D::Index &index, const int n_new_nodes);
+			/// Interior nodes of a prism: n_new_nodesq layers with a triangle of n_new_nodes nodes per side.
+			std::vector<int> node_ids_from_cell(const Navigation3D::Index &index, const int n_new_nodes, const int n_new_nodesq);
 
 			// Packed id of the first slot of a primitive (each edge/face/cell owns
 			// max_nodes_per_* consecutive slots)

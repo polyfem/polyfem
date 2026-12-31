@@ -14,6 +14,7 @@
 #include <igl/triangle/triangulate.h>
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 
@@ -82,18 +83,6 @@ namespace polyfem
 
 		namespace
 		{
-			constexpr double PYRAMID_APEX_EPS = 1e-8;
-
-			void avoid_pyramid_apex(Eigen::MatrixXd &V)
-			{
-				assert(V.cols() == 3);
-				for (int i = 0; i < V.rows(); ++i)
-				{
-					if (std::abs(V(i, 2) - 1.0) < PYRAMID_APEX_EPS)
-						V(i, 2) = 1.0 - PYRAMID_APEX_EPS;
-				}
-			}
-
 			void add_tet(const std::array<int, 4> &tmp, const Eigen::MatrixXd &V, int &index, Eigen::MatrixXi &T)
 			{
 				if (tmp[0] >= 0 && tmp[1] >= 0 && tmp[2] >= 0 && tmp[3] >= 0)
@@ -177,7 +166,7 @@ namespace polyfem
 					}
 				}
 				V.conservativeResize(index, 3);
-				avoid_pyramid_apex(V);
+				RefElementSampler::avoid_pyramid_apex(V);
 
 				std::array<int, 8> indices;
 				std::array<int, 4> tmp;
@@ -325,6 +314,18 @@ namespace polyfem
 			F.block(3 * index, 0, index, 1) = T.col(2);
 			F.block(3 * index, 1, index, 1) = T.col(0);
 			F.block(3 * index, 2, index, 1) = T.col(3);
+		}
+
+		void RefElementSampler::avoid_pyramid_apex(Eigen::MatrixXd &V)
+		{
+			constexpr double PYRAMID_APEX_EPS = 1e-8;
+
+			assert(V.cols() == 3);
+			for (int i = 0; i < V.rows(); ++i)
+			{
+				if (std::abs(V(i, 2) - 1.0) < PYRAMID_APEX_EPS)
+					V(i, 2) = 1.0 - PYRAMID_APEX_EPS;
+			}
 		}
 
 		void RefElementSampler::init(const bool is_volume, const int n_elements, double target_rel_area)
@@ -597,7 +598,8 @@ namespace polyfem
 
 			const double area_avg = area.array().sum() / poly.rows() / 2;
 
-			const int n_refs = area_avg / area_param_ * 40;
+			// every refinement divides the area by 4
+			const int n_refs = std::clamp(std::log2(area_avg / area_param_ * 10) / 2, 0., 6.);
 
 			Eigen::MatrixXi new_faces;
 

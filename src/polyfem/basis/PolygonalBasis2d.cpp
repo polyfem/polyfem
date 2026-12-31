@@ -10,6 +10,7 @@
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/assembler/AssemblerUtils.hpp>
 
+#include <polyfem/autogen/auto_p_bases.hpp>
 #include <polyfem/autogen/auto_q_bases.hpp>
 
 #include <random>
@@ -39,7 +40,9 @@ namespace polyfem
 				for (int i = 0; i < n_edges; ++i)
 				{
 					const int f2 = mesh.switch_face(index).face;
-					assert(f2 >= 0); // no boundary polygons
+					if (f2 < 0 || mesh.is_polytope(f2))
+						log_and_throw_error("The harmonic bases of polygon {} need a triangle or a quad on every edge, but an edge is {}. Use another value of /space/poly_basis_type (MeanValue or Wachspress).",
+											element_index, f2 < 0 ? "on the boundary" : "shared with another polygon");
 					const InterfaceData &bdata = poly_edge_to_data.at(index.edge);
 					const ElementBases &b = bases[f2];
 					for (int other_local_basis_id : bdata.local_indices)
@@ -67,11 +70,20 @@ namespace polyfem
 			void sample_parametric_edge(const Mesh2D &mesh, Navigation::Index index, int n_samples, Eigen::MatrixXd &samples)
 			{
 				// Eigen::MatrixXd endpoints = LagrangeBasis2d::linear_quad_edge_local_nodes_coordinates(mesh, index);
-				const auto indices = LagrangeBasis2d::quad_edge_local_nodes(1, mesh, index);
-				assert(mesh.is_cube(index.face));
-				assert(indices.size() == 2);
+				Eigen::VectorXi indices;
 				Eigen::MatrixXd tmp;
-				autogen::q_nodes_2d(1, tmp);
+				if (mesh.is_simplex(index.face))
+				{
+					indices = LagrangeBasis2d::tri_edge_local_nodes(1, mesh, index);
+					autogen::p_nodes_2d(1, tmp);
+				}
+				else
+				{
+					assert(mesh.is_cube(index.face));
+					indices = LagrangeBasis2d::quad_edge_local_nodes(1, mesh, index);
+					autogen::q_nodes_2d(1, tmp);
+				}
+				assert(indices.size() == 2);
 				Eigen::Matrix2d endpoints;
 				endpoints.row(0) = tmp.row(indices(0));
 				endpoints.row(1) = tmp.row(indices(1));
@@ -227,11 +239,33 @@ namespace polyfem
 									const int loc_index = alpha * dim + beta;
 									const int r = RBFWithQuadratic::index_mapping(alpha, beta, d, dim);
 
-									basis_integrals(v.global[ii].index, r) += tmp(loc_index) + (strong[d].row(loc_index).transpose().array() * v.val.array()).sum();
+									basis_integrals(v.global[ii].index, r) += (tmp(loc_index) + (strong[d].row(loc_index).transpose().array() * v.val.array()).sum()) * v.global[ii].val;
 								}
 							}
 						}
 					}
+				}
+			}
+		}
+
+		// Compute the integral of the gradient of each basis of the mesh
+		void PolygonalBasis2d::compute_gradient_integrals(const Mesh2D &mesh, const int n_bases, const std::vector<ElementBases> &bases, const std::vector<ElementBases> &gbases, Eigen::MatrixXd &gradient_integrals)
+		{
+			gradient_integrals.setZero(n_bases, 2);
+
+			for (int e = 0; e < mesh.n_elements(); ++e)
+			{
+				if (mesh.is_polytope(e))
+					continue;
+
+				ElementAssemblyValues vals;
+				vals.compute(e, false, bases[e], gbases[e]);
+				const QuadratureVector da = vals.det.array() * vals.quadrature.weights.array();
+
+				for (const AssemblyValues &v : vals.basis_values)
+				{
+					for (const auto &g : v.global)
+						gradient_integrals.row(g.index) += da.transpose() * v.grad_t_m * g.val;
 				}
 			}
 		}
@@ -257,7 +291,7 @@ namespace polyfem
 			}
 			area = std::fabs(area);
 			// const double eps = use_harmonic ? (0.08*area) : 0;
-			const double eps = 0.08 * area;
+			const double eps = 0.08 * std::sqrt(area);
 
 			return eps;
 		}
@@ -272,11 +306,17 @@ namespace polyfem
 				return 0;
 			}
 
+			if (n_samples_per_edge < 4)
+				log_and_throw_error("/space/advanced/n_harmonic_samples is {}, the harmonic bases of polygons need at least 4 samples per edge.", n_samples_per_edge);
+
 			const int dim = assembler.is_tensor() ? 2 : 1;
 
 			// Step 1: Compute integral constraints
 			Eigen::MatrixXd basis_integrals;
-			compute_integral_constraints(assembler, mesh, n_bases, bases, gbases, basis_integrals);
+			if (integral_constraints == 1)
+				compute_gradient_integrals(mesh, n_bases, bases, gbases, basis_integrals);
+			else
+				compute_integral_constraints(assembler, mesh, n_bases, bases, gbases, basis_integrals);
 
 			// Step 2: Compute the rest =)
 			PolygonQuadrature poly_quadr;

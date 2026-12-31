@@ -643,13 +643,13 @@
         "pointer": "/space/discr_orderq",
         "type": "include",
         "spec_file": "discr_order.json",
-        "doc": "Lagrange element order at height dimension for the space for the main unknown, for prism."
+        "doc": "Lagrange element order at height dimension for the space for the main unknown, for prism, at most 6."
     },
     {
         "pointer": "/space/discr_order",
         "type": "include",
         "spec_file": "discr_order.json",
-        "doc": "Lagrange element order for the space for the main unknown, for all elements."
+        "doc": "Lagrange element order for the space for the main unknown, for all elements. The highest order is 3 for quads/hexes and 4 for pyramids. If the mesh has prisms, the order of tets and pyramids is raised to the highest order of the prisms. Elements of different orders can touch only if the one with the higher order is a triangle or a tet (next to triangles, quads, tets, or prisms)."
     },
     {
         "pointer": "/space/basis_type",
@@ -661,7 +661,7 @@
             "Bernstein"
         ],
         "type": "string",
-        "doc": "Type of basis to use for non polygonal element, one of Lagrange, Spline, or Serendipity. Spline or Serendipity work only for quad/hex meshes"
+        "doc": "Type of basis to use for non polygonal element, one of Lagrange, Spline, Serendipity, or Bernstein. Spline works only for quad/hex meshes (with polygons or polyhedra) and is always quadratic, Serendipity needs discr_order 2 on quads/hexes. Bernstein works only for triangle/tet meshes with one discr_order."
     },
     {
         "pointer": "/space/poly_basis_type",
@@ -672,7 +672,7 @@
             "Wachspress"
         ],
         "type": "string",
-        "doc": "Type of basis to use for a polygonal element, one of MFSHarmonic, MeanValue, or Wachspress see 'PolySpline..' paper for details."
+        "doc": "Type of basis to use for a polygonal element, one of MFSHarmonic, MeanValue, or Wachspress see 'PolySpline..' paper for details. MFSHarmonic needs a linear material and triangles or quads (hexahedra in 3D) on all sides of the polygon, MeanValue and Wachspress are only for 2D and need discr_order 1 next to the polygon."
     },
     {
         "pointer": "/space/use_p_ref",
@@ -979,13 +979,13 @@
         "pointer": "/space/advanced/integral_constraints",
         "default": 2,
         "type": "int",
-        "doc": "Number of constraints for non-conforming polygonal basis;  0, 1, or 2; see 'PolySpline..' paper for details."
+        "doc": "Number of constraints for non-conforming polygonal basis;  0, 1, or 2; see 'PolySpline..' paper for details. In 3D the constraints of order 2 are for the Laplacian, also with other materials."
     },
     {
         "pointer": "/space/advanced/n_harmonic_samples",
         "default": 10,
         "type": "int",
-        "doc": "If MFSHarmonics is used for a polygonal element, number of collocation samples used in the basis construction;see 'PolySpline..' paper for details."
+        "doc": "If MFSHarmonics is used for a polygonal element, number of collocation samples per edge used in the basis construction, at least 4; see 'PolySpline..' paper for details. Not used in 3D."
     },
     {
         "pointer": "/space/advanced/force_no_ref_for_harmonic",

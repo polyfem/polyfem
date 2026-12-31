@@ -13,6 +13,8 @@
 #include <polyfem/mesh/mesh2D/CMesh2D.hpp>
 #include <polyfem/mesh/mesh2D/NCMesh2D.hpp>
 
+#include <polyfem/utils/RefElementSampler.hpp>
+
 #include <cassert>
 
 namespace polyfem
@@ -82,6 +84,23 @@ namespace polyfem
 				res.row(1) = tri_local_node_coordinates((le + 1) % 3);
 
 				return res;
+			}
+
+			/// Weights of the four corners of a quad face for samples numbered as in the sample_parametric functions
+			void quad_face_sample_weights(const Eigen::VectorXd &t, Eigen::MatrixXd &uv)
+			{
+				uv.resize(t.size() * t.size(), 4);
+				for (int j = 0; j < t.size(); ++j)
+					for (int i = 0; i < t.size(); ++i)
+						uv.row(j * t.size() + i) << (1 - t(i)) * (1 - t(j)), (1 - t(i)) * t(j), t(i) * t(j), t(i) * (1 - t(j));
+			}
+
+			/// Appends rows; facets with fewer corners get zeros in the last columns
+			void append_corner_weights(const Eigen::MatrixXd &tmp, Eigen::MatrixXd &uv)
+			{
+				const int rows = uv.rows(), cols = std::max(uv.cols(), tmp.cols());
+				uv.conservativeResizeLike(Eigen::MatrixXd::Zero(rows + tmp.rows(), cols));
+				uv.block(rows, 0, tmp.rows(), tmp.cols()) = tmp;
 			}
 		} // namespace
 
@@ -228,10 +247,10 @@ namespace polyfem
 			points.resize(n_pts, endpoints.cols());
 
 			uv.resize(quad.points.rows(), 4);
-			uv.col(0) = quad.points.col(0);
-			uv.col(1) = 1 - uv.col(0).array();
-			uv.col(2) = quad.points.col(1);
-			uv.col(3) = 1 - uv.col(2).array();
+			uv.col(0) = quad.points.col(1).array() * quad.points.col(0).array();
+			uv.col(1) = quad.points.col(1).array() * (1 - quad.points.col(0).array());
+			uv.col(2) = (1 - quad.points.col(1).array()) * (1 - quad.points.col(0).array());
+			uv.col(3) = (1 - quad.points.col(1).array()) * quad.points.col(0).array();
 
 			for (int i = 0; i < n_pts; ++i)
 			{
@@ -263,8 +282,8 @@ namespace polyfem
 
 			uv.resize(quad.points.rows(), 3);
 			uv.col(0) = quad.points.col(0);
-			uv.col(1) = quad.points.col(1);
-			uv.col(2) = 1 - uv.col(0).array() - uv.col(1).array();
+			uv.col(1) = 1 - quad.points.col(0).array() - quad.points.col(1).array();
+			uv.col(2) = quad.points.col(1);
 
 			for (int i = 0; i < n_pts; ++i)
 			{
@@ -298,8 +317,8 @@ namespace polyfem
 
 				uv.resize(quad.points.rows(), 3);
 				uv.col(0) = quad.points.col(0);
-				uv.col(1) = quad.points.col(1);
-				uv.col(2) = 1 - uv.col(0).array() - uv.col(1).array();
+				uv.col(1) = 1 - quad.points.col(0).array() - quad.points.col(1).array();
+				uv.col(2) = quad.points.col(1);
 
 				for (int i = 0; i < n_pts; ++i)
 				{
@@ -327,10 +346,10 @@ namespace polyfem
 				points.resize(n_pts, endpoints.cols());
 
 				uv.resize(quad.points.rows(), 4);
-				uv.col(0) = quad.points.col(0);
-				uv.col(1) = 1 - uv.col(0).array();
-				uv.col(2) = quad.points.col(1);
-				uv.col(3) = 1 - uv.col(2).array();
+				uv.col(0) = quad.points.col(1).array() * quad.points.col(0).array();
+				uv.col(1) = quad.points.col(1).array() * (1 - quad.points.col(0).array());
+				uv.col(2) = (1 - quad.points.col(1).array()) * (1 - quad.points.col(0).array());
+				uv.col(3) = (1 - quad.points.col(1).array()) * quad.points.col(0).array();
 
 				for (int i = 0; i < n_pts; ++i)
 				{
@@ -366,8 +385,8 @@ namespace polyfem
 
 				uv.resize(quad.points.rows(), 3);
 				uv.col(0) = quad.points.col(0);
-				uv.col(1) = quad.points.col(1);
-				uv.col(2) = 1 - uv.col(0).array() - uv.col(1).array();
+				uv.col(1) = 1 - quad.points.col(0).array() - quad.points.col(1).array();
+				uv.col(2) = quad.points.col(1);
 
 				for (int i = 0; i < n_pts; ++i)
 				{
@@ -395,10 +414,10 @@ namespace polyfem
 				points.resize(n_pts, endpoints.cols());
 
 				uv.resize(quad.points.rows(), 4);
-				uv.col(0) = quad.points.col(0);
-				uv.col(1) = 1 - uv.col(0).array();
-				uv.col(2) = quad.points.col(1);
-				uv.col(3) = 1 - uv.col(2).array();
+				uv.col(0) = quad.points.col(1).array() * quad.points.col(0).array();
+				uv.col(1) = quad.points.col(1).array() * (1 - quad.points.col(0).array());
+				uv.col(2) = (1 - quad.points.col(1).array()) * (1 - quad.points.col(0).array());
+				uv.col(3) = (1 - quad.points.col(1).array()) * quad.points.col(0).array();
 
 				for (int i = 0; i < n_pts; ++i)
 				{
@@ -461,8 +480,7 @@ namespace polyfem
 			Eigen::MatrixXd left(n_samples, endpoints.cols());
 			Eigen::MatrixXd right(n_samples, endpoints.cols());
 
-			uv.resize(n_samples * n_samples, endpoints.cols());
-			uv.setZero();
+			quad_face_sample_weights(t, uv);
 
 			for (int c = 0; c < 3; ++c)
 			{
@@ -549,8 +567,7 @@ namespace polyfem
 				Eigen::MatrixXd left(n_samples, endpoints.cols());
 				Eigen::MatrixXd right(n_samples, endpoints.cols());
 
-				uv.resize(n_samples * n_samples, endpoints.cols());
-				uv.setZero();
+				quad_face_sample_weights(t, uv);
 
 				for (int c = 0; c < 3; ++c)
 				{
@@ -599,6 +616,9 @@ namespace polyfem
 				}
 				samples.conservativeResize(counter, 3);
 				uv.conservativeResize(counter, 3);
+
+				// the bases are 0/0 at the apex
+				RefElementSampler::avoid_pyramid_apex(samples);
 			}
 			else
 			{
@@ -607,8 +627,7 @@ namespace polyfem
 				Eigen::MatrixXd left(n_samples, endpoints.cols());
 				Eigen::MatrixXd right(n_samples, endpoints.cols());
 
-				uv.resize(n_samples * n_samples, endpoints.cols());
-				uv.setZero();
+				quad_face_sample_weights(t, uv);
 
 				for (int c = 0; c < 3; ++c)
 				{
@@ -769,9 +788,6 @@ namespace polyfem
 			const Eigen::RowVector3d e2 = endpoints.row(0) - endpoints.row(2);
 			normal = e1.cross(e2);
 			normal.normalize();
-
-			if (index == 0) // the quad face
-				normal *= -1;
 		}
 
 		void utils::BoundarySampler::normal_for_polygon_edge(int face_id, int edge_id, const Mesh &mesh, Eigen::MatrixXd &normal)
@@ -855,8 +871,7 @@ namespace polyfem
 					assert(false);
 				}
 
-				uv.conservativeResize(uv.rows() + tmp_uv.rows(), tmp_uv.cols());
-				uv.bottomRows(tmp_uv.rows()) = tmp_uv;
+				append_corner_weights(tmp_uv, uv);
 
 				points.conservativeResize(points.rows() + tmp_p.rows(), tmp_p.cols());
 				points.bottomRows(tmp_p.rows()) = tmp_p;
@@ -919,8 +934,7 @@ namespace polyfem
 					assert(false);
 				}
 
-				uv.conservativeResize(uv.rows() + tmp_uv.rows(), tmp_uv.cols());
-				uv.bottomRows(tmp_uv.rows()) = tmp_uv;
+				append_corner_weights(tmp_uv, uv);
 
 				samples.conservativeResize(samples.rows() + tmp.rows(), tmp.cols());
 				samples.bottomRows(tmp.rows()) = tmp;

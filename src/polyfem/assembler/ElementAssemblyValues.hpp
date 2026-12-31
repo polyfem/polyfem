@@ -23,8 +23,8 @@ namespace polyfem
 
 			// quadrature rule to use (stores points and weights)
 			quadrature::Quadrature quadrature;
-			bool is_volume_;
-			int element_id;
+			bool is_volume_ = false;
+			int element_id = -1;
 
 			// img of quadrature points through the geom mapping (global pos in the mesh)
 			Eigen::MatrixXd val; // R^{m x dim}
@@ -55,7 +55,7 @@ namespace polyfem
 
 		private:
 			bool has_single_unit_mapping_ = false;
-			const basis::ElementBases *basis_, *gbasis_;
+			const basis::ElementBases *basis_ = nullptr, *gbasis_ = nullptr;
 			std::vector<AssemblyValues> g_basis_values_cache_;
 
 			void finalize_global_element(const Eigen::MatrixXd &v);

@@ -52,7 +52,7 @@ namespace polyfem
 
 		private:
 			std::vector<ElementAssemblyValues> cache; ///< vector of basis values and geometric mapping with one entry per element
-			bool is_mass_;
+			bool is_mass_ = false;
 		};
 	} // namespace assembler
 } // namespace polyfem

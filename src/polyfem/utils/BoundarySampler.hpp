@@ -51,11 +51,11 @@ namespace polyfem
 			static Eigen::MatrixXd prism_local_node_coordinates_from_face(int lf);
 			static Eigen::MatrixXd pyramid_local_node_coordinates_from_face(int lf);
 
-			// sample boundary facet, uv are local (ref) values, samples are global coordinates
+			// sample boundary facet, uv are the weights of the corners of the facet, samples are global coordinates
 			static bool sample_boundary(const mesh::LocalBoundary &local_boundary, const int n_samples, const mesh::Mesh &mesh, const bool skip_computation, Eigen::MatrixXd &uv, Eigen::MatrixXd &samples, Eigen::VectorXi &global_primitive_ids);
-			// compute quadrature for boundary facet, uv are local (ref) values, samples are global coordinates
+			// compute quadrature for boundary facet, uv are the weights of the corners of the facet, samples are global coordinates
 			static bool boundary_quadrature(const mesh::LocalBoundary &local_boundary, const QuadratureOrders &order, const mesh::Mesh &mesh, const bool skip_computation, Eigen::MatrixXd &uv, Eigen::MatrixXd &points, Eigen::MatrixXd &normals, Eigen::VectorXd &weights, Eigen::VectorXi &global_primitive_ids);
-			// compute quadrature for one boundary facet, uv are local (ref) values, samples are global coordinates
+			// compute quadrature for one boundary facet, uv are the weights of the corners of the facet, samples are global coordinates
 			static bool boundary_quadrature(const mesh::LocalBoundary &local_boundary, const QuadratureOrders &order, const mesh::Mesh &mesh, const int i, const bool skip_computation, Eigen::MatrixXd &uv, Eigen::MatrixXd &points, Eigen::MatrixXd &normal, Eigen::VectorXd &weights);
 
 			/// @brief Replace the weights of boundary_quadrature by weights for the curved surface.

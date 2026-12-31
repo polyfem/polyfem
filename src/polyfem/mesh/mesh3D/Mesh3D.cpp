@@ -460,6 +460,23 @@ namespace polyfem
 			return std::make_pair(RowVectorNd(3, 1), -1);
 		}
 
+		std::pair<RowVectorNd, int> Mesh3D::cell_node(const Navigation3D::Index &index, const int n_new_nodes, const int n_new_nodesq, const int i, const int j, const int k) const
+		{
+			assert(is_prism(index.element));
+
+			if (n_new_nodes == 1 && n_new_nodesq == 1)
+				return std::make_pair(cell_barycenter(index.element), -1);
+
+			const auto v = get_ordered_vertices_from_prism(index.element);
+			const double x = i / (n_new_nodes + 2.0);
+			const double y = j / (n_new_nodes + 2.0);
+			const double z = k / (n_new_nodesq + 1.0);
+
+			const RowVectorNd bottom = (1 - x - y) * point(v[0]) + x * point(v[1]) + y * point(v[2]);
+			const RowVectorNd top = (1 - x - y) * point(v[3]) + x * point(v[4]) + y * point(v[5]);
+			return std::make_pair((1 - z) * bottom + z * top, -1);
+		}
+
 		void Mesh3D::to_face_functions(std::array<std::function<Navigation3D::Index(Navigation3D::Index)>, 6> &to_face) const
 		{
 			// top

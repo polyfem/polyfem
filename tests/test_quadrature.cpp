@@ -5,6 +5,8 @@
 #include <polyfem/quadrature/TetQuadrature.hpp>
 #include <polyfem/quadrature/PrismQuadrature.hpp>
 #include <polyfem/quadrature/PyramidQuadrature.hpp>
+#include <polyfem/quadrature/PolygonQuadrature.hpp>
+#include <polyfem/quadrature/PolyhedronQuadrature.hpp>
 #include <polyfem/varforms/VarForm.hpp>
 
 #include "VarFormTestAccess.hpp"
@@ -293,4 +295,42 @@ TEST_CASE("weights", "[quadrature]")
 		REQUIRE(quadr.points.minCoeff() >= 0.0);
 		REQUIRE(quadr.points.maxCoeff() <= 1.0);
 	}
+}
+
+TEST_CASE("Quadrature orders without a rule are rejected", "[quadrature]")
+{
+	Quadrature quadr;
+	CHECK_THROWS(LineQuadrature().get_quadrature(65, quadr));
+	CHECK_THROWS(TriQuadrature().get_quadrature(16, quadr));
+	CHECK_THROWS(TetQuadrature().get_quadrature(16, quadr));
+	CHECK_THROWS(TetQuadrature(true).get_quadrature(10, quadr));
+}
+
+TEST_CASE("Polygon quadrature is exact", "[quadrature]")
+{
+	Eigen::MatrixXd polygon(5, 2);
+	polygon << 0, 0, 2, 0, 2, 1, 1, 2, 0, 1;
+	Quadrature quadr;
+	PolygonQuadrature().get_quadrature(polygon, 3, quadr);
+
+	CHECK(quadr.weights.sum() == Catch::Approx(3));
+	// int x^2 y over the rectangle and the triangle above it
+	const double expected = 4. / 3 + 23. / 15;
+	CHECK((quadr.weights.array() * quadr.points.col(0).array().square() * quadr.points.col(1).array()).sum() == Catch::Approx(expected));
+}
+
+TEST_CASE("Polyhedron quadrature uses the order", "[quadrature]")
+{
+	Eigen::MatrixXd vertices(8, 3);
+	vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1;
+	Eigen::MatrixXi faces(12, 3);
+	faces << 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7;
+	const Eigen::RowVector3d kernel(0.5, 0.5, 0.5);
+	const auto integral = [&](const int order, const int degree) {
+		Quadrature quadr;
+		PolyhedronQuadrature::get_quadrature(vertices, faces, kernel, order, quadr);
+		return (quadr.weights.array() * quadr.points.col(0).array().pow(degree)).sum();
+	};
+	CHECK(integral(1, 4) == Catch::Approx(1. / 5).epsilon(1e-12));
+	CHECK(integral(9, 9) == Catch::Approx(1. / 10).epsilon(1e-12));
 }

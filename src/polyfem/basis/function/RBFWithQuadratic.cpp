@@ -514,6 +514,7 @@ void RBFWithQuadratic::compute_constraints_matrix_2d(
 
 	// ass_val = [q_10, q_01, q_11, q_20, q_02, psi_0, ..., psi_k]
 	ElementAssemblyValues ass_val{};
+	ass_val.element_id = 0; // the material of the first element, as in LinearAssembler::compute_rhs
 	ass_val.has_parameterization = false;
 	ass_val.quadrature = quadr;
 	ass_val.val = quadr.points;

@@ -10,7 +10,6 @@
 #include <polyfem/io/MatrixIO.hpp>
 #include <polyfem/problem/KernelProblem.hpp>
 #include <polyfem/problem/ProblemFactory.hpp>
-#include <polyfem/refinement/APriori.hpp>
 #include <polyfem/solver/OperatorSplittingSolver.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/varforms/VarFormUtils.hpp>
@@ -366,18 +365,7 @@ namespace polyfem::varform
 		assign_discr_orders(args["space"], mesh, space_disc_orders, space_disc_ordersq);
 
 		if (args["space"]["use_p_ref"])
-		{
-			refinement::APriori::p_refine(
-				mesh,
-				args["space"]["advanced"]["B"],
-				args["space"]["advanced"]["h1_formula"],
-				args["space"]["discr_order"],
-				args["space"]["advanced"]["discr_order_max"],
-				stats,
-				space_disc_orders);
-
-			logger().info("min p: {} max p: {}", space_disc_orders.minCoeff(), space_disc_orders.maxCoeff());
-		}
+			log_and_throw_error("/space/use_p_ref is not supported in operator splitting!");
 
 		build_fe_space(
 			mesh,

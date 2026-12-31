@@ -29,7 +29,7 @@ namespace polyfem
 			/// @param[in]  V        #V x 3 input surface vertices (triangulated surface of the polyhedron)
 			/// @param[in]  F        #F x 3 input surface faces
 			/// @param[in]  kernel   A point in the kernel of the polyhedron
-			/// @param[in]  order    Order of the quadrature
+			/// @param[in]  order    Order of the quadrature, at least order 4 is used
 			/// @param[out] quadr    Computed quadrature data
 			///
 			static void get_quadrature(

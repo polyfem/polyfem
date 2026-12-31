@@ -28,9 +28,9 @@ namespace polyfem
 			/// @param[in]  assembler          The pde to solve
 			/// @param[in]  quadrature_order   The quadrature order
 			/// @param[in]  mass_quadrature_order   The quadrature for mass matrix
-			/// @param[in]  discr_order        The order of the elements (1-4)
-			/// @param[in]  bernstein          Uses bernstein bases or not (only for tris)
-			/// @param[in]  serendipity        Uses serendipity bases or not (only for quads)
+			/// @param[in]  discr_order        The order of the elements (0-3 for quads, 0-4 for Bernstein triangles)
+			/// @param[in]  bernstein          Uses bernstein bases or not (only for tris, all of the same order)
+			/// @param[in]  serendipity        Uses serendipity bases or not (only for quads, of order 2)
 			/// @param[in]  has_polys          Does the mesh has polygons, if not the interface mapping is not necessary
 			/// @param[in]  is_geom_bases      Flag to decide if build geometric mapping or normal bases, used to decide if the nodes are important
 			/// @param[out] bases              List of basis functions per element
@@ -39,6 +39,7 @@ namespace polyfem
 			/// @param[out] poly_edge_to_data  Data for edges at the interface with a polygon (used to
 			///                                build the harmonics inside polygons)
 			/// @param[out] mesh_nodes		   Object for retrieving assigned node IDs.
+			/// @param[in]  use_rational_weights  Use the rational weights of the mesh, if it has them (only for the geometric mapping)
 			///
 			/// @return     The number of basis functions created.
 			///
@@ -56,7 +57,8 @@ namespace polyfem
 				std::vector<ElementBases> &bases,
 				std::vector<mesh::LocalBoundary> &local_boundary,
 				std::map<int, InterfaceData> &poly_edge_to_data,
-				std::shared_ptr<mesh::MeshNodes> &mesh_nodes);
+				std::shared_ptr<mesh::MeshNodes> &mesh_nodes,
+				const bool use_rational_weights = false);
 
 			///
 			/// @brief      Builds FE basis functions over the entire mesh (P1, P2 over triangles, Q1,
@@ -68,8 +70,8 @@ namespace polyfem
 			/// @param[in]  quadrature_order   The quadrature order
 			/// @param[in]  mass_quadrature_order   The quadrature for mass matrix
 			/// @param[in]  discr_order        The order for each element
-			/// @param[in]  bernstein          Uses bernstein bases or not (only for tris)
-			/// @param[in]  serendipity        Uses serendipity bases or not (only for quads)
+			/// @param[in]  bernstein          Uses bernstein bases or not (only for tris, all of the same order)
+			/// @param[in]  serendipity        Uses serendipity bases or not (only for quads, of order 2)
 			/// @param[in]  has_polys          Does the mesh has polygons, if not the interface mapping is not necessary
 			/// @param[in]  is_geom_bases      Flag to decide if build geometric mapping or normal bases, used to decide if the nodes are important
 			/// @param[out] bases              List of basis functions per element
@@ -78,6 +80,7 @@ namespace polyfem
 			/// @param[out] poly_edge_to_data  Data for edges at the interface with a polygon (used to
 			///                                build the harmonics inside polygons)
 			/// @param[out] mesh_nodes		   Object for retrieving assigned node IDs.
+			/// @param[in]  use_rational_weights  Use the rational weights of the mesh, if it has them (only for the geometric mapping)
 			///
 			/// @return     The number of basis functions created.
 			///
@@ -95,7 +98,8 @@ namespace polyfem
 				std::vector<ElementBases> &bases,
 				std::vector<mesh::LocalBoundary> &local_boundary,
 				std::map<int, InterfaceData> &poly_edge_to_data,
-				std::shared_ptr<mesh::MeshNodes> &mesh_nodes);
+				std::shared_ptr<mesh::MeshNodes> &mesh_nodes,
+				const bool use_rational_weights = false);
 
 			// return the local edge nodes for a tri or a quad of order p, index points to the edge
 			static Eigen::VectorXi tri_edge_local_nodes(const int p, const mesh::Mesh2D &mesh, mesh::Navigation::Index index);

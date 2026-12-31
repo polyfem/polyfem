@@ -3,6 +3,7 @@
 #include <polyfem/quadrature/PolygonQuadrature.hpp>
 
 #include <polyfem/assembler/AssemblerUtils.hpp>
+#include <polyfem/utils/Logger.hpp>
 
 #include <memory>
 
@@ -17,11 +18,40 @@ namespace polyfem
 
 		namespace
 		{
+			double bounding_box_diagonal(const Eigen::MatrixXd &polygon)
+			{
+				return (polygon.colwise().maxCoeff() - polygon.colwise().minCoeff()).norm();
+			}
+
+			/// Moves a point on an edge or a vertex of the polygon inside by dist, points inside are not changed
+			Eigen::RowVector2d move_inside(const Eigen::MatrixXd &polygon, const Eigen::RowVector2d &point, const double dist)
+			{
+				double area = 0;
+				Eigen::RowVector2d shift = Eigen::RowVector2d::Zero();
+				for (int i = 0; i < polygon.rows(); ++i)
+				{
+					const Eigen::RowVector2d v = polygon.row(i);
+					const Eigen::RowVector2d d = point - v;
+					Eigen::RowVector2d e = polygon.row((i + 1) % polygon.rows()) - v;
+					area += v(0) * e(1) - v(1) * e(0);
+
+					const double length = e.norm();
+					e /= length;
+					const Eigen::RowVector2d normal(-e(1), e(0));
+					const double along = d.dot(e);
+					if (std::abs(d.dot(normal)) < dist && along > -dist && along < length + dist)
+						shift += normal;
+				}
+
+				return point + (area > 0 ? dist : -dist) * shift;
+			}
+
 			std::vector<int> compute_nonzero_bases_ids(const Mesh2D &mesh, const int element_index,
 													   const std::vector<ElementBases> &bases,
 													   const Eigen::MatrixXd &poly, std::vector<LocalBoundary> &local_boundary)
 			{
 				const int n_edges = mesh.n_face_vertices(element_index);
+				const double tol = 1e-10 * bounding_box_diagonal(poly);
 
 				std::vector<int> local_to_global(n_edges);
 				LocalBoundary lb(element_index, BoundaryType::POLYGON);
@@ -30,6 +60,11 @@ namespace polyfem
 				for (int i = 0; i < n_edges; ++i)
 				{
 					bool found = false;
+
+					const int neighbor = mesh.switch_face(index).face;
+					if (neighbor >= 0 && !mesh.is_polytope(neighbor) && bases[neighbor].bases.front().order() > 1)
+						log_and_throw_error("The MeanValue and Wachspress bases are linear on the edges, but the neighbor {} of polygon {} has order {}. Use /space/discr_order 1 or /space/poly_basis_type MFSHarmonic.",
+											neighbor, element_index, bases[neighbor].bases.front().order());
 
 					Navigation::Index index1 = mesh.next_around_vertex(index);
 					while (index1.face != index.face)
@@ -46,7 +81,7 @@ namespace polyfem
 							for (const auto &x : b.global())
 							{
 								const int global_node_id = x.index;
-								if ((x.node - poly.row(i)).norm() < 1e-10)
+								if ((x.node - poly.row(i)).norm() < tol)
 								{
 									local_to_global[i] = global_node_id;
 									found = true;
@@ -77,7 +112,7 @@ namespace polyfem
 							for (const auto &x : b.global())
 							{
 								const int global_node_id = x.index;
-								if ((x.node - poly.row(i)).norm() < 1e-10)
+								if ((x.node - poly.row(i)).norm() < tol)
 								{
 									local_to_global[i] = global_node_id;
 									found = true;
@@ -182,8 +217,11 @@ namespace polyfem
 				b.set_quadrature([tmp_quadrature](Quadrature &quad) { quad = tmp_quadrature; });
 				b.set_mass_quadrature([tmp_mass_quadrature](Quadrature &quad) { quad = tmp_mass_quadrature; });
 
+				// the tolerance is for polygons of unit size
 				const double tol = 1e-10;
-				b.set_bases_func([polygon, tol, bc](const Eigen::MatrixXd &uv, std::vector<AssemblyValues> &val) {
+				const double scale = 1 / bounding_box_diagonal(polygon);
+				const Eigen::MatrixXd scaled_polygon = polygon * scale;
+				b.set_bases_func([polygon = scaled_polygon, scale, tol, bc](const Eigen::MatrixXd &uv, std::vector<AssemblyValues> &val) {
 					Eigen::MatrixXd tmp;
 					val.resize(polygon.rows());
 					for (size_t i = 0; i < polygon.rows(); ++i)
@@ -193,7 +231,7 @@ namespace polyfem
 
 					for (int i = 0; i < uv.rows(); ++i)
 					{
-						bc(polygon, uv.row(i), tmp, tol);
+						bc(polygon, uv.row(i) * scale, tmp, tol);
 
 						for (size_t j = 0; j < tmp.size(); ++j)
 						{
@@ -201,7 +239,7 @@ namespace polyfem
 						}
 					}
 				});
-				b.set_grads_func([polygon, tol, bc_prime](const Eigen::MatrixXd &uv, std::vector<AssemblyValues> &val) {
+				b.set_grads_func([polygon = scaled_polygon, scale, bc_prime](const Eigen::MatrixXd &uv, std::vector<AssemblyValues> &val) {
 					Eigen::MatrixXd tmp;
 					val.resize(polygon.rows());
 					for (size_t i = 0; i < polygon.rows(); ++i)
@@ -211,12 +249,13 @@ namespace polyfem
 
 					for (int i = 0; i < uv.rows(); ++i)
 					{
-						bc_prime(polygon, uv.row(i), tmp, tol);
+						// the formulas are not defined on the edges, use the limit from inside
+						bc_prime(polygon, move_inside(polygon, uv.row(i) * scale, 1e-7), tmp, 0);
 						assert(tmp.rows() == polygon.rows());
 
 						for (size_t j = 0; j < tmp.rows(); ++j)
 						{
-							val[j].grad.row(i) = tmp.row(j);
+							val[j].grad.row(i) = tmp.row(j) * scale;
 						}
 					}
 				});

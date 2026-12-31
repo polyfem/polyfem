@@ -487,7 +487,7 @@ namespace polyfem::assembler
 			mu = mmu;
 		}
 
-		if (lambda_mat_.size() > el_id && mu_mat_.size() > el_id)
+		if (el_id >= 0 && lambda_mat_.size() > el_id && mu_mat_.size() > el_id)
 		{
 			lambda = lambda_mat_(el_id);
 			mu = mu_mat_(el_id);

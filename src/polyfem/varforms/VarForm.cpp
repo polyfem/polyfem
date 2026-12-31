@@ -33,6 +33,7 @@
 #include <fstream>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <spdlog/fmt/fmt.h>
 #include <paraviewo/VTMWriter.hpp>
 
@@ -40,6 +41,30 @@ namespace polyfem::varform
 {
 	namespace
 	{
+
+		/// The spline bases are quadratic and need quads or hexes, polytopes get their own bases
+		void check_spline_mesh(const mesh::Mesh &mesh, const Eigen::VectorXi &disc_orders)
+		{
+			for (int e = 0; e < mesh.n_elements(); ++e)
+			{
+				if (!mesh.is_cube(e) && !mesh.is_polytope(e))
+					log_and_throw_error("/space/basis_type Spline needs a mesh of quads or hexes, element {} is of another type. Use Lagrange.", e);
+			}
+
+			if (disc_orders.maxCoeff() > 2)
+				logger().warn("The spline bases are quadratic, /space/discr_order {} is ignored.", disc_orders.maxCoeff());
+
+			int n_interior = 0;
+			for (int i = 0; i < mesh.n_boundary_elements(); ++i)
+			{
+				const bool is_boundary = mesh.is_volume() ? mesh.is_boundary_face(i) : mesh.is_boundary_edge(i);
+				const int id = mesh.get_boundary_id(i);
+				if (!is_boundary && id > 0 && id < std::numeric_limits<int>::max()) // max is the default id
+					++n_interior;
+			}
+			if (n_interior > 0)
+				logger().warn("The surface selections contain {} interior edges or faces, the spline bases ignore them.", n_interior);
+		}
 
 		bool should_use_iso_parametric(const mesh::Mesh &mesh, const json &args)
 		{
@@ -345,9 +370,14 @@ namespace polyfem::varform
 
 		const bool use_continuous_gbasis = true;
 
+		if (basis_type == "Spline")
+			check_spline_mesh(mesh, disc_orders);
+
 		if (mesh.is_volume())
 		{
 			const Mesh3D &tmp_mesh = dynamic_cast<const Mesh3D &>(mesh);
+			if (mesh.is_rational())
+				log_and_throw_error("The mesh has rational weights, a rational geometry is supported only in 2D.");
 
 			if (basis_type == "Spline")
 			{
@@ -392,7 +422,7 @@ namespace polyfem::varform
 						geom_disc_orders, false, false, has_polys,
 						!use_continuous_gbasis, use_corner_quadrature,
 						*space.geometry->bases, boundary.local_boundary, poly_edge_to_data_geom,
-						space.geometry->mesh_nodes);
+						space.geometry->mesh_nodes, true);
 
 				space.n_bases = basis::LagrangeBasis2d::build_bases(
 					tmp_mesh, space_assembler_name, quadrature_order, mass_quadrature_order,
@@ -464,10 +494,19 @@ namespace polyfem::varform
 		varform::FESpace &space,
 		varform::VarFormBoundaryState &boundary)
 	{
-		if (space.poly_edge_to_data.empty() && space.polys.empty())
+		if (!mesh.has_poly())
 		{
 			timings.computing_poly_basis_time = 0;
 			return;
+		}
+
+		const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
+		if (poly_basis_type != "MeanValue" && poly_basis_type != "Wachspress")
+		{
+			if (!linear_assembler)
+				log_and_throw_error("The harmonic bases of polygons and polyhedra need a linear material, {} is not linear. In 2D use /space/poly_basis_type MeanValue or Wachspress.", space_assembler.name());
+			if (space.poly_edge_to_data.empty())
+				log_and_throw_error("The harmonic bases of polygons and polyhedra need neighbors that are not polygons or polyhedra. In 2D use /space/poly_basis_type MeanValue or Wachspress.");
 		}
 
 		const std::string space_assembler_name = space_assembler.name();
@@ -485,8 +524,6 @@ namespace polyfem::varform
 				if (poly_basis_type == "MeanValue" || poly_basis_type == "Wachspress")
 					log_and_throw_error("Barycentric bases not supported in 3D");
 
-				const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-				assert(linear_assembler);
 				new_bases = basis::PolygonalBasis3d::build_bases(
 					*linear_assembler,
 					n_harmonic_samples,
@@ -521,8 +558,6 @@ namespace polyfem::varform
 				}
 				else
 				{
-					const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-					assert(linear_assembler);
 					new_bases = basis::PolygonalBasis2d::build_bases(
 						*linear_assembler,
 						n_harmonic_samples,
@@ -547,8 +582,6 @@ namespace polyfem::varform
 				if (poly_basis_type == "MeanValue" || poly_basis_type == "Wachspress")
 					log_and_throw_error("Barycentric bases not supported in 3D");
 
-				const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-				assert(linear_assembler);
 				new_bases = basis::PolygonalBasis3d::build_bases(
 					*linear_assembler,
 					n_harmonic_samples,
@@ -583,8 +616,6 @@ namespace polyfem::varform
 				}
 				else
 				{
-					const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
-					assert(linear_assembler);
 					new_bases = basis::PolygonalBasis2d::build_bases(
 						*linear_assembler,
 						n_harmonic_samples,
@@ -749,8 +780,9 @@ namespace polyfem::varform
 			else if (order_json.is_string())
 			{
 				const Eigen::MatrixXi tmp = resources_.read_int_matrix(order_json.get<std::string>());
-				assert(tmp.size() == orders.size());
-				assert(tmp.cols() == 1);
+				if (tmp.cols() != 1 || tmp.rows() != orders.size())
+					log_and_throw_error("The file {} with the discretization orders has size {}x{}, it needs one row with one order for each of the {} elements.",
+										order_json.get<std::string>(), tmp.rows(), tmp.cols(), orders.size());
 				orders = tmp;
 			}
 			else if (order_json.is_array())
@@ -758,6 +790,7 @@ namespace polyfem::varform
 				orders.setOnes();
 				std::map<int, int> body_orders;
 				bool has_matching_order = false;
+				bool has_default_order = false;
 				for (const json &entry : order_json)
 				{
 					if (entry.contains("fe_space"))
@@ -774,6 +807,7 @@ namespace polyfem::varform
 					if (!entry.contains("id") || (entry["id"].is_number_integer() && entry["id"].get<int>() < 0))
 					{
 						orders.setConstant(order);
+						has_default_order = true;
 						continue;
 					}
 
@@ -787,12 +821,17 @@ namespace polyfem::varform
 				if (!has_matching_order)
 					log_and_throw_error("Missing discretization order for FE space {}.", fe_space_id);
 
+				std::set<int> missing_ids;
 				for (int e = 0; e < mesh.n_elements(); ++e)
 				{
 					const auto order = body_orders.find(mesh.get_body_id(e));
 					if (order != body_orders.end())
 						orders[e] = order->second;
+					else if (!has_default_order)
+						missing_ids.insert(mesh.get_body_id(e));
 				}
+				if (!missing_ids.empty())
+					logger().warn("No discretization order for the volume ids {}, they get order 1.", fmt::join(missing_ids, ", "));
 			}
 			else
 			{
@@ -817,11 +856,17 @@ namespace polyfem::varform
 
 		if (max_prism_order > 0)
 		{
+			int n_raised = 0;
 			for (int e = 0; e < mesh.n_elements(); ++e)
 			{
-				if (mesh.is_simplex(e) || mesh.is_pyramid(e))
+				if ((mesh.is_simplex(e) || mesh.is_pyramid(e)) && disc_orders[e] < max_prism_order)
+				{
 					disc_orders[e] = max_prism_order;
+					++n_raised;
+				}
 			}
+			if (n_raised > 0)
+				logger().warn("The order of {} tetrahedra and pyramids is raised to {}, the highest order of the prisms.", n_raised, max_prism_order);
 		}
 
 		logger().info(

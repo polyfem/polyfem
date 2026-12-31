@@ -492,7 +492,6 @@ namespace polyfem::varform
 				mesh,
 				args["space"]["advanced"]["B"],
 				args["space"]["advanced"]["h1_formula"],
-				args["space"]["discr_order"],
 				args["space"]["advanced"]["discr_order_max"],
 				stats,
 				displacement_orders);

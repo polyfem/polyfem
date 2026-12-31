@@ -37,10 +37,21 @@ namespace polyfem
 				const std::vector<ElementBases> &gbases,
 				Eigen::MatrixXd &basis_integrals);
 
+			// Compute the integral of the gradient of each basis over the elements that are not polygons (used for the linear constraints)
+			//
+			// @param[out] gradient_integrals  n_bases x 2 integrals
+			//
+			static void compute_gradient_integrals(
+				const mesh::Mesh2D &mesh,
+				const int n_bases,
+				const std::vector<ElementBases> &bases,
+				const std::vector<ElementBases> &gbases,
+				Eigen::MatrixXd &gradient_integrals);
+
 			///
 			/// @brief         Build bases over the remaining polygons of a mesh.
 			///
-			/// @param[in]     n_samples_per_edge     Number of collocation samples per polygon edge (including endpoints)
+			/// @param[in]     n_samples_per_edge     Number of collocation samples per polygon edge (including endpoints), at least 4
 			/// @param[in]     mesh                   Input surface mesh
 			/// @param[in]     n_bases                Total number of bases functions in the mesh
 			/// @param[in]     quadrature_order       Quadrature order for the polygons

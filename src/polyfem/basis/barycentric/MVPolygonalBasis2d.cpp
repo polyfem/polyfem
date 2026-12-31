@@ -194,11 +194,21 @@ namespace polyfem
 
 				const int ip1 = (i + 1) == n_boundary ? 0 : (i + 1);
 
-				const double denominator = radii(i) * radii(ip1) + products(i);
-				const Eigen::RowVector2d denominator_prime = radii_prime.row(i) * radii(ip1) + radii(i) * radii_prime.row(ip1) + products_prime.row(i);
+				// tan(a / 2) is sin(a) / (1 + cos(a)) or (1 - cos(a)) / sin(a), the second one is accurate close to an edge where a is pi
+				const double sign = products(i) < 0 ? -1 : 1;
+				const double other = radii(i) * radii(ip1) + sign * products(i);
+				const Eigen::RowVector2d other_prime = radii_prime.row(i) * radii(ip1) + radii(i) * radii_prime.row(ip1) + sign * products_prime.row(i);
 
-				tangents_prime.row(i) = (areas_prime.row(i) * denominator - areas(i) * denominator_prime) / (denominator * denominator);
-				tangents(i) = areas(i) / denominator;
+				if (products(i) < 0)
+				{
+					tangents_prime.row(i) = (other_prime * areas(i) - other * areas_prime.row(i)) / (areas(i) * areas(i));
+					tangents(i) = other / areas(i);
+				}
+				else
+				{
+					tangents_prime.row(i) = (areas_prime.row(i) * other - areas(i) * other_prime) / (other * other);
+					tangents(i) = areas(i) / other;
+				}
 			}
 
 			double W = 0;

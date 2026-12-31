@@ -9,7 +9,6 @@
 #include <polyfem/mesh/mesh2D/Mesh2D.hpp>
 #include <polyfem/mesh/mesh3D/Mesh3D.hpp>
 #include <polyfem/problem/ProblemFactory.hpp>
-#include <polyfem/refinement/APriori.hpp>
 #include <polyfem/time_integrator/BDF.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/Logger.hpp>
@@ -353,18 +352,7 @@ namespace polyfem::varform
 		assign_discr_orders(args["space"], solution_space_id_, mesh, space_disc_orders, space_disc_ordersq);
 
 		if (args["space"]["use_p_ref"])
-		{
-			refinement::APriori::p_refine(
-				mesh,
-				args["space"]["advanced"]["B"],
-				args["space"]["advanced"]["h1_formula"],
-				args["space"]["discr_order"],
-				args["space"]["advanced"]["discr_order_max"],
-				stats,
-				space_disc_orders);
-
-			logger().info("min p: {} max p: {}", space_disc_orders.minCoeff(), space_disc_orders.maxCoeff());
-		}
+			log_and_throw_error("/space/use_p_ref is not supported in mixed formulation!");
 
 		build_fe_space(
 			mesh,

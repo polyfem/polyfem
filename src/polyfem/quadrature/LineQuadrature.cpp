@@ -4,6 +4,8 @@
 #include <vector>
 #include <cassert>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 
 namespace polyfem
 {
@@ -2349,10 +2351,7 @@ namespace polyfem
 					};
 
 				default:
-				{
-					assert(false);
-					return std::vector<double>();
-				}
+					throw std::runtime_error("LineQuadrature: unsupported quadrature order " + std::to_string(order));
 				}
 			}
 
@@ -4693,10 +4692,7 @@ namespace polyfem
 						0.0017832807216964329472960791449719331799593472719279556695308063655858546954239803486698215802150348282744786016134857283616955449868451969230490863774274598030023211055562492709717566919237924255297982774711177411074145151155610163293142044147991553384925940046957893721166251082473659733,
 					};
 				default:
-				{
-					assert(false);
-					return std::vector<double>();
-				}
+					throw std::runtime_error("LineQuadrature: unsupported quadrature order " + std::to_string(order));
 				}
 			}
 		} // namespace
