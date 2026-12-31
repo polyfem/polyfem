@@ -1876,9 +1876,7 @@ TEST_CASE("Pyramid", "[bases]")
 	Eigen::MatrixXd nodes, val, grad, pts;
 	Eigen::VectorXd fgrad;
 
-	// Pyramid test segfaults when p>2.
-	// TODO: Fix pyramid autogen code and enable higher order test.
-	for (int p = 0; p <= 2; ++p)
+	for (int p = 0; p <= max_p_deg; ++p)
 	{
 		PyramidQuadrature rule;
 		Quadrature quad;
@@ -1886,6 +1884,7 @@ TEST_CASE("Pyramid", "[bases]")
 		pts = quad.points;
 
 		polyfem::autogen::pyramid_nodes_3d(p, nodes);
+		// The bases are rational functions: avoid the apex, where they are 0 / 0.
 		if (nodes.rows() > 4)
 			nodes(4, 2) -= 1e-7;
 
@@ -1913,7 +1912,8 @@ TEST_CASE("Pyramid", "[bases]")
 				{
 					if (j == 4)
 					{
-						REQUIRE(val(j) == Catch::Approx(0).margin(1e-6));
+						// Moving the node changes the value by 1e-7 times the gradient.
+						REQUIRE(val(j) == Catch::Approx(0).margin(1e-5));
 					}
 					else
 					{
@@ -1935,7 +1935,8 @@ TEST_CASE("Pyramid", "[bases]")
 						assert(tmp.size() == 1);
 						return tmp(0);
 					},
-					fgrad);
+					// Rounding errors grow with the order: a smaller step is not accurate enough.
+					fgrad, fd::AccuracyOrder::SECOND, 1e-6);
 
 				if (!fd::compare_gradient(grad.row(j), fgrad))
 				{

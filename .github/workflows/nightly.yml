@@ -25,11 +25,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        # As in continuous.yml. Release builds of the Triangle library fail on ubuntu-26.04 (GCC 15.2).
+        os: [ubuntu-24.04]
         config: [DebugNoSymbols, Release]
         threading: [CPP, TBB, NONE]
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             name: Linux
     steps:
       - name: Checkout repository
@@ -95,15 +96,20 @@ jobs:
           path: ${{ env.CACHE_PATH }}
           key: ${{ steps.cache-build.outputs.cache-primary-key }}
 
+      # The limits are far above the usual times (one test: minutes, all: 90 minutes),
+      # so that a test that never ends does not take the time of the next steps.
       - name: Tests
-        run: ctest --test-dir build --verbose --output-on-failure
+        timeout-minutes: 180
+        run: ctest --test-dir build --verbose --output-on-failure --timeout 3600
 
       - name: Slow integration tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.config == 'Release' && (matrix.threading == 'TBB' || matrix.threading == 'CPP') }}
+        timeout-minutes: 90
         run: ./build/tests/unit_tests "[slow]" --rng-seed 1
 
       - name: Checkpoint all transient integration scenes
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.config == 'Release' && matrix.threading == 'CPP' }}
+        timeout-minutes: 180
         run: ./build/tests/unit_tests "[checkpoint_all]" --rng-seed 1
 
   ####################
@@ -180,8 +186,11 @@ jobs:
           path: ${{ env.CACHE_PATH }}
           key: ${{ steps.cache-build.outputs.cache-primary-key }}
 
+      # The limits are far above the usual times (one test: minutes, all: 90 minutes),
+      # so that a test that never ends does not take the time of the next steps.
       - name: Tests
-        run: ctest --test-dir build --verbose --output-on-failure
+        timeout-minutes: 180
+        run: ctest --test-dir build --verbose --output-on-failure --timeout 3600
 
   ####################
   # Windows
@@ -204,6 +213,14 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 10
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install -r tests/python-requirements.txt
 
       - name: Dependencies
         run: |
@@ -262,5 +279,8 @@ jobs:
           path: ${{ env.SCCACHE_DIR }}
           key: ${{ steps.cache-build.outputs.cache-primary-key }}
 
+      # The limits are far above the usual times (one test: minutes, all: 90 minutes),
+      # so that a test that never ends does not take the time of the next steps.
       - name: Tests
-        run: ctest --test-dir build --verbose --output-on-failure
+        timeout-minutes: 180
+        run: ctest --test-dir build --verbose --output-on-failure --timeout 3600

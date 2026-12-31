@@ -11,7 +11,7 @@ set(REQUIRED_CMAKE_VERSION "3.25.0")
 if(POLYFEM_TOPLEVEL_PROJECT)
     cmake_minimum_required(VERSION ${REQUIRED_CMAKE_VERSION})
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0.0")
-        message(WARNING "CMake version is ${CMAKE_VERSION}, setting stuff for dependencies.")
+        message(WARNING "CMake ${CMAKE_VERSION} is newer than some dependencies support: accepting their old policies, and POLYSOLVE_WITH_AMGCL is OFF unless it is set.")
         SET(CMAKE_POLICY_VERSION_MINIMUM ${REQUIRED_CMAKE_VERSION})
         set(POLYSOLVE_WITH_AMGCL OFF CACHE BOOL "Use AMGCL for solving linear systems")
     endif()
@@ -149,10 +149,10 @@ add_library(polyfem::polyfem ALIAS polyfem)
 target_link_libraries(polyfem PUBLIC polyfem_coverage_config)
 
 # Must be call in the same "CMakeLists.txt" where add_library(polyfem ...) is called
-polyfem_autogen(polyfem eigs.py auto_eigs)
-polyfem_autogen(polyfem p_bases.py auto_p_bases)
-polyfem_autogen(polyfem q_bases.py auto_q_bases)
-polyfem_autogen(polyfem elasticity_rhs.py auto_elasticity_rhs)
+polyfem_autogen(polyfem eigs.py auto_eigs.cpp auto_eigs.hpp)
+polyfem_autogen(polyfem p_bases.py auto_p_bases.cpp auto_p_bases.hpp)
+polyfem_autogen(polyfem q_bases.py auto_q_bases.hpp)
+polyfem_autogen(polyfem elasticity_rhs.py auto_elasticity_rhs.cpp auto_elasticity_rhs.hpp)
 
 # Add source and header files to polyfem
 add_subdirectory("${POLYFEM_SOURCE_DIR}")
@@ -201,7 +201,7 @@ if (POLYFEM_WITH_CUDA)
   set(CMAKE_CUDA_STANDARD 17)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-  # Enalbe CUDA support for libraries.
+  # Enable CUDA support for libraries.
   set(IPC_TOOLKIT_WITH_CUDA ON)
   set(POLYSOLVE_WITH_CUDA ON)
 endif()
@@ -269,12 +269,6 @@ target_link_libraries(polyfem PUBLIC mshio)
 
 if(TARGET SuiteSparse::SPQR)
     target_link_libraries(polyfem PRIVATE SuiteSparse::SPQR)
-endif()
-
-if(POLYFEM_WITH_ARMADILLO)
-    include(armadillo)
-    target_link_libraries(polyfem PRIVATE armadillo::armadillo)
-    target_compile_definitions(polyfem PRIVATE -DPOLYFEM_WITH_ARMADILLO)
 endif()
 
 # Nanospline
@@ -453,3 +447,10 @@ endif()
 if(POLYFEM_WITH_APP)
     add_subdirectory(app)
 endif()
+
+################################################################################
+# Sanitizers
+################################################################################
+
+include(sanitizers)
+polyfem_add_sanitizer(polyfem ${PROJECT_NAME}_bin unit_tests polyfem_app)

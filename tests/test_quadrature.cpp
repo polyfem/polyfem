@@ -26,7 +26,6 @@ const double pi = 3.14159265358979323846264338327950288419717;
 
 namespace
 {
-
 	// double p01_exact() {
 	// 	return pi * pi / 6.0;
 	// }

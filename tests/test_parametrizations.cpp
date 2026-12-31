@@ -1,5 +1,5 @@
-////////////////////////////////////////////////////////////////////////////////
 #include <polyfem/State.hpp>
+////////////////////////////////////////////////////////////////////////////////
 
 #include <polyfem/utils/StringUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
@@ -18,8 +18,6 @@
 using namespace polyfem;
 using namespace solver;
 using namespace polysolve;
-
-#if defined(__linux__)
 
 void verify_apply_jacobian(Parametrization &parametrization, const Eigen::VectorXd &y, bool print_grads = false)
 {
@@ -66,5 +64,3 @@ TEST_CASE("bbw-test", "[parametrization]")
 	Eigen::VectorXd y = utils::flatten(V);
 	verify_apply_jacobian(lbs_with_bbw, y);
 }
-
-#endif

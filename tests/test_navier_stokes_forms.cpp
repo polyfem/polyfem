@@ -1,7 +1,7 @@
 #include <polyfem/solver/NLProblem.hpp>
-#include <polyfem/solver/forms/InertiaForm.hpp>
 #include <polyfem/solver/forms/NavierStokesForm.hpp>
 #include <polyfem/solver/forms/StackedForm.hpp>
+#include <polyfem/solver/forms/InertiaForm.hpp>
 #include <polyfem/time_integrator/BDF.hpp>
 
 #include <polysolve/linear/Solver.hpp>

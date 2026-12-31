@@ -12,10 +12,6 @@
 #include <SuiteSparseQR.hpp>
 #endif
 
-#ifdef POLYFEM_WITH_ARMADILLO
-#include <armadillo>
-#endif
-
 #include <igl/cat.h>
 #include <igl/Timer.h>
 
@@ -61,34 +57,6 @@ namespace polyfem::solver
 			cmat.dtype = CHOLMOD_DOUBLE;
 			cmat.stype = 0;
 			cmat.itype = CHOLMOD_LONG;
-		}
-#endif
-
-#ifdef POLYFEM_WITH_ARMADILLO
-		arma::sp_mat fill_arma(const StiffnessMatrix &mat)
-		{
-			std::vector<unsigned long long> rowind_vect(mat.innerIndexPtr(), mat.innerIndexPtr() + mat.nonZeros());
-			std::vector<unsigned long long> colptr_vect(mat.outerIndexPtr(), mat.outerIndexPtr() + mat.outerSize() + 1);
-			std::vector<double> values_vect(mat.valuePtr(), mat.valuePtr() + mat.nonZeros());
-
-			arma::dvec values(values_vect.data(), values_vect.size(), false);
-			arma::uvec rowind(rowind_vect.data(), rowind_vect.size(), false);
-			arma::uvec colptr(colptr_vect.data(), colptr_vect.size(), false);
-
-			arma::sp_mat amat(rowind, colptr, values, mat.rows(), mat.cols(), false);
-
-			return amat;
-		}
-
-		StiffnessMatrix fill_eigen(const arma::sp_mat &mat)
-		{
-			// convert to eigen sparse
-			std::vector<long> outerIndexPtr(mat.row_indices, mat.row_indices + mat.n_nonzero);
-			std::vector<long> innerIndexPtr(mat.col_ptrs, mat.col_ptrs + mat.n_cols + 1);
-
-			const StiffnessMatrix out = Eigen::Map<const Eigen::SparseMatrix<double, Eigen::ColMajor, long>>(
-				mat.n_rows, mat.n_cols, mat.n_nonzero, innerIndexPtr.data(), outerIndexPtr.data(), mat.values);
-			return out;
 		}
 #endif
 
@@ -433,9 +401,6 @@ namespace polyfem::solver
 
 		timer.start();
 
-		// arma::sp_mat q2a = fill_arma(Q2_);
-		// arma::sp_mat q2tq2 = q2a.t() * q2a;
-		// const StiffnessMatrix Q2tQ2 = fill_eigen(q2tq2);
 		StiffnessMatrix Q2tQ2 = Q2t_ * Q2_;
 		timer.stop();
 		logger().debug("Getting Q2'*Q2, took: {}", timer.getElapsedTime());
@@ -779,10 +744,6 @@ namespace polyfem::solver
 			penalty_forms_.front()->project_hessian(hessian);
 		else
 		{
-			// arma::sp_mat q2a = fill_arma(Q2_);
-			// arma::sp_mat ha = fill_arma(hessian);
-			// arma::sp_mat q2thq2 = q2a.t() * ha * q2a;
-			// hessian = fill_eigen(q2thq2);
 			hessian = Q2t_ * hessian * Q2_;
 			// remove numerical zeros
 			hessian.prune([](const Eigen::Index &row, const Eigen::Index &col, const Scalar &value) {

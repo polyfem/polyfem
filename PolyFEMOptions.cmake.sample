@@ -14,14 +14,6 @@
 # Generates a `compile_commands.json` that can be used for autocompletion
 # set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Enable/Disable output of compile commands during generation.")
 
-# Use ccache to speed up compilation of repeated builds
-# find_program(CCACHE_PROGRAM ccache)
-# if(CCACHE_PROGRAM)
-#     message(STATUS "Enabling Ccache support")
-#     set(CMAKE_C_COMPILER_LAUNCHER   ${CCACHE_PROGRAM} CACHE STRING "")
-#     set(CMAKE_CXX_COMPILER_LAUNCHER ${CCACHE_PROGRAM} CACHE STRING "")
-# endif()
-
 # Use a specific C/C++ compiler, e.g. llvm-clang on macOS (so we can use clangd)
 # set(CMAKE_C_COMPILER   "/usr/local/opt/llvm/bin/clang"   CACHE STRING "C compiler")
 # set(CMAKE_CXX_COMPILER "/usr/local/opt/llvm/bin/clang++" CACHE STRING "C++ compiler")
@@ -37,23 +29,34 @@
 # PolyFEM Options
 ################################################################################
 
-# option(POLYFEM_WITH_TESTS          "Build tests"                                 ON)
-# option(POLYFEM_WITH_CLIPPER        "Use clipper, necessary for polygonal bases"  ON)
+# The most common options with their defaults. CMakeLists.txt has the others.
 
-# Polyfem options for enabling/disabling optional libraries
-# option(POLYFEM_REGENERATE_AUTOGEN  "Generate the python autogen files"          OFF)
 # set(POLYFEM_THREADING "TBB" CACHE STRING "Multithreading library to use (options: CPP, TBB, NONE)")
-# option(POLYFEM_WITH_OPENMP         "Compile PolyFEM (and its dependents) with OpenMP" OFF)
+# option(POLYFEM_WITH_TESTS          "Build tests"                                             ON)
+# option(POLYFEM_WITH_CCACHE         "Enable ccache when building PolyFEM"                     ON)
+# option(POLYFEM_WITH_OPTIMIZATION   "Build adjoint optimization support (switches MMG on)"    ON)
+# option(POLYFEM_WITH_PYTHON         "Enable Python interpreter support"                       ON)
+# option(POLYFEM_WITH_MISO           "Use miso-generated code for Jacobian check"              ON)
+# option(POLYFEM_WITH_CLIPPER        "Use clipper, necessary for polygonal bases"              ON)
+# option(POLYFEM_WITH_TRIANGLE       "Build target igl_restricted::triangle"                  OFF)
+# option(POLYFEM_WITH_APP            "Generate the application with gui"                      OFF)
+# option(POLYFEM_WITH_CUDA           "Build with cuda support"                                OFF)
+# option(POLYFEM_WITH_OPENMP         "Compile PolyFEM (and its dependents) with OpenMP"       OFF)
+# option(POLYFEM_PORTABLE_BUILD      "Avoid host-specific CPU instruction flags"              OFF)
+# option(POLYFEM_SILENCE_DEP_WARNINGS "Silence all compiler warnings for dependencies"        OFF)
 
-# option(POLYSOLVE_WITH_CHOLMOD      "Enable Cholmod library"                      ON)
-# option(POLYSOLVE_WITH_UMFPACK      "Enable UmfPack library"                      ON)
-# option(POLYSOLVE_WITH_SUPERLU      "Enable SuperLU library"                      ON)
-# option(POLYSOLVE_WITH_MKL          "Enable MKL library"                          ON)
-# option(POLYSOLVE_WITH_PARDISO      "Enable Pardiso library"                     OFF)
-# option(POLYSOLVE_WITH_HYPRE        "Enable hypre"                                ON)
-# option(POLYSOLVE_WITH_AMGCL        "Use AMGCL"                                   ON)
-# option(POLYSOLVE_WITH_SPECTRA      "Enable computing spectrum"                  OFF)
-# option(POLYSOLVE_LARGE_INDEX       "Build for large indices"                    OFF)
+# Linear solvers; the defaults depend on the platform, see PolySolve
+# option(POLYSOLVE_WITH_CHOLMOD      "Enable Cholmod library")
+# option(POLYSOLVE_WITH_UMFPACK      "Enable UmfPack library")
+# option(POLYSOLVE_WITH_SPQR         "Enable SPQR library")
+# option(POLYSOLVE_WITH_SUPERLU      "Enable SuperLU library")
+# option(POLYSOLVE_WITH_MKL          "Enable MKL library")
+# option(POLYSOLVE_WITH_ACCELERATE   "Enable Apple Accelerate")
+# option(POLYSOLVE_WITH_CUSOLVER     "Enable cuSOLVER library")
+# option(POLYSOLVE_WITH_PARDISO      "Enable Pardiso library")
+# option(POLYSOLVE_WITH_HYPRE        "Enable hypre")
+# option(POLYSOLVE_WITH_AMGCL        "Use AMGCL")
+# option(POLYSOLVE_LARGE_INDEX       "Build for large indices")
 
 # set(POLYFEM_DATA_DIR "" CACHE PATH "Where should polyfem download and look for test data?")
-# option(POLYFEM_USE_EXISTING_DATA_DIR "Use and existing data directory instead of downloading it" OFF)
+# option(POLYFEM_USE_EXISTING_DATA_DIR "Use an existing data directory instead of downloading it" OFF)

@@ -191,7 +191,7 @@ AuthenticateResult authenticate_input(
 			const double prev_val = authen[key];
 			const double curr_val = out[key];
 			const double relerr = std::abs((curr_val - prev_val) / std::max(std::abs(prev_val), 1e-5));
-			if (relerr > margin)
+			if (!(relerr <= margin)) // also if it is NaN
 			{
 				spdlog::error("Violating Authenticate prev_{0}={1} curr_{0}={2} relerr_{0}={3}", key, prev_val, curr_val, relerr);
 				authenticated = false;
@@ -434,6 +434,7 @@ void run_data(const std::string &test_file, const std::string &dir)
 {
 	// Disabled on Windows CI, due to the requirement for Pardiso.
 	std::ifstream file(POLYFEM_TEST_DIR "/" + test_file + ".txt");
+	REQUIRE(file.is_open());
 	std::vector<std::string> failing_tests;
 	const char *scene_filter = std::getenv("POLYFEM_VERIFY_SCENE");
 	int processed_scenes = 0;
@@ -472,6 +473,8 @@ void run_data(const std::string &test_file, const std::string &dir)
 	}
 	if (scene_filter != nullptr)
 		CHECK(processed_scenes == 1);
+	else
+		CHECK(processed_scenes > 0);
 }
 
 TEST_CASE("all PolyFEM data JSON files are classified", "[data]")
@@ -677,7 +680,14 @@ TEST_CASE("all testable transient scenes support checkpoint continuation", "[.][
 	namespace fs = std::filesystem;
 	const std::vector<std::string> manifests = {
 		"contact_2d", "contact_3d", "adhesion", "selection", "thermo",
-		"standard", "hybrid", "time_int", "slow"};
+		"standard", "hybrid", "time_int",
+#ifdef POLYFEM_WITH_MISO
+		"miso",
+#endif
+#ifdef POLYFEM_WITH_TRIANGLE
+		"triangle",
+#endif
+		"slow"};
 	const fs::path root = fs::temp_directory_path() / "polyfem-checkpoint-all";
 	fs::remove_all(root);
 	int scene_index = 0;
@@ -700,10 +710,17 @@ TEST_CASE("all testable transient scenes support checkpoint continuation", "[.][
 				continue;
 
 			CAPTURE(scene, manifest);
-			check_checkpoint_equivalent(
-				effective, resources, root / std::to_string(scene_index),
-				/*total_steps=*/2, /*checkpoint_step=*/1,
-				/*reorder=*/true, /*margin=*/1e-7);
+			try
+			{
+				check_checkpoint_equivalent(
+					effective, resources, root / std::to_string(scene_index),
+					/*total_steps=*/2, /*checkpoint_step=*/1,
+					/*reorder=*/true, /*margin=*/1e-7);
+			}
+			catch (const std::exception &e)
+			{
+				FAIL_CHECK("Exception: " << e.what()); // go on with the other scenes
+			}
 			++scene_index;
 		}
 	}
@@ -829,7 +846,11 @@ TEST_CASE("checkpoint retains constraints read during solver setup", "[checkpoin
 	fs::remove_all(root);
 }
 
+#if defined(NDEBUG) && !defined(WIN32)
+TEST_CASE("checkpoint continuation rejects incompatible runtime state", "[checkpoint][checkpoint_negative]")
+#else
 TEST_CASE("checkpoint continuation rejects incompatible runtime state", "[.][checkpoint][checkpoint_negative]")
+#endif
 {
 	namespace fs = std::filesystem;
 	const fs::path root = fs::temp_directory_path() / "polyfem-invalid-checkpoint-state";

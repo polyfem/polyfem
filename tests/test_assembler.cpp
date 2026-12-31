@@ -43,7 +43,6 @@ using namespace polyfem::utils;
 
 namespace
 {
-
 	template <typename Assembler, typename... Args>
 	Eigen::MatrixXd assemble_local_hessian(const Assembler &assembler, const Args &...args)
 	{

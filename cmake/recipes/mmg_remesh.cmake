@@ -11,13 +11,17 @@ endif()
 
 message(STATUS "Third-party: creating target 'mmg::mmg'")
 
-option(BUILD_TESTING "Enable/Disable continuous integration" OFF)
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+if(POLYFEM_TOPLEVEL_PROJECT) # a parent project keeps its own value
+    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+endif()
 set(USE_SCOTCH OFF CACHE STRING "" FORCE)
 set(USE_ELAS OFF CACHE STRING "" FORCE)
 set(USE_VTK OFF CACHE STRING "" FORCE)
 
 include(CPM)
-CPMAddPackage("gh:MmgTools/mmg@5.8.0")
+CPMAddPackage(
+    URI "gh:MmgTools/mmg@5.8.0"
+    OPTIONS "BUILD_TESTING OFF"
+)
 
 add_library(mmg::mmg ALIAS libmmg_a)

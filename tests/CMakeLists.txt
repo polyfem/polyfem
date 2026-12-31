@@ -30,6 +30,15 @@ set(test_sources
   test_problem.cpp
   test_quadrature.cpp
   test_rbf.cpp
+  test_small_scenes.cpp
+  test_startup.cpp
+  test_boundary_values.cpp
+  test_materials.cpp
+  test_geometry_input.cpp
+  test_basis_scenes.cpp
+  test_elastic_solve.cpp
+  test_fluids.cpp
+  test_output_files.cpp
   test_tbb.cpp
   test_time_integrators.cpp
   test_utils.cpp
@@ -44,6 +53,8 @@ if(POLYFEM_WITH_OPTIMIZATION)
     test_opt.cpp
     test_form_derivatives.cpp
     test_parametrizations.cpp
+    test_objectives.cpp
+    test_opt_input.cpp
   )
 endif()
 

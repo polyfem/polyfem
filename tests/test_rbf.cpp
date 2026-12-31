@@ -121,8 +121,10 @@ TEST_CASE("interpolation", "[rbf_test]")
 {
 	const std::string path = POLYFEM_DATA_DIR;
 	Eigen::MatrixXd disp, pts;
-	read_matrix(path + "/disp.txt", disp);
-	read_matrix(path + "/pts.txt", pts);
+	REQUIRE(read_matrix(path + "/disp.txt", disp));
+	REQUIRE(read_matrix(path + "/pts.txt", pts));
+	REQUIRE(pts.rows() > 0);
+	REQUIRE(disp.rows() == pts.rows());
 
 	RBFInterpolation rbf(disp, pts, "thin_plate", 1e-2);
 
