@@ -79,6 +79,8 @@ namespace polyfem::solver
 			const json &args);
 		~ProxyContactForceForm() = default;
 
+		std::string name() const override { return "contact_force_norm"; }
+
 		double value_unweighted_step(const int time_step, const Eigen::VectorXd &x) const override;
 		Eigen::VectorXd compute_adjoint_rhs_step(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const override;
 		void compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const override;
@@ -94,16 +96,11 @@ namespace polyfem::solver
 
 	protected:
 		void build_collision_mesh();
-		void build_forward_collision_mesh();
 		const ipc::NormalCollisions &get_or_compute_collision_set(const int time_step, const Eigen::MatrixXd &displaced_surface) const;
 
 		std::shared_ptr<const varform::DifferentiableVarForm> varform_;
 		std::shared_ptr<const DiffCache> diff_cache_;
 		std::set<int> boundary_ids_;
-		std::map<int, std::set<int>> boundary_ids_to_dof_;
-		Eigen::MatrixXi can_collide_cache_;
-
-		Eigen::MatrixXd node_positions_;
 
 		mutable Eigen::VectorXi collision_set_indicator_;
 		std::vector<std::shared_ptr<ipc::NormalCollisions>> collision_sets_;

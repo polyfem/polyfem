@@ -11,6 +11,7 @@
 #include <polyfem/optimization/DiffCache.hpp>
 #include <polyfem/optimization/AdjointNLProblem.hpp>
 #include <polyfem/optimization/BuildFromJson.hpp>
+#include <polyfem/optimization/NodeSelectionUtils.hpp>
 #include <polyfem/optimization/var2sims/VariableToSimulationGroup.hpp>
 #include <polyfem/optimization/var2sims/ShapeVariableToSimulation.hpp>
 
@@ -32,6 +33,8 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -110,6 +113,22 @@ namespace polyfem
 			return result;
 		}
 
+		/// @brief Whether a value of the input contains an expression of x, y or z.
+		bool depends_on_position(const json &value)
+		{
+			static const std::regex coordinate("(^|[^A-Za-z0-9_.])[xyz]($|[^A-Za-z0-9_.])");
+			if (value.is_string())
+				return std::regex_search(value.get<std::string>(), coordinate);
+			return value.is_structured() && std::any_of(value.begin(), value.end(), depends_on_position);
+		}
+
+		/// @brief Whether a variable of the input changes the given state.
+		bool targets_state(const json &variable, const int state)
+		{
+			const std::vector<int> states = utils::json_as_array<int>(variable["state"]);
+			return std::find(states.begin(), states.end(), state) != states.end();
+		}
+
 		void validate_remeshing_json(const json &args)
 		{
 			const std::string trigger = parse_remeshing_trigger(args);
@@ -122,15 +141,24 @@ namespace polyfem
 
 			for (const auto &variable : args["variable_to_simulation"])
 			{
-				if (variable["type"] != "shape")
+				if (!targets_state(variable, state))
 					continue;
 
-				const json &variable_state = variable["state"];
-				const bool targets_state = variable_state.is_array()
-											   ? std::find(variable_state.begin(), variable_state.end(), state) != variable_state.end()
-											   : variable_state.get<int>() == state;
-				if (!targets_state)
+				const std::string type = variable["type"];
+				if (type == "dirichlet-nodes")
+					log_and_throw_error("Optimization remeshing changes mesh vertex numbering, which is not supported by variables of type dirichlet-nodes.");
+				if (type == "elastic" || type == "initial")
+				{
+					const json &composition = variable["composition"];
+					if (std::none_of(composition.begin(), composition.end(), [](const json &map) { return map["type"] == "per-body-to-per-elem" || map["type"] == "per-body-to-per-node"; }))
+						log_and_throw_error(
+							"Optimization remeshing changes the number of elements and nodes. The variable of type {} must have one value per body, use {} in its composition.",
+							type, type == "elastic" ? "per-body-to-per-elem" : "per-body-to-per-node");
+				}
+				if (type != "shape")
 					continue;
+				if (variable["state"].is_array() && variable["state"].size() > 1)
+					log_and_throw_error("Optimization remeshing changes the mesh of one state, but a shape variable is used for several states.");
 
 				const json &selection = variable["active_geometry_nodes"];
 				const bool selects_all_nodes = selection.is_array() && selection.empty();
@@ -146,12 +174,124 @@ namespace polyfem
 			}
 		}
 
-		void validate_remeshing_geometry(const json &state_args, const int geometry)
+		/// @brief Check the geometry that is remeshed. It is changed to a list if it is given as a single object.
+		void validate_remeshing_geometry(json &state_args, const int geometry)
 		{
-			if (geometry < 0 || geometry >= state_args["geometry"].size())
+			state_args["geometry"] = utils::json_as_array(state_args["geometry"]);
+			const json &geometries = state_args["geometry"];
+			if (geometry < 0 || geometry >= geometries.size())
 				log_and_throw_error("Optimization remeshing geometry index {} is out of range.", geometry);
-			if (state_args["geometry"][geometry].value("is_obstacle", false))
+			if (geometries[geometry].value("is_obstacle", false))
 				log_and_throw_error("Optimization remeshing geometry {} is an obstacle.", geometry);
+
+			// The mesh of the state contains all geometries, they cannot be replaced one by one.
+			for (int i = 0; i < geometries.size(); ++i)
+				if (i != geometry && !geometries[i].value("is_obstacle", false) && geometries[i].value("enabled", true))
+					log_and_throw_error("Optimization remeshing supports only one geometry that is not an obstacle.");
+			if (geometries[geometry].value("type", "mesh") != "mesh")
+				log_and_throw_error("Optimization remeshing geometry {} must be of type mesh.", geometry);
+			for (const std::string key : {"volume_selection", "surface_selection", "curve_selection", "point_selection", "geometry_selection"})
+				if (geometries[geometry].contains(key) && geometries[geometry][key].is_string())
+					log_and_throw_error("Optimization remeshing does not support a file for {}, because it belongs to the original mesh.", key);
+		}
+
+		/// @brief Check that the new mesh gets the same ids as the original one. Ids of sides and points are not written to the new mesh.
+		void validate_stored_ids(const mesh::Mesh &mesh, const json &geometry)
+		{
+			const auto has_selection = [&geometry](const std::string &key) {
+				return utils::is_param_valid(geometry, key) && !(geometry[key].is_array() && geometry[key].empty());
+			};
+			for (const auto &[key, has_ids] : {std::make_pair("surface_selection", mesh.has_boundary_ids()), std::make_pair("point_selection", mesh.has_node_ids())})
+				if (has_ids && !has_selection(key))
+					log_and_throw_error("Optimization remeshing does not preserve the ids that are stored in the mesh file. Give a {} in the geometry.", key);
+		}
+
+		/// @brief Get the body id of the mesh. Remeshing does not preserve the interface between several bodies.
+		int uniform_body_id(const mesh::Mesh &mesh)
+		{
+			const int body_id = mesh.get_body_id(0);
+			for (int e = 1; e < mesh.n_elements(); ++e)
+				if (mesh.get_body_id(e) != body_id)
+					log_and_throw_error("Optimization remeshing supports only one volume id, but the mesh has the ids {} and {}.", body_id, mesh.get_body_id(e));
+			return body_id;
+		}
+
+		/// @brief Find the blocks of parameters that are used by the shape variables of the given state, or of the other states.
+		std::vector<bool> shape_parameter_blocks(const json &args, const std::vector<int> &variable_sizes, const int state, const bool other_states = false)
+		{
+			std::vector<bool> is_shape(variable_sizes.size(), false);
+			for (const json &variable : args["variable_to_simulation"])
+			{
+				if (variable["type"] != "shape" || targets_state(variable, state) == other_states)
+					continue;
+				const json &composition = variable["composition"];
+				const json slice = !composition.empty() && composition[0]["type"] == "slice" ? composition[0] : json();
+				int offset = 0;
+				for (int i = 0; i < variable_sizes.size(); ++i)
+				{
+					if (slice.is_null())
+						is_shape[i] = true;
+					else if (slice["from"] != -1)
+						is_shape[i] = is_shape[i] || (slice["from"] < offset + variable_sizes[i] && slice["to"] > offset);
+					else
+						is_shape[i] = is_shape[i] || slice["parameter_index"] == i;
+					offset += variable_sizes[i];
+				}
+			}
+			return is_shape;
+		}
+
+		/// @brief Check the parameters of an optimization with remeshing. The blocks of the shape of the remeshed state get another size.
+		void validate_remeshing_parameters(const json &args, const std::vector<int> &variable_sizes, const int state)
+		{
+			const std::vector<bool> is_shape_block = shape_parameter_blocks(args, variable_sizes, state);
+			const std::vector<bool> is_other_shape_block = shape_parameter_blocks(args, variable_sizes, state, /*other_states=*/true);
+			int shape_begin = -1; // start of the first block that gets another size
+			int offset = 0;
+			for (int i = 0; i < is_shape_block.size(); ++i)
+			{
+				if (is_shape_block[i])
+				{
+					const json &block = args["parameters"][i];
+					if (!utils::is_param_valid(block, "number") || !block["number"].is_object() || block["initial"].is_number() || !block["initial"].empty())
+						log_and_throw_error(
+							"Optimization remeshing changes the number of vertices. The parameters {} belong to a shape variable: "
+							"their number must be given by a volume or surface selection, without initial values.",
+							i);
+					if (is_other_shape_block[i])
+						log_and_throw_error("Optimization remeshing changes the mesh of one state, but the parameters {} are also used for the shape of another simulation.", i);
+					if (shape_begin < 0)
+						shape_begin = offset;
+				}
+				offset += variable_sizes[i];
+			}
+			if (shape_begin < 0)
+				return;
+
+			const auto is_moved = [&](const json &maps) {
+				// The maps after a slice only get the selected parameters.
+				const auto slice = std::find_if(maps.begin(), maps.end(), [](const json &map) { return map["type"] == "slice"; });
+				return slice != maps.end() && (*slice)["from"] != -1 && ((*slice)["to"] > shape_begin || (*slice)["last"] != -1);
+			};
+			for (const json &variable : args["variable_to_simulation"])
+				if (is_moved(variable["composition"]))
+					log_and_throw_error(
+						"Optimization remeshing changes the number of parameters of the shape. The slice of the variable of type {} is given with from, to or last, "
+						"which are not valid for the new number. Use parameter_index.",
+						variable["type"].get<std::string>());
+
+			const std::function<void(const json &)> check_objectives = [&](const json &objective) {
+				if (objective.is_object() && objective.contains("parametrization") && is_moved(objective["parametrization"]))
+					log_and_throw_error(
+						"Optimization remeshing changes the number of parameters of the shape. A slice in the parametrization of the objective {} "
+						"must select parameters in front of those of the shape, without last.",
+						objective["type"].get<std::string>());
+				if (objective.is_structured())
+					for (const json &value : objective)
+						check_objectives(value);
+			};
+			check_objectives(args["functionals"]);
+			check_objectives(args["stopping_conditions"]);
 		}
 
 		/// @brief Compute minimal scaled jacobian determinant.
@@ -177,13 +317,11 @@ namespace polyfem
 		/// @brief Remesh and write result to file.
 		/// @param opt_state Optimization state.
 		/// @param state Forward simulation state.
-		/// @param body_id Body to remesh.
 		/// @param path Output path.
 		/// @param quality_threshold Optional scaled jacobian mesh quality check.
 		bool remesh_and_write(
 			const OptState &opt_state,
 			const int state,
-			const int body_id,
 			const std::filesystem::path &path,
 			const std::optional<double> quality_threshold)
 		{
@@ -260,8 +398,8 @@ namespace polyfem
 
 			io::MshWriter::write(
 				path.string(), remeshed_vertices, remeshed_elements,
-				std::vector<int>(remeshed_elements.rows(), body_id),
-				opt_state.varforms[state]->get_mesh().is_volume(), /*binary=*/true);
+				std::vector<int>(remeshed_elements.rows(), uniform_body_id(mesh)),
+				mesh.is_volume(), /*binary=*/true);
 			return true;
 		}
 	} // namespace
@@ -304,13 +442,11 @@ namespace polyfem
 
 		int state = 0;
 		int geometry = 0;
-		int body_id = 0;
 		if (remeshing_enabled)
 		{
 			state = input_args["remeshing"]["state"].get<int>();
 			geometry = input_args["remeshing"]["geometry"].get<int>();
 			validate_remeshing_geometry(state_args[state], geometry);
-			body_id = state_args[state]["geometry"][geometry].value("volume_selection", 0);
 		}
 
 		int remesh_count = 0;
@@ -325,12 +461,23 @@ namespace polyfem
 				const std::filesystem::path round_dir = output_root / fmt::format("remesh_round_{:d}", remesh_count);
 				round_args["output"]["directory"] = round_dir.string();
 				state_args[state]["output"]["directory"] = round_dir.string();
+				// No restart is left, solve until convergence.
+				if (remesh_count >= max_restarts)
+					round_args["remeshing"] = nullptr;
 			}
 
 			init(round_args, *resources_, strict_validation);
 			create_varforms(args["solver"]["max_threads"].get<int>());
 			init_variables();
 			create_problem();
+
+			if (remeshing_enabled)
+			{
+				validate_stored_ids(varforms[state]->get_mesh(), state_args[state]["geometry"][geometry]);
+				uniform_body_id(varforms[state]->get_mesh());
+				if (args["parameters"].is_array())
+					validate_remeshing_parameters(args, variable_sizes, state);
+			}
 
 			Eigen::VectorXd x;
 			initial_guess(x);
@@ -351,26 +498,38 @@ namespace polyfem
 			{
 				return EXIT_SUCCESS;
 			}
-			if (remesh_count >= max_restarts)
-			{
-				logger().info("Reached the optimization remeshing limit of {} restart(s).", max_restarts);
-				return EXIT_SUCCESS;
-			}
-
 			const std::filesystem::path round_dir = output_root / fmt::format("remesh_round_{:d}", remesh_count);
 			const std::filesystem::path remeshed_path = std::filesystem::absolute(round_dir / "remeshed.msh");
 			const std::optional<double> quality_threshold = mode == "scaled_jacobian"
 																? std::optional<double>(args["remeshing"]["trigger"]["scaled_jacobian"]["quality_threshold"].get<double>())
 																: std::nullopt;
 			if (!remesh_and_write(
-					*this, state, body_id,
-					remeshed_path, quality_threshold))
+					*this, state, remeshed_path, quality_threshold))
 			{
 				logger().error("MMG failed to produce a valid optimization restart mesh.");
 				return EXIT_FAILURE;
 			}
 
-			state_args[state]["geometry"][geometry]["mesh"] = remeshed_path.string();
+			json &remeshed_geometry = state_args[state]["geometry"][geometry];
+			varform::DifferentiableVarForm::set_generated_mesh(remeshed_geometry, remeshed_path.string());
+			// The new file does not contain the body id.
+			remeshed_geometry["volume_selection"] = uniform_body_id(varforms[state]->get_mesh());
+
+			// The new mesh continues the shape, the other parameters continue from their current values.
+			{
+				const std::vector<bool> is_shape_block = shape_parameter_blocks(args, variable_sizes, state);
+				if (!input_args["parameters"].is_array() && !is_shape_block[0])
+					input_args["parameters"] = json::array({json::object()});
+				int offset = 0;
+				for (int i = 0; i < variable_sizes.size(); ++i)
+				{
+					if (!is_shape_block[i])
+						input_args["parameters"][i] = {
+							{"number", variable_sizes[i]},
+							{"initial", std::vector<double>(x.data() + offset, x.data() + offset + variable_sizes[i])}};
+					offset += variable_sizes[i];
+				}
+			}
 			logger().info("Restarting optimization from remeshed mesh {}.", remeshed_path.string());
 			++remesh_count;
 		}
@@ -531,6 +690,21 @@ namespace polyfem
 					i, varform.name());
 			}
 
+			const json &state = varform.get_args();
+
+			// The adjoint is only solved if a variable changes this state or one that it gets its initial guess from.
+			const json &variables = args["variable_to_simulation"];
+			bool needs_adjoint = false;
+			for (int source = i, n = 0; source >= 0 && source < varforms.size() && n < varforms.size(); source = args["states"][source]["initial_guess"].get<int>(), ++n)
+				needs_adjoint = needs_adjoint || std::any_of(variables.begin(), variables.end(), [source](const json &variable) { return targets_state(variable, source); });
+
+			// No quasistatic support: the adjoint of time dependent problems contains the inertia.
+			if (needs_adjoint && varform.get_problem().is_time_dependent() && state["time"]["quasistatic"].get<bool>())
+			{
+				log_and_throw_adjoint_error(
+					"varform::DifferentiableVarForm {}: quasistatic problems (time/quasistatic) are not supported in optimization.", i);
+			}
+
 			// No transient linear support.
 			if (varform.get_problem().is_time_dependent() && varform.is_problem_linear())
 			{
@@ -540,6 +714,19 @@ namespace polyfem
 
 			if (varform.is_contact_enabled())
 			{
+				if (needs_adjoint && state["contact"]["use_esp_formulation"].get<bool>())
+				{
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: the contact formulation of contact/use_esp_formulation is not supported in optimization.", i);
+				}
+
+				// No friction with GCP contact.
+				if (needs_adjoint && state["contact"]["use_gcp_formulation"].get<bool>() && state["contact"]["friction_coefficient"] != 0)
+				{
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: friction (contact/friction_coefficient) with contact/use_gcp_formulation is not supported in optimization. Use contact/use_convergent_formulation.", i);
+				}
+
 				// No non-convergent contact formulation support.
 				if (!varform.get_args()["contact"]["use_gcp_formulation"].get<bool>()
 					&& !varform.get_args()["contact"]["use_convergent_formulation"].get<bool>())
@@ -556,15 +743,19 @@ namespace polyfem
 				}
 			}
 
-			// No non-const boundary support.
-			if (varform.get_args().contains("boundary_conditions") && varform.get_args()["boundary_conditions"].contains("rhs"))
+			// Only the adjoint of static homogenization eliminates the constrained degrees of freedom.
+			const json &zero_mean = state["constraints"]["zero_mean"];
+			if (needs_adjoint && (!varform.is_homogenization() || varform.get_problem().is_time_dependent()) && (!state["constraints"]["hard"].empty() || (zero_mean.is_array() ? !zero_mean.empty() : zero_mean.get<bool>())))
 			{
-				const json &rhs = varform.get_args()["boundary_conditions"]["rhs"];
-				if (rhs.is_string() || (rhs.is_array() && rhs.size() > 0 && rhs[0].is_string()))
-				{
-					log_and_throw_adjoint_error(
-						"varform::DifferentiableVarForm {}: only constant rhs over space is supported in optimization.", i);
-				}
+				log_and_throw_adjoint_error(
+					"varform::DifferentiableVarForm {}: constraints/hard and constraints/zero_mean are not supported in optimization. Use boundary conditions or constraints/soft.", i);
+			}
+
+			// The Rayleigh damping depends on the previous solution.
+			if (needs_adjoint && varform.get_problem().is_time_dependent() && !state["solver"]["rayleigh_damping"].empty())
+			{
+				log_and_throw_adjoint_error(
+					"varform::DifferentiableVarForm {}: solver/rayleigh_damping is not supported in optimization. Use the material parameters psi and phi.", i);
 			}
 
 			// No high order geometric basis support.
@@ -577,6 +768,148 @@ namespace polyfem
 						log_and_throw_adjoint_error(
 							"varform::DifferentiableVarForm {}: high-order geometry basis is not supported in optimization.", i);
 					}
+				}
+			}
+		}
+	}
+
+	void OptState::check_unsupported_variables() const
+	{
+		for (int i = 0; i < varforms.size(); ++i)
+		{
+			const varform::DifferentiableVarForm &varform = *varforms[i];
+			const json &state = varform.get_args();
+			const bool is_static_homogenization = varform.is_homogenization() && !varform.get_problem().is_time_dependent();
+
+			std::set<int> moved_vertices;
+			for (const auto &variable : variable_to_simulations.data)
+			{
+				if (!variable->affects_varform(varform))
+					continue;
+
+				if (variable->parameter_type() == solver::ParameterType::FrictionCoefficient && state["contact"]["use_gcp_formulation"].get<bool>())
+				{
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: the friction coefficient cannot be optimized with contact/use_gcp_formulation. Use contact/use_convergent_formulation.", i);
+				}
+
+				// The adjoint of static homogenization has reduced unknowns, only the shape variables expand them.
+				if (is_static_homogenization && variable->parameter_type() != solver::ParameterType::Shape && variable->parameter_type() != solver::ParameterType::PeriodicShape)
+				{
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: {} variables are not supported with constraints/macro_displacement_gradient. Only the shape can be optimized.", i, variable->name());
+				}
+
+				if (const auto *shape = dynamic_cast<const solver::ShapeVariableToSimulation *>(variable.get()))
+				{
+					// The constraints act on the displacement without its macroscopic part, which changes when a vertex moves. Only periodic-shape has this term.
+					if (is_static_homogenization && !state["constraints"]["hard"].empty())
+					{
+						log_and_throw_adjoint_error(
+							"varform::DifferentiableVarForm {}: constraints/hard is not supported with constraints/macro_displacement_gradient and shape variables. Use a periodic-shape variable or constraints/zero_mean.", i);
+					}
+					moved_vertices.insert(shape->active_geometry_nodes().begin(), shape->active_geometry_nodes().end());
+				}
+				else if (variable->parameter_type() == solver::ParameterType::PeriodicShape)
+				{
+					for (int v = 0; v < varform.get_mesh().n_vertices(); ++v)
+						moved_vertices.insert(v);
+				}
+			}
+			if (moved_vertices.empty())
+				continue;
+
+			// The weights of the zero mean constraint depend on the shape. This only has no effect on the derivative if the constraint has no
+			// force, that is, if nothing else holds or loads the periodic cell.
+			const json &zero_mean = state["constraints"]["zero_mean"];
+			if (is_static_homogenization && (zero_mean.is_array() ? !zero_mean.empty() : zero_mean.get<bool>()))
+			{
+				bool has_other = !state["constraints"]["hard"].empty() || !state["constraints"]["soft"].empty() || varform.get_obstacle().n_vertices() > 0;
+				for (const auto &[key, value] : state["boundary_conditions"].items())
+					has_other = has_other || (key != "periodic" && !value.empty() && value != "");
+				if (has_other)
+				{
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: constraints/zero_mean is only supported in the shape optimization of a periodic cell without obstacles, "
+						"other constraints and boundary_conditions other than periodic. Remove the translations with a Dirichlet condition instead.",
+						i);
+				}
+			}
+
+			// The shape derivative of a static problem has no term for forces that depend on the displacement along the surface.
+			if (!varform.get_problem().is_time_dependent() && varform.is_contact_enabled())
+			{
+				const json &contact = state["contact"];
+				if (contact["friction_coefficient"] != 0)
+				{
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: friction (contact/friction_coefficient) is not supported in the shape optimization of a static problem.", i);
+				}
+				if (contact["adhesion"]["adhesion_enabled"].get<bool>() && contact["adhesion"]["tangential_adhesion_coefficient"] != 0)
+				{
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: contact/adhesion/tangential_adhesion_coefficient is not supported in the shape optimization of a static problem.", i);
+				}
+			}
+
+			std::set<int> moved_bodies;
+			for (int e = 0; e < varform.get_mesh().n_elements(); ++e)
+			{
+				const std::vector<int> vertices = varform.get_mesh().element_vertices(e);
+				if (std::any_of(vertices.begin(), vertices.end(), [&](const int v) { return moved_vertices.count(v) > 0; }))
+					moved_bodies.insert(varform.get_mesh().get_body_id(e));
+			}
+
+			// The shape derivative has no term for values that change when a vertex moves.
+			for (const std::string key : {"/materials", "/initial_conditions/solution", "/initial_conditions/velocity", "/initial_conditions/acceleration", "/boundary_conditions/rhs"})
+			{
+				const json::json_pointer pointer(key);
+				if (!state.contains(pointer))
+					continue;
+				// A single material is used for all bodies, and a projection of the initial values couples them.
+				const bool for_all_bodies = (key == "/materials" && !state[pointer].is_array())
+											|| (key.rfind("/initial_conditions", 0) == 0 && state["space"]["advanced"]["bc_method"] != "sample");
+				for (const json &entry : utils::json_as_array(state[pointer]))
+				{
+					if (!depends_on_position(entry))
+						continue;
+					// Entries without an id, or with a negative one, are used for all bodies.
+					if (!for_all_bodies && entry.is_object() && entry.contains("id"))
+					{
+						const std::vector<int> ids = utils::json_as_array<int>(entry["id"]);
+						if (std::none_of(ids.begin(), ids.end(), [&](const int id) { return id < 0 || moved_bodies.count(id) > 0; }))
+							continue;
+					}
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: values of {} that depend on x, y or z are not supported in shape optimization if a vertex of their body moves. "
+						"Exclude the vertices with active_geometry_nodes.",
+						i, key.substr(1));
+				}
+			}
+
+			const json &boundary_conditions = state["boundary_conditions"];
+			for (const std::string key : {"dirichlet_boundary", "neumann_boundary", "normal_aligned_neumann_boundary", "pressure_boundary", "pressure_cavity"})
+			{
+				if (!boundary_conditions.contains(key))
+					continue;
+				for (const json &condition : utils::json_as_array(boundary_conditions[key]))
+				{
+					if (!condition.is_object() || (key != "pressure_cavity" && !depends_on_position(condition["value"])))
+						continue;
+
+					// An empty selection contains all sides.
+					const std::vector<int> selection = condition["id"] == "all" ? std::vector<int>{} : utils::json_as_array<int>(condition["id"]);
+					const Eigen::VectorXi vertices = select_boundary_nodes(varform, selection);
+					if (std::none_of(vertices.begin(), vertices.end(), [&](const int v) { return moved_vertices.count(v) > 0; }))
+						continue;
+
+					if (key == "pressure_cavity")
+					{
+						log_and_throw_adjoint_error(
+							"varform::DifferentiableVarForm {}: the vertices of the pressure_cavity {} cannot be moved in shape optimization. Exclude them with active_geometry_nodes.", i, condition["id"].dump());
+					}
+					log_and_throw_adjoint_error(
+						"varform::DifferentiableVarForm {}: the values of the {} {} depend on x, y or z, its vertices cannot be moved in shape optimization. Exclude them with active_geometry_nodes.", i, key, condition["id"].dump());
 				}
 			}
 		}
@@ -649,6 +982,8 @@ namespace polyfem
 
 	void OptState::create_problem()
 	{
+		check_unsupported_variables();
+
 		std::vector<std::reference_wrapper<const io::ResourceIO>> resource_refs;
 		resource_refs.reserve(state_resources.size());
 		for (const auto &resources : state_resources)
@@ -671,8 +1006,8 @@ namespace polyfem
 			int period = args["remeshing"]["trigger"]["periodic"]["period"];
 			// this capture is for remeshing_requested_ specifically.
 			remeshing_trigger = [this, period, iter = 0]() mutable {
-				remeshing_requested_ = (iter % period) == 0;
 				++iter;
+				remeshing_requested_ = (iter % period) == 0;
 				if (remeshing_requested_)
 					adjoint_logger().debug(
 						"Periodic optimization remeshing triggered after {} accepted iteration(s).", iter);

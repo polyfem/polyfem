@@ -129,9 +129,11 @@ namespace polyfem
 
 			void clear() override;
 
-			void update_dirichlet_boundary(const int id, const int time_step, const Eigen::VectorXd &val);
+			/// Change the value of a boundary condition at one time step. A constant value is stored once for each
+			/// of the given times, or replaced if there are none.
+			void update_dirichlet_boundary(const int id, const int time_step, const Eigen::VectorXd &val, const std::vector<double> &times = {});
 			void update_dirichlet_nodes(const Eigen::VectorXi &in_node_to_node, const Eigen::VectorXi &node_ids, const Eigen::MatrixXd &nodal_dirichlet);
-			void update_pressure_boundary(const int id, const int time_step, const double val);
+			void update_pressure_boundary(const int id, const int time_step, const double val, const std::vector<double> &times = {});
 
 		private:
 			bool has_exact_ = false;

@@ -1,11 +1,10 @@
 #include <polyfem/optimization/forms/CompositeForms.hpp>
 
 #include <polyfem/utils/AutodiffTypes.hpp>
+#include <polyfem/utils/Logger.hpp>
 
 #include <Eigen/Core>
 
-#include <algorithm>
-#include <cassert>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -62,7 +61,8 @@ namespace polyfem::solver
 
 	InequalityConstraintForm::InequalityConstraintForm(const std::vector<std::shared_ptr<AdjointForm>> &forms, const Eigen::Vector2d &bounds, const double power) : CompositeForm(forms), power_(power), bounds_(bounds)
 	{
-		assert(bounds_(1) >= bounds_(0));
+		if (!(bounds_(1) >= bounds_(0)))
+			log_and_throw_adjoint_error("The upper bound {} of the soft constraint is smaller than the lower bound {}.", bounds_(1), bounds_(0));
 	}
 
 	double InequalityConstraintForm::compose(const Eigen::VectorXd &inputs) const
@@ -70,13 +70,20 @@ namespace polyfem::solver
 		if (inputs.size() != 1)
 			throw std::runtime_error("Invalid input size for InequalityConstraintForm!");
 
-		return pow(std::max(bounds_(0) - inputs(0), 0.0), power_) + pow(std::max(inputs(0) - bounds_(1), 0.0), power_);
+		if (inputs(0) < bounds_(0))
+			return pow(bounds_(0) - inputs(0), power_);
+		if (inputs(0) > bounds_(1))
+			return pow(inputs(0) - bounds_(1), power_);
+		return 0;
 	}
 
 	Eigen::VectorXd InequalityConstraintForm::compose_grad(const Eigen::VectorXd &inputs) const
 	{
-		Eigen::VectorXd grad(1);
-		grad(0) = -power_ * pow(std::max(bounds_(0) - inputs(0), 0.0), power_ - 1) + power_ * pow(std::max(inputs(0) - bounds_(1), 0.0), power_ - 1);
+		Eigen::VectorXd grad = Eigen::VectorXd::Zero(1);
+		if (inputs(0) < bounds_(0))
+			grad(0) = -power_ * pow(bounds_(0) - inputs(0), power_ - 1);
+		else if (inputs(0) > bounds_(1))
+			grad(0) = power_ * pow(inputs(0) - bounds_(1), power_ - 1);
 		return grad;
 	}
 } // namespace polyfem::solver

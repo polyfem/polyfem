@@ -33,6 +33,7 @@
 #include <memory>
 #include <algorithm>
 #include <fstream>
+#include <map>
 #include <vector>
 #include <string>
 #include <set>
@@ -67,6 +68,11 @@ namespace polyfem::solver
 		const double characteristic_length,
 		const bool strict_validation)
 	{
+		if (solver_params["solver"] == "Newton" || solver_params["solver"] == "DenseNewton")
+			log_and_throw_adjoint_error(
+				"The nonlinear solver {} needs second derivatives, which are not available in optimization. Use for example L-BFGS.",
+				solver_params["solver"].get<std::string>());
+
 		auto names = polysolve::nonlinear::Solver::available_solvers();
 		if (std::find(names.begin(), names.end(), solver_params["solver"]) != names.end())
 			return polysolve::nonlinear::Solver::create(
@@ -107,6 +113,10 @@ namespace polyfem::solver
 			if (arg_initial.is_array() && arg_initial.size() > 0)
 			{
 				tmp = arg_initial;
+				if (tmp.size() != variable_sizes[var])
+					log_and_throw_adjoint_error(
+						"\"initial\" of the parameters {} has {} entries, but their \"number\" is {}.",
+						var, tmp.size(), variable_sizes[var]);
 				x.segment(accumulative, tmp.size()) = tmp;
 			}
 			else if (arg_initial.is_number())
@@ -125,6 +135,12 @@ namespace polyfem::solver
 								  " variable to simulation. You should make sure var2sim maps one"
 								  " to one to optimization parameter blocks in perfect order.");
 				}
+				if (var >= var2sim.data.size())
+				{
+					log_and_throw_adjoint_error(
+						"The parameters {} need \"initial\" values, because there are only {} variable(s) to compute them from.",
+						var, var2sim.data.size());
+				}
 				x += var2sim.data[var]->inverse_eval();
 			}
 
@@ -141,16 +157,43 @@ namespace polyfem::solver
 		varform.solve(solution, nullptr, {}, false);
 	}
 
-	void apply_objective_json_spec(json &args, const json &rules)
+	namespace
 	{
-		if (args.is_array())
+		/// @brief Take the objectives out of args and leave empty objects in their place.
+		///
+		/// An objective can contain other objectives, which cannot be written as a list of rules.
+		/// Therefore each one is validated on its own.
+		std::map<std::string, json> detach_objectives(json &args, const std::vector<std::string> &keys)
 		{
-			for (auto &arg : args)
-				apply_objective_json_spec(arg, rules);
+			std::map<std::string, json> objectives;
+			for (const std::string &key : keys)
+			{
+				if (!args.contains(key) || !args[key].is_structured())
+					continue;
+				objectives[key] = args[key];
+				if (args[key].is_object())
+					args[key] = json::object();
+				else
+					for (json &entry : args[key])
+						if (entry.is_object())
+							entry = json::object();
+			}
+			return objectives;
 		}
-		else if (args.is_object())
+
+		void apply_objective_json_spec(json &args, const json &rules, const bool strict_validation)
 		{
+			if (args.is_array())
+			{
+				for (auto &arg : args)
+					apply_objective_json_spec(arg, rules, strict_validation);
+				return;
+			}
+
+			std::map<std::string, json> objectives = detach_objectives(args, {"objective", "static_objective"});
+
 			jse::JSE jse;
+			jse.strict = strict_validation;
 			const bool valid_input = jse.verify_json(args, rules);
 
 			if (!valid_input)
@@ -161,13 +204,18 @@ namespace polyfem::solver
 
 			args = jse.inject_defaults(args, rules);
 
-			for (auto &it : args.items())
+			// The validation accepts a single entry in place of a list.
+			for (const char *key : {"surface_selection", "volume_selection", "reference_cached_body_ids", "boundary_ids", "steps", "dimensions"})
+				if (args.contains(key) && args[key].is_number())
+					args[key] = json::array({args[key]});
+
+			for (auto &[key, objective] : objectives)
 			{
-				if (it.key().find("objective") != std::string::npos)
-					apply_objective_json_spec(it.value(), rules);
+				apply_objective_json_spec(objective, rules, strict_validation);
+				args[key] = std::move(objective);
 			}
 		}
-	}
+	} // namespace
 
 	json AdjointOptUtils::apply_opt_json_spec(const json &input_args, bool strict_validation)
 	{
@@ -181,10 +229,17 @@ namespace polyfem::solver
 			rules = jse::embed::polyfem_opt_spec::polyfem_opt::spec();
 
 			polysolve::linear::Solver::apply_default_solver(rules, "/solver/linear");
+
+			// The default of the nonlinear solver is Newton, which needs a Hessian.
+			for (json &rule : rules)
+				if (rule["pointer"] == "/solver/nonlinear/solver" && rule.contains("default"))
+					rule["default"] = "L-BFGS";
 		}
 
 		if (args_in.contains("/solver/linear"_json_pointer))
 			polysolve::linear::Solver::select_valid_solver(args_in["solver"]["linear"], logger());
+
+		std::map<std::string, json> objectives = detach_objectives(args_in, {"functionals", "stopping_conditions"});
 
 		const bool valid_input = jse.verify_json(args_in, rules);
 
@@ -197,26 +252,34 @@ namespace polyfem::solver
 		json args = jse.inject_defaults(args_in, rules);
 
 		const json obj_rules = jse::embed::polyfem_objective_spec::polyfem_objective::spec();
-		apply_objective_json_spec(args["functionals"], obj_rules);
-
-		apply_objective_json_spec(args["stopping_conditions"], obj_rules);
+		for (auto &[key, objective] : objectives)
+		{
+			apply_objective_json_spec(objective, obj_rules, strict_validation);
+			args[key] = objective.is_array() ? std::move(objective) : json::array({std::move(objective)});
+		}
 
 		return args;
 	}
 
 	int AdjointOptUtils::compute_variable_size(const json &args, const std::vector<std::shared_ptr<varform::DifferentiableVarForm>> &varforms)
 	{
-		if (args["number"].is_number())
+		const bool has_number = utils::is_param_valid(args, "number");
+		if (has_number && args["number"].is_number())
 		{
 			return args["number"].get<int>();
 		}
-		else if (args["number"].is_null() && args["initial"].size() > 0)
+		else if (!has_number && args["initial"].is_array() && args["initial"].size() > 0)
 		{
 			return args["initial"].size();
 		}
-		else if (args["number"].is_object())
+		else if (has_number && args["number"].is_object())
 		{
 			auto selection = args["number"];
+			const int state = selection["state"];
+			if (state < 0 || state >= varforms.size())
+				log_and_throw_adjoint_error(
+					"\"state\" of \"number\" in the parameters must be the index of a state, but it is {} and there are {} state(s).",
+					state, varforms.size());
 			if (selection.contains("surface_selection"))
 			{
 				auto surface_selection = selection["surface_selection"].get<std::vector<int>>();

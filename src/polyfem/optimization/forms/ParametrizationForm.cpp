@@ -37,7 +37,8 @@ namespace polyfem::solver
 			data.iter_num,
 			data.solver_info,
 			apply_parametrizations(data.x),
-			parametrizations_.apply_jacobian(data.grad, data.x)));
+			// There is no gradient with respect to the parametrized variables: data.grad is with respect to x.
+			Eigen::VectorXd()));
 	}
 
 	double ParametrizationForm::value_unweighted(const Eigen::VectorXd &x) const
@@ -48,6 +49,7 @@ namespace polyfem::solver
 
 	void ParametrizationForm::solution_changed(const Eigen::VectorXd &new_x)
 	{
+		AdjointForm::solution_changed(new_x);
 		solution_changed_with_param(apply_parametrizations(new_x));
 	}
 

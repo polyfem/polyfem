@@ -40,6 +40,7 @@ namespace polyfem::solver
 		const double t,
 		const Eigen::MatrixXd &x,
 		const Eigen::MatrixXd &adjoint,
+		const StiffnessMatrix &basis_nodes_to_gbasis_nodes,
 		Eigen::VectorXd &term)
 	{
 		const auto &bases = form.rhs_assembler_.bases();
@@ -127,12 +128,14 @@ namespace polyfem::solver
 						Eigen::MatrixXd jac_mat(dim, gvals.basis_values.size());
 						int b_idx = 0;
 						for (const auto &b : gvals.basis_values)
-						{
 							jac_mat.col(b_idx++) = b.grad.row(n);
 
-							for (const auto &g : b.global)
-								for (int d = 0; d < dim; ++d)
-									deform_mat.row(d) += x(g.index * dim + d) * b.grad.row(n);
+						if (actual_dim == dim && x.size() > 0)
+						{
+							for (const auto &b : vals.basis_values)
+								for (const auto &g : b.global)
+									for (int d = 0; d < dim; ++d)
+										deform_mat.row(d) += g.val * x(g.index * dim + d) * b.grad.row(n);
 						}
 
 						trafo += deform_mat;
@@ -259,9 +262,8 @@ namespace polyfem::solver
 		{
 			StiffnessMatrix hess;
 			form.hessian_wrt_u_prev(x, t, hess);
-			if (hess.cols() == term.size())
-				term += hess.transpose() * adjoint_zeroed;
-			// TODO: fix me for P2 basis
+			// Moving a vertex changes the normals like a displacement that is linear in each element.
+			term += basis_nodes_to_gbasis_nodes * (hess.transpose() * adjoint_zeroed);
 		}
 	}
 } // namespace polyfem::solver

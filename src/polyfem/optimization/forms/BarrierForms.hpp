@@ -13,7 +13,6 @@
 #include <ipc/gcp/gcp_potential.hpp>
 
 #include <memory>
-#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -38,13 +37,22 @@ namespace polyfem::solver
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
 	protected:
+		/// Leaves the collision mesh to the derived class.
+		CollisionBarrierForm(const VariableToSimulationGroup &variable_to_simulation, std::shared_ptr<const varform::DifferentiableVarForm> varform, const double dhat, const double dmin);
+
 		void build_collision_set(const Eigen::MatrixXd &displaced_surface);
 
-		Eigen::VectorXd get_updated_mesh_nodes(const Eigen::VectorXd &x) const;
+		/// Positions of the vertices of the collision mesh before its reduction to the surface: the
+		/// geometry nodes and the obstacle vertices.
+		virtual Eigen::VectorXd get_updated_mesh_nodes(const Eigen::VectorXd &x) const;
+		/// @brief Positions of the vertices of collision_mesh_ for the optimization variables x.
+		Eigen::MatrixXd displaced_surface_vertices(const Eigen::VectorXd &x) const;
+		Eigen::VectorXd gradient_wrt_nodes(const Eigen::VectorXd &x) const;
 
 		std::shared_ptr<const varform::DifferentiableVarForm> varform_;
 
 		Eigen::VectorXd X_init;
+		Eigen::VectorXd obstacle_vertices_;
 
 		ipc::CollisionMesh collision_mesh_;
 		ipc::NormalCollisions collision_set;
@@ -72,53 +80,30 @@ namespace polyfem::solver
 		std::string name() const override { return "layer thickness"; }
 
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override { return 1.; }
-
-	protected:
-		void build_collision_mesh();
-
-		std::vector<int> boundary_ids_;
-		std::map<int, std::set<int>> boundary_ids_to_dof_;
-		Eigen::MatrixXi can_collide_cache_;
 	};
 
-	class DeformedCollisionBarrierForm : public AdjointForm
+	/// @brief Collision barrier of the shape after the deformation of a static simulation.
+	class DeformedCollisionBarrierForm : public CollisionBarrierForm
 	{
 	public:
 		DeformedCollisionBarrierForm(const VariableToSimulationGroup &variable_to_simulation, std::shared_ptr<const varform::DifferentiableVarForm> varform, std::shared_ptr<const DiffCache> diff_cache, const io::ResourceIO &resources, const double dhat);
 
 		std::string name() const override { return "deformed_collision_barrier"; }
 
-		double value_unweighted(const Eigen::VectorXd &x) const override;
-
+		Eigen::MatrixXd compute_adjoint_rhs(const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const override;
 		void compute_partial_gradient(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const override;
 
-		void solution_changed(const Eigen::VectorXd &x) override;
+		// The displacement at x1 is only known after the simulation, so the path cannot be checked.
+		bool is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override { return true; }
+		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override { return 1; }
 
-		bool is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
+	protected:
+		Eigen::VectorXd get_updated_mesh_nodes(const Eigen::VectorXd &x) const override;
 
-		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
-
-	private:
-		void build_collision_set(const Eigen::MatrixXd &displaced_surface);
-
-		Eigen::VectorXd get_updated_mesh_nodes(const Eigen::VectorXd &x) const;
-
-		std::shared_ptr<const varform::DifferentiableVarForm> varform_;
 		std::shared_ptr<const DiffCache> diff_cache_;
-
-		Eigen::VectorXd X_init;
-
-		ipc::CollisionMesh collision_mesh_;
-		ipc::NormalCollisions collision_set;
-		/// Displaced surface that collision_set was last built from. A member, not a function-local
-		/// static, which every form in the process would share (see GCPContactForm).
-		Eigen::MatrixXd cached_displaced_surface_;
-		const double dhat_;
-		ipc::BroadPhaseMethod broad_phase_method_;
-
-		const ipc::BarrierPotential barrier_potential_;
 	};
 
+	/// @brief Half of the squared norm of the GCP contact forces, without the barrier stiffness.
 	class GCPContactForceForm : public StaticForm
 	{
 	public:
@@ -129,6 +114,8 @@ namespace polyfem::solver
 			const json &args);
 		~GCPContactForceForm() = default;
 
+		std::string name() const override { return "gcp_force_norm"; }
+
 		double value_unweighted_step(const int time_step, const Eigen::VectorXd &x) const override;
 		Eigen::VectorXd compute_adjoint_rhs_step(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const override;
 		void compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const override;
@@ -136,17 +123,16 @@ namespace polyfem::solver
 
 	protected:
 		void build_collision_mesh();
-		ipc::GCPCollisions get_smooth_collision_set(const Eigen::MatrixXd &displaced_surface);
+		/// Gradient of the unweighted value with respect to the positions of the nodes of the displacement
+		Eigen::VectorXd gradient_wrt_nodes(const int time_step) const;
 
 		std::shared_ptr<const varform::DifferentiableVarForm> varform_;
 		std::shared_ptr<const DiffCache> diff_cache_;
 		std::set<int> boundary_ids_;
-		std::map<int, std::set<int>> boundary_ids_to_dof_;
 
 		ipc::CollisionMesh collision_mesh_;
-		ipc::GCPCollisions collisions_;
+		std::vector<ipc::GCPCollisions> collisions_; ///< for each time step
 		const ipc::GCPParameters params_;
-		const double dmin_ = 0;
 
 		ipc::GCPPotential potential_;
 	};

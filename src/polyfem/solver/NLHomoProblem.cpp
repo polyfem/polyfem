@@ -87,6 +87,8 @@ namespace polyfem::solver
 		assert(reduced.size() == dof1 + dof2);
 
 		Eigen::VectorXd full = NLProblem::reduced_to_full(reduced.head(dof1));
+		if (homogeneous) // without the values that the constraints prescribe
+			full -= NLProblem::reduced_to_full(TVector::Zero(dof1));
 		Eigen::VectorXd disp_grad = macro_reduced_to_full(reduced.tail(dof2), homogeneous);
 		Eigen::VectorXd extended(full.size() + disp_grad.size());
 		extended << full, disp_grad;

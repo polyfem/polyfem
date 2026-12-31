@@ -68,4 +68,24 @@ namespace polyfem::solver
 											   const std::vector<std::shared_ptr<varform::DifferentiableVarForm>> &varforms,
 											   std::string &reason);
 
+	/// @brief Whether a boundary condition of the input belongs to a boundary id. The input can contain one id or a list.
+	bool has_boundary_id(const json &condition, const int boundary_id);
+
+	/// @brief Check that entry i of the boundary values belongs to time step i.
+	/// @param[in] active_boundary_ids Vector of active boundary ids.
+	/// @param[in] bc_type Type of the boundary conditions, for example "dirichlet_boundary".
+	/// @param[in] varforms Shared ptr to all varforms.
+	/// @param[out] reason Reason why validation failed. Set only when invalid.
+	bool is_boundary_time_valid(const Eigen::VectorXi &active_boundary_ids,
+								const std::string &bc_type,
+								const std::vector<std::shared_ptr<varform::DifferentiableVarForm>> &varforms,
+								std::string &reason);
+
+	/// @brief Read the values of a boundary condition at all time steps, starting with the initial time.
+	/// @param[in] value A number that is constant in time or a list with one number per time step.
+	/// @param[in] size Number of time steps, including the initial time.
+	/// @param[out] values Values at all time steps.
+	/// @return False if the value has another form, for example an expression.
+	bool time_step_values(const json &value, const int size, Eigen::VectorXd &values);
+
 } // namespace polyfem::solver

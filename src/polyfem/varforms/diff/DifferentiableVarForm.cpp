@@ -6,8 +6,33 @@
 #include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
 
+#include <filesystem>
+
 namespace polyfem::varform
 {
+	namespace
+	{
+		/// The initial time and the times of all steps, empty for static problems.
+		std::vector<double> times(const json &args)
+		{
+			std::vector<double> result;
+			if (utils::is_param_valid(args, "time"))
+				for (int i = 0; i <= args["time"]["time_steps"].get<int>(); ++i)
+					result.push_back(args["time"]["t0"].get<double>() + i * args["time"]["dt"].get<double>());
+			return result;
+		}
+	} // namespace
+
+	void DifferentiableVarForm::set_generated_mesh(json &geometry, const std::string &path)
+	{
+		geometry["mesh"] = std::filesystem::absolute(path).string();
+		geometry["unit"] = "";
+		geometry["n_refs"] = 0;
+		geometry["advanced"]["normalize_mesh"] = false;
+		geometry["transformation"] = {
+			{"dimensions", json::array()}, {"scale", json::array()}, {"rotation", json::array()}, {"rotation_mode", "xyz"}, {"translation", json::array()}};
+	}
+
 	void DifferentiableVarForm::replace_mesh(const std::string &path)
 	{
 		log_and_throw_error("Mesh replacement is not supported by {}.", name());
@@ -57,12 +82,17 @@ namespace polyfem::varform
 		std::unordered_map<int, std::array<bool, 3>> bcs;
 		for (const json &bc : json_bcs)
 		{
+			// Nodal values from a file do not have an id.
+			if (bc.is_string())
+				continue;
+			if (bc["id"].is_string())
+				log_and_throw_error("Boundary conditions that are used in an optimization need an integer id, but {} contains the id {}.", bc_type, bc["id"].dump());
 			assert(bc["dimension"].size() >= get_mesh().dimension() && "Boundary-condition dimensions must cover the mesh dimension");
 			std::array<bool, 3> dimension{{true, true, true}};
 			for (int d = 0; d < bc["dimension"].size(); ++d)
 				dimension[d] = bc["dimension"][d];
-			assert(bc.contains("id") && bc["id"].is_number_integer() && "Boundary conditions must have an integer id");
-			bcs[bc["id"].get<int>()] = dimension;
+			for (const int id : utils::json_as_array<int>(bc["id"]))
+				bcs[id] = dimension;
 		}
 		return bcs;
 	}
@@ -233,7 +263,7 @@ namespace polyfem::varform
 		auto *tensor_problem = dynamic_cast<assembler::GenericTensorProblem *>(&get_problem());
 		if (!tensor_problem)
 			log_and_throw_error("Dirichlet boundary updates require a generic tensor problem.");
-		tensor_problem->update_dirichlet_boundary(boundary_id, time_step, value);
+		tensor_problem->update_dirichlet_boundary(boundary_id, time_step, value, times(get_args()));
 		invalidate_after_parameter_update();
 	}
 
@@ -251,7 +281,7 @@ namespace polyfem::varform
 		auto *tensor_problem = dynamic_cast<assembler::GenericTensorProblem *>(&get_problem());
 		if (!tensor_problem)
 			log_and_throw_error("Pressure updates require a generic tensor problem.");
-		tensor_problem->update_pressure_boundary(boundary_id, time_step, value);
+		tensor_problem->update_pressure_boundary(boundary_id, time_step, value, times(get_args()));
 		invalidate_after_parameter_update();
 	}
 } // namespace polyfem::varform

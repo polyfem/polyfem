@@ -81,7 +81,9 @@ namespace polyfem::solver
 		{
 			log_and_throw_adjoint_error("Fail to construct pressure boundary variable to simulation. Reason: {}", reason);
 		}
-		if (is_transient_ && !is_active_time_slices_valid(active_time_slices_, varforms_, reason))
+		if (is_transient_
+			&& (!is_active_time_slices_valid(active_time_slices_, varforms_, reason)
+				|| !is_boundary_time_valid(active_boundary_ids_, "pressure_boundary", varforms_, reason)))
 		{
 			log_and_throw_adjoint_error("Fail to construct pressure boundary variable to simulation. Reason: {}", reason);
 		}
@@ -217,19 +219,10 @@ namespace polyfem::solver
 			if (is_transient_)
 			{
 				Eigen::VectorXd pressures;
-				try
-				{
-					pressures = value;
-				}
-				catch (std::exception &err)
-				{
-				}
-
-				int required = time_steps_ + 1;
-				if (pressures.size() != required)
+				if (!time_step_values(value, time_steps_ + 1, pressures))
 				{
 					logger().warn("Unsupported initial value spec for pressure boundary id {}; falling back to zero.", boundary_id);
-					pressures = Eigen::VectorXd::Zero(required);
+					pressures = Eigen::VectorXd::Zero(time_steps_ + 1);
 				}
 
 				for (int ti = 0; ti < active_time_slices_.size(); ++ti)

@@ -81,6 +81,8 @@ namespace polyfem::solver
 	///
 	/// The order of the input body is pseudo randomly determined by the element order of input mesh,
 	/// *Which is different from body id*.
+	///
+	/// The vertices of obstacles follow the FE nodes. They belong to no body and their value is zero.
 	class PerBody2PerNode : public Parametrization
 	{
 	public:
@@ -98,7 +100,7 @@ namespace polyfem::solver
 		int full_size_;                             /// FE node num.
 		int reduced_size_;                          /// Body num.
 		Eigen::VectorXi compacted_body_node_num_;   /// Number of nodes of a body.
-		Eigen::VectorXi node_id_to_compacted_body_; /// FE node index to body index.
+		Eigen::VectorXi node_id_to_compacted_body_; /// FE node index to body index, -1 for obstacles.
 	};
 
 	/// @brief Map per body to per element in dim major layout (x1 x2 ... y1 y1 ... z1 z2 ...)
@@ -126,7 +128,7 @@ namespace polyfem::solver
 	public:
 		SliceMap(const int from = -1, const int to = -1, const int total = -1);
 
-		int size(const int x_size) const override { return to_ - from_; }
+		int size(const int x_size) const override;
 		int inverse_size(int y_size) const override;
 		Eigen::VectorXd inverse_eval(const Eigen::VectorXd &y) const override;
 		Eigen::VectorXd eval(const Eigen::VectorXd &x) const override;

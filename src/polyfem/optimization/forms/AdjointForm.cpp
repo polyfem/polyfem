@@ -3,6 +3,7 @@
 #include <polyfem/varforms/diff/DifferentiableVarForm.hpp>
 #include <polyfem/utils/MaybeParallelFor.hpp>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Types.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
@@ -26,6 +27,11 @@ namespace polyfem::solver
 		  diff_cache_(std::move(diff_cache)),
 		  dimensions_(args["dimensions"].get<std::vector<int>>())
 	{
+		const int dim = varform_->get_mesh().dimension();
+		if (dimensions_.size() != 2 || *std::min_element(dimensions_.begin(), dimensions_.end()) < 0 || *std::max_element(dimensions_.begin(), dimensions_.end()) >= dim)
+			log_and_throw_adjoint_error("[{}] \"dimensions\" must be the row and the column of the displacement gradient, two numbers from 0 to {}.", name(), dim - 1);
+		if (!varform_->is_homogenization())
+			log_and_throw_adjoint_error("[{}] The simulation must have a macroscopic displacement gradient (\"constraints/macro_displacement_gradient\").", name());
 	}
 
 	double HomogenizedDispGradForm::value_unweighted(const Eigen::VectorXd &variables) const
@@ -83,6 +89,15 @@ namespace polyfem::solver
 		// Only for homogenization
 		if (!varform.get_problem().is_time_dependent() && varform.is_homogenization() && varform.solve_data()->nl_problem) // nonlinear static solve only
 		{
+			// The shape derivative has no term for the weights of the zero mean constraint. It is only zero if a translation does not change the objective.
+			const json &zero_mean = varform.get_args()["constraints"]["zero_mean"];
+			if (zero_mean.is_array() ? !zero_mean.empty() : zero_mean.get<bool>())
+			{
+				const Eigen::MatrixXd loads = utils::unflatten(rhs.col(0), varform.get_mesh().dimension());
+				if (loads.colwise().sum().norm() > 1e-8 * loads.cwiseAbs().sum())
+					log_and_throw_adjoint_error("[{}] The objective depends on the position of the periodic cell, its shape derivative is not supported with constraints/zero_mean. Remove the translations with a Dirichlet condition instead.", name());
+			}
+
 			Eigen::MatrixXd reduced;
 			for (int i = 0; i < rhs.cols(); i++)
 			{
@@ -117,6 +132,20 @@ namespace polyfem::solver
 	Eigen::MatrixXd AdjointForm::compute_adjoint_rhs(const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const
 	{
 		return Eigen::MatrixXd::Zero(varform.primary_space().ndof(), diff_cache.size());
+	}
+
+	Eigen::VectorXd AdjointForm::updated_vertices(const varform::DifferentiableVarForm &varform, const Eigen::VectorXd &x, const Eigen::VectorXd &X) const
+	{
+		Eigen::VectorXd vertices = X;
+		variable_to_simulations_.compute_state_variable(ParameterType::Shape, varform, x, vertices);
+		variable_to_simulations_.compute_state_variable(ParameterType::PeriodicShape, varform, x, vertices);
+		return vertices;
+	}
+
+	Eigen::VectorXd AdjointForm::apply_shape_jacobian(const varform::DifferentiableVarForm &varform, const Eigen::VectorXd &x, const std::function<Eigen::VectorXd()> &grad) const
+	{
+		return variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, varform, x, grad)
+			   + variable_to_simulations_.apply_parametrization_jacobian(ParameterType::PeriodicShape, varform, x, grad);
 	}
 
 	void AdjointForm::update_quantities(const double t, const Eigen::VectorXd &x)

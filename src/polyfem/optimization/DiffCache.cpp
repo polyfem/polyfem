@@ -79,7 +79,7 @@ namespace polyfem
 			}
 			else // static formulation
 			{
-				if (varform.primary_assembler().is_linear() && !varform.is_contact_enabled() && !varform.is_homogenization())
+				if (varform.is_problem_linear() && !varform.is_homogenization())
 				{
 					hessian.setZero();
 					StiffnessMatrix stiffness;
@@ -237,7 +237,9 @@ namespace polyfem
 		// const StiffnessMatrix &gradu_h_prev,
 		const ipc::NormalCollisions &collision_set,
 		const ipc::GCPCollisions &smooth_collision_set,
-		const ipc::TangentialCollisions &friction_collision_set)
+		const ipc::TangentialCollisions &friction_collision_set,
+		const ipc::NormalCollisions &normal_adhesion_set,
+		const ipc::TangentialCollisions &tangential_adhesion_set)
 	{
 		bdf_order_(cur_step) = cur_bdf_order;
 
@@ -251,6 +253,8 @@ namespace polyfem
 		collision_set_[cur_step] = collision_set;
 		smooth_collision_set_[cur_step] = smooth_collision_set;
 		friction_collision_set_[cur_step] = friction_collision_set;
+		normal_adhesion_collision_set_[cur_step] = normal_adhesion_set;
+		tangential_adhesion_collision_set_[cur_step] = tangential_adhesion_set;
 
 		cur_size_++;
 	}
@@ -365,7 +369,7 @@ namespace polyfem
 					acc = solve_data->time_integrator->compute_acceleration(vel);
 				}
 
-				cache_quantities_transient(step, solve_data->time_integrator->steps(), sol, vel, acc, gradu_h, cur_collision_set, cur_smooth_collision_set, cur_friction_set);
+				cache_quantities_transient(step, solve_data->time_integrator->steps(), sol, vel, acc, gradu_h, cur_collision_set, cur_smooth_collision_set, cur_friction_set, cur_normal_adhesion_set, cur_tangential_adhesion_set);
 			}
 		}
 		else

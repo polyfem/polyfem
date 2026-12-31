@@ -1,0 +1,252 @@
+[
+    {
+        "pointer": "/type",
+        "type": "string",
+        "options": [
+            "per-body-to-per-elem",
+            "per-body-to-per-node",
+            "E-nu-to-lambda-mu",
+            "slice",
+            "exp",
+            "scale",
+            "power",
+            "append-values",
+            "append-const",
+            "linear-filter",
+            "bounded-biharmonic-weights",
+            "scalar-velocity-parametrization"
+        ]
+    },
+    {
+        "pointer": "/",
+        "type_name": "bounded-biharmonic-weights",
+        "type": "object",
+        "required": [
+            "type",
+            "state",
+            "num_control_vertices",
+            "num_vertices",
+            "allow_rotations"
+        ],
+        "doc": "Positions of the boundary vertices of a volume mesh from the motion of a few control vertices, with bounded biharmonic weights."
+    },
+    {
+        "pointer": "/num_control_vertices",
+        "type": "int",
+        "min": 1,
+        "doc": "Number of control vertices."
+    },
+    {
+        "pointer": "/num_vertices",
+        "type": "int",
+        "min": 1,
+        "doc": "Number of vertices that are moved."
+    },
+    {
+        "pointer": "/allow_rotations",
+        "type": "bool",
+        "doc": "Whether the control vertices rotate in addition to translate."
+    },
+    {
+        "pointer": "/",
+        "type_name": "scalar-velocity-parametrization",
+        "type": "object",
+        "required": [
+            "type",
+            "start_val",
+            "dt"
+        ],
+        "doc": "Values at the time steps from velocities: y_i = y_{i-1} + dt * x_i, with y_{-1} = start_val."
+    },
+    {
+        "pointer": "/start_val",
+        "type": "float",
+        "doc": "Value at time 0."
+    },
+    {
+        "pointer": "/dt",
+        "type": "float",
+        "doc": "Time step."
+    },
+    {
+        "pointer": "/",
+        "type_name": "append-const",
+        "type": "object",
+        "required": [
+            "value",
+            "size",
+            "type"
+        ],
+        "optional": [
+            "start"
+        ],
+        "doc": "Insert a repeated constant in the input vector"
+    },
+    {
+        "pointer": "/size",
+        "type": "int",
+        "doc": "Number of entries that are inserted."
+    },
+    {
+        "pointer": "/value",
+        "type": "float"
+    },
+    {
+        "pointer": "/",
+        "type_name": "append-values",
+        "type": "object",
+        "required": [
+            "values",
+            "type"
+        ],
+        "optional": [
+            "start"
+        ],
+        "doc": "Insert a list of constants in the input vector"
+    },
+    {
+        "pointer": "/start",
+        "type": "int",
+        "default": -1,
+        "doc": "Position where the constants are inserted, at the end if negative."
+    },
+    {
+        "pointer": "/values",
+        "type": "list",
+        "doc": "Constants that are inserted."
+    },
+    {
+        "pointer": "/values/*",
+        "type": "float"
+    },
+    {
+        "pointer": "/",
+        "type_name": "slice",
+        "type": "object",
+        "required": [
+            "type"
+        ],
+        "optional": [
+            "from",
+            "to",
+            "parameter_index",
+            "last"
+        ],
+        "doc": "Outputs x[from:to], where x is the input vector"
+    },
+    {
+        "pointer": "/from",
+        "default": -1,
+        "type": "int",
+        "doc": "First index of the range, all entries if negative."
+    },
+    {
+        "pointer": "/to",
+        "default": -1,
+        "type": "int",
+        "doc": "End of the range (excluded)."
+    },
+    {
+        "pointer": "/last",
+        "type": "int",
+        "default": -1,
+        "doc": "Size of the input vector. If it is not given, it is the number of optimization variables."
+    },
+    {
+        "pointer": "/parameter_index",
+        "default": -1,
+        "type": "int",
+        "doc": "Index of the entry of `/parameters` that is selected, used if `from` and `to` are not given."
+    },
+    {
+        "pointer": "/",
+        "type_name": "power",
+        "type": "object",
+        "required": [
+            "power",
+            "type"
+        ],
+        "doc": "Outputs x ^ power, where x is the input vector"
+    },
+    {
+        "pointer": "/power",
+        "type": "float"
+    },
+    {
+        "pointer": "/",
+        "type_name": "exp",
+        "type": "object",
+        "required": [
+            "type"
+        ],
+        "optional": [
+            "from",
+            "to"
+        ],
+        "doc": "Outputs exp(x), where x is the input vector"
+    },
+    {
+        "pointer": "/",
+        "type_name": "scale",
+        "type": "object",
+        "required": [
+            "type",
+            "value"
+        ],
+        "doc": "Outputs x * value, where x is the input vector"
+    },
+    {
+        "pointer": "/",
+        "type_name": "per-body-to-per-elem",
+        "type": "object",
+        "required": [
+            "state",
+            "type"
+        ],
+        "doc": "From per volume selection to per element."
+    },
+    {
+        "pointer": "/",
+        "type_name": "per-body-to-per-node",
+        "type": "object",
+        "required": [
+            "state",
+            "type"
+        ],
+        "doc": "From per volume selection to per FE node."
+    },
+    {
+        "pointer": "/",
+        "type_name": "E-nu-to-lambda-mu",
+        "type": "object",
+        "required": [
+            "is_volume",
+            "type"
+        ]
+    },
+    {
+        "pointer": "/is_volume",
+        "type": "bool"
+    },
+    {
+        "pointer": "/",
+        "type_name": "linear-filter",
+        "type": "object",
+        "required": [
+            "state",
+            "radius",
+            "type"
+        ],
+        "doc": "Apply linear smoothing filter on a field per element."
+    },
+    {
+        "pointer": "/radius",
+        "type": "float",
+        "min": 0,
+        "doc": "Radius of the filter, elements whose barycenters are closer than this are averaged."
+    },
+    {
+        "pointer": "/state",
+        "type": "int"
+    }
+]

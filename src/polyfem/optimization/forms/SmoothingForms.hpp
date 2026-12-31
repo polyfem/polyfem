@@ -18,7 +18,7 @@ namespace polyfem::solver
 			const VariableToSimulationGroup &variable_to_simulations,
 			std::shared_ptr<const varform::DifferentiableVarForm> varform,
 			const bool scale_invariant,
-			const int power,
+			const double power,
 			const std::vector<int> &surface_selections,
 			const std::vector<int> &active_dims);
 
@@ -28,11 +28,12 @@ namespace polyfem::solver
 	private:
 		std::shared_ptr<const varform::DifferentiableVarForm> varform_;
 		const bool scale_invariant_;
-		const int power_; // only if scale_invariant_ is true
+		const double power_; // only if scale_invariant_ is true
 		Eigen::SparseMatrix<bool, Eigen::RowMajor> adj;
 		Eigen::SparseMatrix<double, Eigen::RowMajor> L;
 		std::set<int> surface_ids_;
 		std::vector<int> active_dims_;
+		Eigen::RowVectorXd active_mask_; ///< 1 for the active dimensions, 0 for the others
 	};
 
 	/// @brief Penalizes relative jumps in per-element Lamé parameters.

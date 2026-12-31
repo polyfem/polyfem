@@ -19,7 +19,7 @@ namespace polyfem::solver
 		{
 			// If from != -1, [from, to] implies a range.
 			// range size must > 0.
-			if (from >= 0 && from >= to)
+			if ((from >= 0 && from >= to) || (from < 0 && to >= 0))
 			{
 				log_and_throw_adjoint_error(
 					"Invalid composition {}. Reason: [from, to] = [{}, {}] is not a valid range. {}", name, from, to, ERR_STRING);
@@ -33,6 +33,12 @@ namespace polyfem::solver
 					"Invalid composition {}. Reason: Empty or negative optimization parameter DOF {}. {}", name, size, ERR_STRING);
 		}
 
+		void check_range_end(int end, int size, std::string_view name)
+		{
+			if (end > size)
+				log_and_throw_adjoint_error(
+					"Invalid composition {}. Reason: The range ends at {}, but the vector has only {} entries. {}", name, end, size, ERR_STRING);
+		}
 	} // namespace
 
 	ExponentialMap::ExponentialMap(const int from, const int to)
@@ -44,11 +50,13 @@ namespace polyfem::solver
 	int ExponentialMap::inverse_size(int y_size) const
 	{
 		check_non_empty(y_size, "ExponentialMap::inverse_size");
+		check_range_end(to_, y_size, "exp");
 		return y_size;
 	}
 
 	int ExponentialMap::size(const int x_size) const
 	{
+		check_range_end(to_, x_size, "exp");
 		return x_size;
 	}
 
@@ -97,11 +105,13 @@ namespace polyfem::solver
 	int Scaling::inverse_size(int y_size) const
 	{
 		check_non_empty(y_size, "Scaling::inverse_size");
+		check_range_end(to_, y_size, "scale");
 		return y_size;
 	}
 
 	int Scaling::size(const int x_size) const
 	{
+		check_range_end(to_, x_size, "scale");
 		return x_size;
 	}
 
@@ -150,11 +160,13 @@ namespace polyfem::solver
 	int PowerMap::inverse_size(int y_size) const
 	{
 		check_non_empty(y_size, "PowerMap::inverse_size");
+		check_range_end(to_, y_size, "power");
 		return y_size;
 	}
 
 	int PowerMap::size(const int x_size) const
 	{
+		check_range_end(to_, x_size, "power");
 		return x_size;
 	}
 
@@ -263,7 +275,8 @@ namespace polyfem::solver
 		return grad_E_nu;
 	}
 
-	PerBody2PerNode::PerBody2PerNode(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &bases, const int n_bases) : mesh_(mesh), bases_(bases), full_size_(n_bases)
+	PerBody2PerNode::PerBody2PerNode(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &bases, const int n_bases)
+		: mesh_(mesh), bases_(bases), full_size_(n_bases)
 	{
 		reduced_size_ = 0;
 		std::map<int, int> body_id_to_compacted_id;
@@ -322,6 +335,8 @@ namespace polyfem::solver
 		int dim = y.size() / full_size_;
 		for (int i = 0; i < full_size_; i++)
 		{
+			if (node_id_to_compacted_body_(i) < 0)
+				continue; // obstacle
 			for (int d = 0; d < dim; d++)
 			{
 				x(node_id_to_compacted_body_(i) * dim + d) += y(i * dim + d);
@@ -347,6 +362,8 @@ namespace polyfem::solver
 
 		for (int i = 0; i < full_size_; i++)
 		{
+			if (node_id_to_compacted_body_(i) < 0)
+				continue; // obstacle
 			for (int d = 0; d < dim; d++)
 			{
 				y(i * dim + d) = x(node_id_to_compacted_body_(i) * dim + d);
@@ -371,6 +388,8 @@ namespace polyfem::solver
 
 		for (int i = 0; i < full_size_; i++)
 		{
+			if (node_id_to_compacted_body_(i) < 0)
+				continue; // obstacle
 			for (int d = 0; d < dim; d++)
 			{
 				grad_body(node_id_to_compacted_body_(i) * dim + d) += grad(i * dim + d);
@@ -475,8 +494,16 @@ namespace polyfem::solver
 
 	SliceMap::SliceMap(const int from, const int to, const int total) : from_(from), to_(to), total_(total)
 	{
-		if (to_ - from_ < 0)
-			log_and_throw_adjoint_error("Invalid Slice Map input!");
+		if (from_ < 0 || to_ <= from_)
+			log_and_throw_adjoint_error("Invalid composition slice. Reason: [from, to] = [{}, {}] is not a valid range. {}", from_, to_, ERR_STRING);
+		if (total_ >= 0)
+			check_range_end(to_, total_, "slice");
+	}
+
+	int SliceMap::size(const int x_size) const
+	{
+		check_range_end(to_, x_size, "slice");
+		return to_ - from_;
 	}
 
 	int SliceMap::inverse_size(int y_size) const
@@ -498,7 +525,7 @@ namespace polyfem::solver
 		{
 			log_and_throw_adjoint_error("SliceMap with unknown total is impossible to inverse!");
 		}
-		if (y.size() != size(0))
+		if (y.size() != to_ - from_)
 		{
 			log_and_throw_adjoint_error("Inverse eval on SliceMap is inconsistent in size!");
 		}
@@ -511,7 +538,7 @@ namespace polyfem::solver
 
 	Eigen::VectorXd SliceMap::eval(const Eigen::VectorXd &x) const
 	{
-		return x.segment(from_, to_ - from_);
+		return x.segment(from_, size(x.size()));
 	}
 
 	Eigen::VectorXd SliceMap::apply_jacobian(const Eigen::VectorXd &grad, const Eigen::VectorXd &x) const
@@ -535,6 +562,7 @@ namespace polyfem::solver
 
 	int InsertConstantMap::size(const int x_size) const
 	{
+		check_range_end(start_index_, x_size, "append-const or append-values");
 		return x_size + values_.size();
 	}
 
@@ -544,6 +572,7 @@ namespace polyfem::solver
 		{
 			log_and_throw_adjoint_error("Invalid composition append-const. Reason: Output DOF {} is smaller than append size {}. {}", y_size, values_.size(), ERR_STRING);
 		}
+		check_range_end(start_index_, y_size - values_.size(), "append-const or append-values");
 		return y_size - values_.size();
 	}
 
@@ -661,7 +690,8 @@ namespace polyfem::solver
 	Eigen::VectorXd LinearFilter::apply_jacobian(const Eigen::VectorXd &grad, const Eigen::VectorXd &x) const
 	{
 		assert(x.size() == tt_radius_adjacency.rows());
-		return (tt_radius_adjacency * grad).array() / tt_radius_adjacency_row_sum.array();
+		// Transpose of eval, tt_radius_adjacency is symmetric
+		return tt_radius_adjacency * (grad.array() / tt_radius_adjacency_row_sum.array()).matrix();
 	}
 
 	ScalarVelocityParametrization::ScalarVelocityParametrization(const double start_val, const double dt) : start_val_(start_val), dt_(dt) {}

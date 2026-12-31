@@ -59,13 +59,11 @@ namespace polyfem::solver
 		std::vector<std::shared_ptr<DiffCache>> all_diff_caches_;
 		std::vector<bool> active_varform_mask;
 		Eigen::VectorXd cur_grad;
-		Eigen::VectorXd curr_x;
 
 		int save_freq;
 		std::ofstream solution_ostream;
 
 		bool enable_slim;
-		bool smooth_line_search;
 
 		bool solve_in_parallel;
 		std::vector<int> solve_in_order;

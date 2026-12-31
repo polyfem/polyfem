@@ -175,7 +175,9 @@ namespace polyfem
 			// const StiffnessMatrix &gradu_h_prev,
 			const ipc::NormalCollisions &collision_set,
 			const ipc::GCPCollisions &smooth_collision_set,
-			const ipc::TangentialCollisions &friction_collision_set);
+			const ipc::TangentialCollisions &friction_collision_set,
+			const ipc::NormalCollisions &normal_adhesion_set,
+			const ipc::TangentialCollisions &tangential_adhesion_set);
 
 		void cache_quantities_quasistatic(
 			const int cur_step,

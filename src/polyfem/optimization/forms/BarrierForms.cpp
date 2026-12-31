@@ -7,6 +7,7 @@
 #include <polyfem/utils/BoundarySampler.hpp>
 #include <polyfem/optimization/DiffCache.hpp>
 #include <polyfem/optimization/AdjointTools.hpp>
+#include <polyfem/optimization/forms/SurfaceCollisionMesh.hpp>
 
 #include <Eigen/Core>
 
@@ -59,13 +60,22 @@ namespace polyfem::solver
 	} // namespace
 
 	CollisionBarrierForm::CollisionBarrierForm(const VariableToSimulationGroup &variable_to_simulation, std::shared_ptr<const varform::DifferentiableVarForm> varform, const io::ResourceIO &resources, const double dhat, const double dmin)
+		: CollisionBarrierForm(variable_to_simulation, std::move(varform), dhat, dmin)
+	{
+		const auto &space = varform_->primary_space();
+		const mesh::Obstacle &obstacle = varform_->get_obstacle();
+		varform::NonlinearElasticVarForm::build_collision_mesh(
+			varform_->get_mesh(), space.geometry->n_bases + obstacle.n_vertices(), space.geometry_basis_list(), space.geometry_basis_list(),
+			varform_->boundary_state().total_local_boundary, obstacle, varform_->get_args(), resources,
+			space.space_in_node_to_node, collision_mesh_);
+
+		if (obstacle.n_vertices() > 0)
+			obstacle_vertices_ = utils::flatten(obstacle.v());
+	}
+
+	CollisionBarrierForm::CollisionBarrierForm(const VariableToSimulationGroup &variable_to_simulation, std::shared_ptr<const varform::DifferentiableVarForm> varform, const double dhat, const double dmin)
 		: AdjointForm(variable_to_simulation), varform_(std::move(varform)), dhat_(dhat), dmin_(dmin), barrier_potential_(dhat, 1.0)
 	{
-		varform::NonlinearElasticVarForm::build_collision_mesh(
-			varform_->get_mesh(), varform_->primary_space().geometry->n_bases, varform_->primary_space().geometry_basis_list(), varform_->primary_space().geometry_basis_list(),
-			varform_->boundary_state().total_local_boundary, varform_->get_obstacle(), varform_->get_args(), resources,
-			varform_->primary_space().space_in_node_to_node, collision_mesh_);
-
 		Eigen::MatrixXd V;
 		varform_->get_vertices(V);
 		X_init = utils::flatten(V);
@@ -73,33 +83,47 @@ namespace polyfem::solver
 		broad_phase_method_ = ipc::BroadPhaseMethod::HASH_GRID;
 	}
 
+	Eigen::MatrixXd CollisionBarrierForm::displaced_surface_vertices(const Eigen::VectorXd &x) const
+	{
+		// ipc::CollisionMesh::vertices() needs the positions of all vertices, but the ones inside of quadrilateral
+		// faces are not nodes. The displacement map computes them from the nodes.
+		Eigen::VectorXd displacement = get_updated_mesh_nodes(x);
+		displacement.head(X_init.size()) -= AdjointTools::map_primitive_to_node_order(*varform_, X_init);
+		displacement.tail(obstacle_vertices_.size()) -= obstacle_vertices_;
+		return collision_mesh_.displace_vertices(utils::unflatten(displacement, varform_->get_mesh().dimension()));
+	}
+
 	double CollisionBarrierForm::value_unweighted(const Eigen::VectorXd &x) const
 	{
-		const Eigen::MatrixXd displaced_surface = collision_mesh_.vertices(utils::unflatten(get_updated_mesh_nodes(x), varform_->get_mesh().dimension()));
+		const Eigen::MatrixXd displaced_surface = displaced_surface_vertices(x);
 		return barrier_potential_(collision_set, collision_mesh_, displaced_surface);
+	}
+
+	Eigen::VectorXd CollisionBarrierForm::gradient_wrt_nodes(const Eigen::VectorXd &x) const
+	{
+		const Eigen::MatrixXd displaced_surface = displaced_surface_vertices(x);
+		return collision_mesh_.to_full_dof(barrier_potential_.gradient(collision_set, collision_mesh_, displaced_surface));
 	}
 
 	void CollisionBarrierForm::compute_partial_gradient(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [this, &x]() {
-			const Eigen::MatrixXd displaced_surface = collision_mesh_.vertices(utils::unflatten(get_updated_mesh_nodes(x), varform_->get_mesh().dimension()));
-			const Eigen::VectorXd grad = collision_mesh_.to_full_dof(barrier_potential_.gradient(collision_set, collision_mesh_, displaced_surface));
-			return AdjointTools::map_node_to_primitive_order(*varform_, grad);
-		});
+		gradv = weight() * apply_shape_jacobian(*varform_, x, [this, &x]() {
+					return AdjointTools::map_node_to_primitive_order(*varform_, gradient_wrt_nodes(x).head(X_init.size()));
+				});
 	}
 
 	void CollisionBarrierForm::solution_changed(const Eigen::VectorXd &x)
 	{
 		AdjointForm::solution_changed(x);
 
-		const Eigen::MatrixXd displaced_surface = collision_mesh_.vertices(utils::unflatten(get_updated_mesh_nodes(x), varform_->get_mesh().dimension()));
+		const Eigen::MatrixXd displaced_surface = displaced_surface_vertices(x);
 		build_collision_set(displaced_surface);
 	}
 
 	bool CollisionBarrierForm::is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const
 	{
-		const Eigen::MatrixXd V0 = utils::unflatten(get_updated_mesh_nodes(x0), varform_->get_mesh().dimension());
-		const Eigen::MatrixXd V1 = utils::unflatten(get_updated_mesh_nodes(x1), varform_->get_mesh().dimension());
+		const Eigen::MatrixXd V0 = displaced_surface_vertices(x0);
+		const Eigen::MatrixXd V1 = displaced_surface_vertices(x1);
 
 		// Skip CCD if the displacement is zero.
 		if ((V1 - V0).lpNorm<Eigen::Infinity>() == 0.0)
@@ -108,8 +132,8 @@ namespace polyfem::solver
 		const ipc::TightInclusionCCD tight_inclusion_ccd(1e-6, 1e6);
 		bool is_valid = ipc::is_step_collision_free(
 			collision_mesh_,
-			collision_mesh_.vertices(V0),
-			collision_mesh_.vertices(V1),
+			V0,
+			V1,
 			dmin_,
 			ipc::create_broad_phase(broad_phase_method_).get(),
 			tight_inclusion_ccd);
@@ -119,14 +143,14 @@ namespace polyfem::solver
 
 	double CollisionBarrierForm::max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const
 	{
-		const Eigen::MatrixXd V0 = utils::unflatten(get_updated_mesh_nodes(x0), varform_->get_mesh().dimension());
-		const Eigen::MatrixXd V1 = utils::unflatten(get_updated_mesh_nodes(x1), varform_->get_mesh().dimension());
+		const Eigen::MatrixXd V0 = displaced_surface_vertices(x0);
+		const Eigen::MatrixXd V1 = displaced_surface_vertices(x1);
 
 		const ipc::TightInclusionCCD tight_inclusion_ccd(1e-6, 1e6);
 		double max_step = ipc::compute_collision_free_stepsize(
 			collision_mesh_,
-			collision_mesh_.vertices(V0),
-			collision_mesh_.vertices(V1),
+			V0,
+			V1,
 			dmin_,
 			ipc::create_broad_phase(broad_phase_method_).get(),
 			tight_inclusion_ccd);
@@ -148,9 +172,9 @@ namespace polyfem::solver
 
 	Eigen::VectorXd CollisionBarrierForm::get_updated_mesh_nodes(const Eigen::VectorXd &x) const
 	{
-		Eigen::VectorXd X = X_init;
-		variable_to_simulations_.compute_state_variable(ParameterType::Shape, *varform_, x, X);
-		return AdjointTools::map_primitive_to_node_order(*varform_, X);
+		Eigen::VectorXd nodes(X_init.size() + obstacle_vertices_.size());
+		nodes << AdjointTools::map_primitive_to_node_order(*varform_, updated_vertices(*varform_, x, X_init)), obstacle_vertices_;
+		return nodes;
 	}
 
 	LayerThicknessForm::LayerThicknessForm(const VariableToSimulationGroup &variable_to_simulations,
@@ -160,228 +184,48 @@ namespace polyfem::solver
 										   const double dhat,
 										   const bool use_log_barrier,
 										   const double dmin)
-		: CollisionBarrierForm(variable_to_simulations, std::move(varform), resources, dhat, dmin),
-		  boundary_ids_(boundary_ids)
+		: CollisionBarrierForm(variable_to_simulations, std::move(varform), dhat, dmin)
 	{
-		for (const auto &id : boundary_ids_)
-			boundary_ids_to_dof_[id] = std::set<int>();
-
-		build_collision_mesh();
+		collision_mesh_ = build_surface_collision_mesh(
+			*varform_, varform_->primary_space().geometry_basis_list(), varform_->primary_space().geometry->n_bases,
+			std::set<int>(boundary_ids.begin(), boundary_ids.end()));
 
 		if (!use_log_barrier)
 			barrier_potential_.set_barrier(std::make_shared<QuadraticBarrier>());
 	}
 
-	void LayerThicknessForm::build_collision_mesh()
-	{
-		Eigen::MatrixXd node_positions;
-		Eigen::MatrixXi boundary_edges, boundary_triangles;
-		std::vector<Eigen::Triplet<double>> displacement_map_entries;
-		io::OutGeometryData::extract_boundary_mesh(varform_->get_mesh(), varform_->primary_space().geometry->n_bases, varform_->primary_space().geometry_basis_list(), varform_->boundary_state().total_local_boundary,
-												   node_positions, boundary_edges, boundary_triangles, displacement_map_entries);
-
-		std::vector<bool> is_on_surface;
-		is_on_surface.resize(node_positions.rows(), false);
-
-		assembler::ElementAssemblyValues vals;
-		Eigen::MatrixXd points, uv, normals;
-		Eigen::VectorXd weights;
-		Eigen::VectorXi global_primitive_ids;
-		for (const auto &lb : varform_->boundary_state().total_local_boundary)
-		{
-			const int e = lb.element_id();
-			bool has_samples = utils::BoundarySampler::boundary_quadrature(lb, varform_->n_boundary_samples(), varform_->get_mesh(), false, uv, points, normals, weights, global_primitive_ids);
-
-			if (!has_samples)
-				continue;
-
-			const basis::ElementBases &gbs = varform_->primary_space().geometry_basis_list()[e];
-
-			vals.compute(e, varform_->get_mesh().is_volume(), points, gbs, gbs);
-
-			for (int i = 0; i < lb.size(); ++i)
-			{
-				const int primitive_global_id = lb.global_primitive_id(i);
-				const auto nodes = gbs.local_nodes_for_primitive(primitive_global_id, varform_->get_mesh());
-				const int boundary_id = varform_->get_mesh().get_boundary_id(primitive_global_id);
-
-				if (!std::count(boundary_ids_.begin(), boundary_ids_.end(), boundary_id))
-					continue;
-
-				for (long n = 0; n < nodes.size(); ++n)
-				{
-					const assembler::AssemblyValues &v = vals.basis_values[nodes(n)];
-					is_on_surface[v.global[0].index] = true;
-					assert(v.global[0].index < node_positions.rows());
-					boundary_ids_to_dof_[boundary_id].insert(v.global[0].index);
-				}
-			}
-		}
-
-		Eigen::SparseMatrix<double> displacement_map;
-		if (!displacement_map_entries.empty())
-		{
-			displacement_map.resize(node_positions.rows(), varform_->primary_space().geometry->n_bases);
-			displacement_map.setFromTriplets(displacement_map_entries.begin(), displacement_map_entries.end());
-		}
-
-		// Fix boundary edges and boundary triangles to exclude vertices not on triangles
-		Eigen::MatrixXi boundary_edges_alt(0, 2), boundary_triangles_alt(0, 3);
-		{
-			for (int i = 0; i < boundary_edges.rows(); ++i)
-			{
-				bool on_surface = true;
-				for (int j = 0; j < boundary_edges.cols(); ++j)
-					on_surface &= is_on_surface[boundary_edges(i, j)];
-				if (on_surface)
-				{
-					boundary_edges_alt.conservativeResize(boundary_edges_alt.rows() + 1, 2);
-					boundary_edges_alt.row(boundary_edges_alt.rows() - 1) = boundary_edges.row(i);
-				}
-			}
-
-			if (varform_->get_mesh().is_volume())
-			{
-				for (int i = 0; i < boundary_triangles.rows(); ++i)
-				{
-					bool on_surface = true;
-					for (int j = 0; j < boundary_triangles.cols(); ++j)
-						on_surface &= is_on_surface[boundary_triangles(i, j)];
-					if (on_surface)
-					{
-						boundary_triangles_alt.conservativeResize(boundary_triangles_alt.rows() + 1, 3);
-						boundary_triangles_alt.row(boundary_triangles_alt.rows() - 1) = boundary_triangles.row(i);
-					}
-				}
-			}
-			else
-				boundary_triangles_alt.resize(0, 0);
-		}
-
-		collision_mesh_ = ipc::CollisionMesh(is_on_surface,
-											 std::vector<bool>(is_on_surface.size(), false),
-											 node_positions,
-											 boundary_edges_alt,
-											 boundary_triangles_alt,
-											 displacement_map);
-
-		can_collide_cache_.resize(collision_mesh_.num_vertices(), collision_mesh_.num_vertices());
-		for (int i = 0; i < can_collide_cache_.rows(); ++i)
-		{
-			int dof_idx_i = collision_mesh_.to_full_vertex_id(i);
-			if (!is_on_surface[dof_idx_i])
-				continue;
-			for (int j = 0; j < can_collide_cache_.cols(); ++j)
-			{
-				int dof_idx_j = collision_mesh_.to_full_vertex_id(j);
-				if (!is_on_surface[dof_idx_j])
-					continue;
-
-				bool collision_allowed = true;
-				for (const auto &id : boundary_ids_)
-					if (boundary_ids_to_dof_[id].count(dof_idx_i) && boundary_ids_to_dof_[id].count(dof_idx_j))
-						collision_allowed = false;
-				can_collide_cache_(i, j) = collision_allowed;
-			}
-		}
-
-		collision_mesh_.can_collide = [&](size_t vi, size_t vj) {
-			return (bool)can_collide_cache_(vi, vj);
-		};
-
-		collision_mesh_.init_area_jacobians();
-	}
-
 	DeformedCollisionBarrierForm::DeformedCollisionBarrierForm(const VariableToSimulationGroup &variable_to_simulation, std::shared_ptr<const varform::DifferentiableVarForm> varform, std::shared_ptr<const DiffCache> diff_cache, const io::ResourceIO &resources, const double dhat)
-		: AdjointForm(variable_to_simulation), varform_(std::move(varform)), diff_cache_(std::move(diff_cache)), dhat_(dhat), barrier_potential_(dhat, 1.0)
+		: CollisionBarrierForm(variable_to_simulation, std::move(varform), resources, dhat), diff_cache_(std::move(diff_cache))
 	{
-		if (varform_->primary_space().n_bases != varform_->primary_space().geometry->n_bases)
+		if (varform_->primary_space().n_bases * varform_->get_mesh().dimension() != X_init.size() + obstacle_vertices_.size())
 			log_and_throw_adjoint_error("[{}] Should use linear FE basis!", name());
-
-		varform::NonlinearElasticVarForm::build_collision_mesh(
-			varform_->get_mesh(), varform_->primary_space().geometry->n_bases, varform_->primary_space().geometry_basis_list(), varform_->primary_space().geometry_basis_list(),
-			varform_->boundary_state().total_local_boundary, varform_->get_obstacle(), varform_->get_args(), resources,
-			varform_->primary_space().space_in_node_to_node, collision_mesh_);
-
-		Eigen::MatrixXd V;
-		varform_->get_vertices(V);
-		X_init = utils::flatten(V);
-
-		broad_phase_method_ = ipc::BroadPhaseMethod::HASH_GRID;
+		if (varform_->get_problem().is_time_dependent())
+			log_and_throw_adjoint_error("[{}] Only static simulations are supported!", name());
 	}
 
-	double DeformedCollisionBarrierForm::value_unweighted(const Eigen::VectorXd &x) const
+	Eigen::MatrixXd DeformedCollisionBarrierForm::compute_adjoint_rhs(const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const
 	{
-		const Eigen::MatrixXd displaced_surface = collision_mesh_.vertices(utils::unflatten(get_updated_mesh_nodes(x), varform_->get_mesh().dimension()));
-
-		return barrier_potential_(collision_set, collision_mesh_, displaced_surface);
+		Eigen::MatrixXd rhs = AdjointForm::compute_adjoint_rhs(x, varform, diff_cache);
+		if (&varform == varform_.get())
+			rhs.col(0) = weight() * gradient_wrt_nodes(x);
+		return rhs;
 	}
 
 	void DeformedCollisionBarrierForm::compute_partial_gradient(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [this, &x]() {
-			const Eigen::MatrixXd displaced_surface = collision_mesh_.vertices(utils::unflatten(get_updated_mesh_nodes(x), varform_->get_mesh().dimension()));
-			const Eigen::VectorXd grad = collision_mesh_.to_full_dof(barrier_potential_.gradient(collision_set, collision_mesh_, displaced_surface));
-			return AdjointTools::map_node_to_primitive_order(*varform_, grad);
+		CollisionBarrierForm::compute_partial_gradient(x, gradv);
+
+		// The displacement of a periodic cell is a fluctuation plus the macroscopic displacement gradient
+		// times the position, so it changes with the vertices.
+		gradv += weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::PeriodicShape, *varform_, x, [this, &x]() {
+			const Eigen::MatrixXd grad = utils::unflatten(gradient_wrt_nodes(x).head(X_init.size()), varform_->get_mesh().dimension());
+			return AdjointTools::map_node_to_primitive_order(*varform_, utils::flatten(grad * diff_cache_->disp_grad()));
 		});
-	}
-
-	void DeformedCollisionBarrierForm::solution_changed(const Eigen::VectorXd &x)
-	{
-		AdjointForm::solution_changed(x);
-
-		const Eigen::MatrixXd displaced_surface = collision_mesh_.vertices(utils::unflatten(get_updated_mesh_nodes(x), varform_->get_mesh().dimension()));
-		build_collision_set(displaced_surface);
-	}
-
-	bool DeformedCollisionBarrierForm::is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const
-	{
-		// const Eigen::MatrixXd V0 = utils::unflatten(get_updated_mesh_nodes(x0), varform_->get_mesh().dimension());
-		// const Eigen::MatrixXd V1 = utils::unflatten(get_updated_mesh_nodes(x1), varform_->get_mesh().dimension());
-
-		// // Skip CCD if the displacement is zero.
-		// if ((V1 - V0).lpNorm<Eigen::Infinity>() == 0.0)
-		//     return true;
-
-		// bool is_valid = ipc::is_step_collision_free(
-		//     collision_mesh_,
-		//     collision_mesh_.vertices(V0),
-		//     collision_mesh_.vertices(V1),
-		//     broad_phase_method_,
-		//     1e-6, 1e6);
-
-		return true; // is_valid;
-	}
-
-	double DeformedCollisionBarrierForm::max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const
-	{
-		// const Eigen::MatrixXd V0 = utils::unflatten(get_updated_mesh_nodes(x0), varform_->get_mesh().dimension());
-		// const Eigen::MatrixXd V1 = utils::unflatten(get_updated_mesh_nodes(x1), varform_->get_mesh().dimension());
-
-		// double max_step = ipc::compute_collision_free_stepsize(
-		//     collision_mesh_,
-		//     collision_mesh_.vertices(V0),
-		//     collision_mesh_.vertices(V1),
-		//     broad_phase_method_, 1e-6, 1e6);
-
-		return 1; // max_step;
-	}
-
-	void DeformedCollisionBarrierForm::build_collision_set(const Eigen::MatrixXd &displaced_surface)
-	{
-		if (cached_displaced_surface_.size() == displaced_surface.size() && cached_displaced_surface_ == displaced_surface)
-			return;
-
-		collision_set.build(collision_mesh_, displaced_surface, dhat_, 0, ipc::create_broad_phase(broad_phase_method_).get());
-
-		cached_displaced_surface_ = displaced_surface;
 	}
 
 	Eigen::VectorXd DeformedCollisionBarrierForm::get_updated_mesh_nodes(const Eigen::VectorXd &x) const
 	{
-		Eigen::VectorXd X = X_init;
-		variable_to_simulations_.compute_state_variable(ParameterType::Shape, *varform_, x, X);
-		return AdjointTools::map_primitive_to_node_order(*varform_, X) + diff_cache_->u(0);
+		return CollisionBarrierForm::get_updated_mesh_nodes(x) + diff_cache_->u(0);
 	}
 
 	GCPContactForceForm::GCPContactForceForm(
@@ -398,110 +242,83 @@ namespace polyfem::solver
 		auto tmp_ids = args["surface_selection"].get<std::vector<int>>();
 		boundary_ids_ = std::set(tmp_ids.begin(), tmp_ids.end());
 
+		const int time_steps = varform_->get_problem().is_time_dependent() ? varform_->get_args()["time"]["time_steps"].get<int>() : 0;
+		collisions_.resize(time_steps + 1);
+
 		build_collision_mesh();
 	}
 
 	void GCPContactForceForm::build_collision_mesh()
 	{
-		// Deep copy and change the can_collide() function
 		collision_mesh_ = varform_->collision_mesh();
+		if (boundary_ids_.empty())
+			return;
 
-		// const int num_fe_nodes = varform_->primary_space().n_bases - varform_->obstacle.n_vertices();
+		const auto &space = varform_->primary_space();
+		if (collision_mesh_.full_num_vertices() != space.n_bases)
+			log_and_throw_adjoint_error("[{}] A surface selection is only supported if the vertices of the collision mesh are the nodes of the displacement.", name());
+		const int n_obstacle_vertices = varform_->get_obstacle().n_vertices();
 
-		// collision_mesh_.can_collide = [this, num_fe_nodes](size_t vi, size_t vj) {
-		// 	return this->collision_mesh()_.to_full_vertex_id(vi) >= num_fe_nodes || this->collision_mesh()_.to_full_vertex_id(vj) >= num_fe_nodes;
-		// };
+		// Shared because ipc-toolkit copies can_collide at every collision search.
+		const auto ids = std::make_shared<const std::vector<std::vector<int>>>(
+			selected_boundary_ids_of_nodes(*varform_, space.basis_list(), space.n_bases, boundary_ids_));
 
-		std::vector<int> is_obstacle(varform_->primary_space().n_bases);
-		for (int e = 0; e < varform_->primary_space().basis_list().size(); e++)
-		{
-			const auto &b = varform_->primary_space().basis_list()[e];
-			if (varform_->get_mesh().get_body_id(e) == 1)
-				for (const auto &bs : b.bases)
-				{
-					for (const auto &g : bs.global())
-					{
-						is_obstacle[g.index] = true;
-					}
-				}
-		}
-
-		collision_mesh_.can_collide = [this, is_obstacle](size_t vi, size_t vj) {
-			return is_obstacle[this->collision_mesh_.to_full_vertex_id(vi)] || is_obstacle[this->collision_mesh_.to_full_vertex_id(vj)];
+		collision_mesh_.can_collide = [ids, n_nodes = space.n_bases - n_obstacle_vertices, full_id = Eigen::VectorXi(collision_mesh_.to_full_vertex_id()),
+									   can_collide = collision_mesh_.can_collide](size_t vi, size_t vj) {
+			const int i = full_id[vi], j = full_id[vj];
+			const bool is_selected = (i >= n_nodes || !(*ids)[i].empty()) && (j >= n_nodes || !(*ids)[j].empty())
+									 && !have_common_id((*ids)[i], (*ids)[j]);
+			return is_selected && can_collide(vi, vj);
 		};
-	}
-
-	ipc::GCPCollisions GCPContactForceForm::get_smooth_collision_set(const Eigen::MatrixXd &displaced_surface)
-	{
-		ipc::GCPCollisions collisions;
-		const auto gcp = dynamic_cast<const GCPContactForm *>(varform_->solve_data()->contact_form.get());
-		collisions.build(collision_mesh_, displaced_surface, gcp->get_params(), gcp->using_adaptive_dhat(), gcp->get_broad_phase().get());
-		return collisions;
 	}
 
 	double GCPContactForceForm::value_unweighted_step(const int time_step, const Eigen::VectorXd &x) const
 	{
-		assert(varform_->solve_data()->contact_form != nullptr);
-
 		const Eigen::MatrixXd displaced_surface = collision_mesh_.displace_vertices(utils::unflatten(diff_cache_->u(time_step), collision_mesh_.dim()));
 
-		Eigen::VectorXd forces = collision_mesh_.to_full_dof(potential_.gradient(collisions_, collision_mesh_, displaced_surface));
+		const Eigen::VectorXd forces = collision_mesh_.to_full_dof(potential_.gradient(collisions_[time_step], collision_mesh_, displaced_surface));
 
-		// return forces.squaredNorm();
+		return forces.squaredNorm() / 2;
+	}
 
-		Eigen::VectorXd coeff(forces.size());
-		coeff.setZero();
-		coeff(Eigen::seq(1, coeff.size(), collision_mesh_.dim())).array() = 1;
-		return (coeff.array() * forces.array()).matrix().squaredNorm() / 2;
+	Eigen::VectorXd GCPContactForceForm::gradient_wrt_nodes(const int time_step) const
+	{
+		const Eigen::MatrixXd displaced_surface = collision_mesh_.displace_vertices(utils::unflatten(diff_cache_->u(time_step), collision_mesh_.dim()));
+
+		const Eigen::VectorXd forces = collision_mesh_.to_full_dof(potential_.gradient(collisions_[time_step], collision_mesh_, displaced_surface));
+		const StiffnessMatrix hessian = collision_mesh_.to_full_dof(potential_.hessian(collisions_[time_step], collision_mesh_, displaced_surface, ipc::PSDProjectionMethod::NONE));
+
+		return hessian * forces;
 	}
 
 	Eigen::VectorXd GCPContactForceForm::compute_adjoint_rhs_step(const int time_step, const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const
 	{
-		assert(varform_->solve_data()->contact_form != nullptr);
+		if (&varform != varform_.get())
+			return Eigen::VectorXd::Zero(varform.primary_space().ndof());
 
-		const Eigen::MatrixXd displaced_surface = collision_mesh_.displace_vertices(utils::unflatten(diff_cache_->u(time_step), collision_mesh_.dim()));
-
-		Eigen::VectorXd forces = potential_.gradient(collisions_, collision_mesh_, displaced_surface);
-		forces = collision_mesh_.to_full_dof(forces);
-
-		StiffnessMatrix hessian = potential_.hessian(collisions_, collision_mesh_, displaced_surface, ipc::PSDProjectionMethod::NONE);
-		hessian = collision_mesh_.to_full_dof(hessian);
-
-		Eigen::VectorXd coeff(forces.size());
-		coeff.setZero();
-		coeff(Eigen::seq(1, coeff.size(), collision_mesh_.dim())).array() = 1;
-		return weight() * (hessian * (coeff.array() * forces.array()).matrix());
+		return weight() * gradient_wrt_nodes(time_step);
 	}
 
 	void GCPContactForceForm::compute_partial_gradient_step(const int time_step, const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
-		assert(varform_->solve_data()->contact_form != nullptr);
-
-		const Eigen::MatrixXd displaced_surface = collision_mesh_.displace_vertices(utils::unflatten(diff_cache_->u(time_step), collision_mesh_.dim()));
-
-		Eigen::VectorXd forces = potential_.gradient(collisions_, collision_mesh_, displaced_surface);
-		forces = collision_mesh_.to_full_dof(forces);
-
-		StiffnessMatrix hessian = potential_.hessian(collisions_, collision_mesh_, displaced_surface, ipc::PSDProjectionMethod::NONE);
-		hessian = collision_mesh_.to_full_dof(hessian);
-
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [this, &x, &forces, &hessian]() {
-			// Eigen::VectorXd grads = 2 * hessian.transpose() * forces;
-
-			Eigen::VectorXd coeff(forces.size());
-			coeff.setZero();
-			coeff(Eigen::seq(1, coeff.size(), collision_mesh_.dim())).array() = 1;
-			Eigen::VectorXd grads = (hessian * (coeff.array() * forces.array()).matrix());
-
-			grads = diff_cache_->basis_nodes_to_gbasis_nodes() * grads;
-			return AdjointTools::map_node_to_primitive_order(*varform_, grads);
+		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [this, time_step]() {
+			// The potential depends on the sum of rest positions and displacements.
+			return AdjointTools::map_node_to_primitive_order(*varform_, diff_cache_->basis_nodes_to_gbasis_nodes() * gradient_wrt_nodes(time_step));
+		});
+		gradv += variable_to_simulations_.apply_parametrization_jacobian(ParameterType::PeriodicShape, *varform_, x, [this]() {
+			log_and_throw_adjoint_error("[{}] Doesn't support derivatives wrt. periodic shape!", name());
+			return Eigen::VectorXd::Zero(0).eval();
 		});
 	}
 
 	void GCPContactForceForm::solution_changed_step(const int time_step, const Eigen::VectorXd &x)
 	{
+		const auto gcp = dynamic_cast<const GCPContactForm *>(varform_->solve_data()->contact_form.get());
+		if (gcp == nullptr)
+			log_and_throw_adjoint_error("[{}] The simulation has to use GCP contact, set \"contact/enabled\" and \"contact/use_gcp_formulation\"; use \"log_contact_force_norm\" or \"quadratic_contact_force_norm\" for other contact models.", name());
+
 		build_collision_mesh();
 		const Eigen::MatrixXd displaced_surface = collision_mesh_.displace_vertices(utils::unflatten(diff_cache_->u(time_step), collision_mesh_.dim()));
-		collisions_ = get_smooth_collision_set(displaced_surface);
+		collisions_[time_step].build(collision_mesh_, displaced_surface, gcp->get_params(), gcp->using_adaptive_dhat(), gcp->get_broad_phase().get());
 	}
 } // namespace polyfem::solver

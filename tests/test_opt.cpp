@@ -171,7 +171,7 @@ namespace
 
 TEST_CASE("material-opt", EXPENSIVE_TEST_LABEL)
 {
-	run_test1("material-opt", 0.0023793444, 1e-2);
+	run_test1("material-opt", 0.0028201424, 1e-2);
 }
 
 TEST_CASE("friction-opt", EXPENSIVE_TEST_LABEL)
@@ -230,7 +230,7 @@ TEST_CASE("topology-opt", "[optimization]")
 	const json &params = nl_solver->info();
 	logger().trace("final energy {}", params["energy"].get<double>());
 
-	REQUIRE(params["energy"].get<double>() == Catch::Approx(0.726565).epsilon(1e-4));
+	REQUIRE(params["energy"].get<double>() == Catch::Approx(0.726847).epsilon(1e-4));
 }
 
 TEST_CASE("AMIPS-debug", "[optimization]")
@@ -240,7 +240,7 @@ TEST_CASE("AMIPS-debug", "[optimization]")
 
 TEST_CASE("shape-stress-opt", EXPENSIVE_TEST_LABEL)
 {
-	run_test1("shape-stress-opt", 0.0587843446, 1e-4);
+	run_test1("shape-stress-opt", 0.0128294446, 1e-4);
 }
 
 TEST_CASE("3d-shape-layer-thickness", EXPENSIVE_TEST_LABEL)

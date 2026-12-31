@@ -78,6 +78,9 @@ namespace polyfem::varform
 
 		void set_vertex_positions(const Eigen::MatrixXd &vertices);
 		virtual void replace_mesh(const std::string &path);
+		/// @brief Let an entry of "geometry" read a mesh that was written from the vertices of this problem.
+		/// They already contain the unit, the transformation and the refinement of the entry, which are reset.
+		static void set_generated_mesh(json &geometry, const std::string &path);
 		virtual void set_lame_parameters(const Eigen::VectorXd &lambda, const Eigen::VectorXd &mu);
 		virtual void set_friction_coefficient(double coefficient);
 		virtual void set_damping_coefficients(double psi, double phi);

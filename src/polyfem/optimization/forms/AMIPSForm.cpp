@@ -147,7 +147,8 @@ namespace polyfem::solver
 	AMIPSForm::AMIPSForm(
 		const VariableToSimulationGroup &variable_to_simulation,
 		std::shared_ptr<const varform::DifferentiableVarForm> varform,
-		const io::ResourceIO &resources)
+		const io::ResourceIO &resources,
+		const std::vector<int> &volume_selection)
 		: AdjointForm(variable_to_simulation),
 		  varform_(std::move(varform))
 	{
@@ -165,7 +166,12 @@ namespace polyfem::solver
 		varform_->get_vertices(V);
 		varform_->get_elements(F);
 		X_rest = utils::flatten(V);
-		init_geom_bases_ = varform_->primary_space().geometry_basis_list();
+
+		const std::set<int> volume_ids(volume_selection.begin(), volume_selection.end());
+		const auto &gbases = varform_->primary_space().geometry_basis_list();
+		for (int e = 0; e < gbases.size(); ++e)
+			if (volume_ids.empty() || volume_ids.count(varform_->get_mesh().get_body_id(e)) > 0)
+				init_geom_bases_.push_back(gbases[e]);
 	}
 
 	double AMIPSForm::value_unweighted(const Eigen::VectorXd &x) const
@@ -177,12 +183,12 @@ namespace polyfem::solver
 
 	void AMIPSForm::compute_partial_gradient(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
-		gradv = weight() * variable_to_simulations_.apply_parametrization_jacobian(ParameterType::Shape, *varform_, x, [this, &x]() {
-			const Eigen::VectorXd X = get_updated_mesh_nodes(x);
-			Eigen::MatrixXd grad;
-			amips_energy_->assemble_gradient(varform_->get_mesh().is_volume(), varform_->primary_space().geometry->n_bases, init_geom_bases_, init_geom_bases_, init_ass_vals_cache_, 0, 0, AdjointTools::map_primitive_to_node_order(*varform_, X - X_rest), Eigen::VectorXd(), grad); // grad wrt. gbases
-			return AdjointTools::map_node_to_primitive_order(*varform_, grad);
-		});
+		gradv = weight() * apply_shape_jacobian(*varform_, x, [this, &x]() {
+					const Eigen::VectorXd X = get_updated_mesh_nodes(x);
+					Eigen::MatrixXd grad;
+					amips_energy_->assemble_gradient(varform_->get_mesh().is_volume(), varform_->primary_space().geometry->n_bases, init_geom_bases_, init_geom_bases_, init_ass_vals_cache_, 0, 0, AdjointTools::map_primitive_to_node_order(*varform_, X - X_rest), Eigen::VectorXd(), grad); // grad wrt. gbases
+					return AdjointTools::map_node_to_primitive_order(*varform_, grad);
+				});
 	}
 
 	bool AMIPSForm::is_step_valid(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const

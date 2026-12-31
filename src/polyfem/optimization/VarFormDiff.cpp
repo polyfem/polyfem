@@ -70,7 +70,7 @@ namespace polyfem
 			assert(force_step > 0);
 			assert(force_step > sol_step);
 
-			if (varform.primary_assembler().is_linear() && !varform.is_contact_enabled())
+			if (varform.is_problem_linear())
 			{
 				hessian_prev = StiffnessMatrix(varform.primary_space().ndof(), varform.primary_space().ndof());
 			}
@@ -78,131 +78,54 @@ namespace polyfem
 			{
 				const Eigen::MatrixXd u = diff_cache.u(force_step);
 				const Eigen::MatrixXd u_prev = diff_cache.u(sol_step);
-				const double beta = time_integrator::BDF::betas(diff_cache.bdf_order(force_step) - 1);
+				const int bdf_order = diff_cache.bdf_order(force_step);
+				const double beta = time_integrator::BDF::betas(bdf_order - 1);
 				const double dt = varform.solve_data()->time_integrator->dt();
+				// derivative of the velocity at force_step with respect to the solution at sol_step
+				const double dv_dut = -time_integrator::BDF::alphas(bdf_order - 1)[force_step - sol_step - 1] / (beta * dt);
 
 				hessian_prev = StiffnessMatrix(u.size(), u.size());
 				if (varform.get_problem().is_time_dependent())
 				{
-					if (varform.solve_data()->friction_form)
+					if (varform.solve_data()->friction_form || varform.solve_data()->tangential_adhesion_form)
 					{
-						if (sol_step == force_step - 1)
+						const ipc::CollisionMesh &collision_mesh = varform.collision_mesh();
+						const Eigen::MatrixXd surface_velocities = collision_mesh.map_displacements(utils::unflatten(diff_cache.v(force_step), collision_mesh.dim()));
+
+						// The force depends on the previous solutions through the velocity, and on the last one also through the lagging.
+						auto add_force_jacobian = [&](const ipc::TangentialPotential &potential, const ipc::TangentialCollisions &collisions, const ipc::NormalPotential &normal_potential) {
+							const Eigen::MatrixXd lagged_displacements = collision_mesh.map_displacements(utils::unflatten(diff_cache.u(force_step - 1), collision_mesh.dim()));
+							StiffnessMatrix jacobian = potential.force_jacobian(
+														   collisions, collision_mesh, collision_mesh.rest_positions(),
+														   lagged_displacements, surface_velocities, normal_potential,
+														   ipc::TangentialPotential::DiffWRT::VELOCITIES)
+													   * dv_dut;
+							if (sol_step == force_step - 1)
+								jacobian += potential.force_jacobian(
+									collisions, collision_mesh, collision_mesh.rest_positions(),
+									lagged_displacements, surface_velocities, normal_potential,
+									ipc::TangentialPotential::DiffWRT::LAGGED_DISPLACEMENTS);
+							hessian_prev -= collision_mesh.to_full_dof(jacobian);
+						};
+
+						if (varform.solve_data()->friction_form)
 						{
-							Eigen::MatrixXd surface_solution_prev = varform.collision_mesh().vertices(utils::unflatten(u_prev, varform.get_mesh().dimension()));
-							Eigen::MatrixXd surface_solution = varform.collision_mesh().vertices(utils::unflatten(u, varform.get_mesh().dimension()));
-
-							// TODO: use the time integration to compute the velocity
-							const Eigen::MatrixXd surface_velocities = (surface_solution - surface_solution_prev) / dt;
-							const double dv_dut = -1 / dt;
-
 							if (const auto barrier_contact = dynamic_cast<const solver::BarrierContactForm *>(varform.solve_data()->contact_form.get()))
 							{
 								ipc::BarrierPotential bp = barrier_contact->barrier_potential();
 								bp.set_stiffness(barrier_contact->barrier_stiffness());
-								hessian_prev =
-									varform.solve_data()->friction_form->friction_potential().force_jacobian(
-										diff_cache.friction_collision_set(force_step),
-										varform.collision_mesh(),
-										varform.collision_mesh().rest_positions(),
-										/*lagged_displacements=*/surface_solution_prev,
-										surface_velocities,
-										bp,
-										ipc::FrictionPotential::DiffWRT::LAGGED_DISPLACEMENTS)
-									+ varform.solve_data()->friction_form->friction_potential().force_jacobian(
-										  diff_cache.friction_collision_set(force_step),
-										  varform.collision_mesh(),
-										  varform.collision_mesh().rest_positions(),
-										  /*lagged_displacements=*/surface_solution_prev,
-										  surface_velocities,
-										  bp,
-										  ipc::FrictionPotential::DiffWRT::VELOCITIES)
-										  * dv_dut;
+								add_force_jacobian(
+									varform.solve_data()->friction_form->friction_potential(),
+									diff_cache.friction_collision_set(force_step), bp);
 							}
-
-							hessian_prev *= -1;
-
-							// {
-							// 	Eigen::MatrixXd X = collision_mesh.rest_positions();
-							// 	Eigen::VectorXd x = utils::flatten(surface_solution_prev);
-							// 	const double barrier_stiffness = solve_data.contact_form->barrier_stiffness();
-							// 	const double dhat = solve_data.contact_form->dhat();
-							// 	const double mu = solve_data.friction_form->mu();
-							// 	const double epsv = solve_data.friction_form->epsv();
-
-							// 	Eigen::MatrixXd fgrad;
-							// 	fd::finite_jacobian(
-							// 		x, [&](const Eigen::VectorXd &y) -> Eigen::VectorXd
-							// 		{
-							// 			Eigen::MatrixXd fd_Ut = utils::unflatten(y, surface_solution_prev.cols());
-
-							// 			ipc::TangentialCollisions fd_friction_constraints;
-							// 			ipc::NormalCollisions fd_constraints;
-							// 			fd_constraints.set_use_convergent_formulation(solve_data.contact_form->use_convergent_formulation());
-							// 			fd_constraints.set_enable_shape_derivatives(true);
-							// 			fd_constraints.build(collision_mesh, X + fd_Ut, dhat);
-
-							// 			fd_friction_constraints.build(
-							// 				collision_mesh, X + fd_Ut, fd_constraints, dhat, barrier_stiffness,
-							// 				mu);
-
-							// 			return fd_friction_constraints.compute_potential_gradient(collision_mesh, (surface_solution - fd_Ut) / dt, epsv);
-
-							// 		}, fgrad, fd::AccuracyOrder::SECOND, 1e-8);
-
-							// 	logger().trace("force Ut derivative error {} {}", (fgrad - hessian_prev).norm(), hessian_prev.norm());
-							// }
-
-							hessian_prev = varform.collision_mesh().to_full_dof(hessian_prev); // / (beta * dt) / (beta * dt);
 						}
-						else
+
+						if (varform.solve_data()->tangential_adhesion_form)
 						{
-							// const double alpha = time_integrator::BDF::alphas(std::min(diff_cached.bdf_order(force_step), force_step) - 1)[force_step - sol_step - 1];
-							// Eigen::MatrixXd velocity = collision_mesh.map_displacements(utils::unflatten(diff_cached.v(force_step), collision_mesh.dim()));
-							// hessian_prev = diff_cached.friction_collision_set(force_step).compute_potential_hessian( //
-							// 			collision_mesh, velocity, solve_data.friction_form->epsv(), false) * (-alpha / beta / dt);
-
-							// hessian_prev = collision_mesh.to_full_dof(hessian_prev);
-						}
-					}
-
-					if (varform.solve_data()->tangential_adhesion_form)
-					{
-
-						if (sol_step == force_step - 1)
-						{
-							StiffnessMatrix adhesion_hessian_prev(u.size(), u.size());
-
-							Eigen::MatrixXd surface_solution_prev = varform.collision_mesh().vertices(utils::unflatten(u_prev, varform.get_mesh().dimension()));
-							Eigen::MatrixXd surface_solution = varform.collision_mesh().vertices(utils::unflatten(u, varform.get_mesh().dimension()));
-
-							// TODO: use the time integration to compute the velocity
-							const Eigen::MatrixXd surface_velocities = (surface_solution - surface_solution_prev) / dt;
-							const double dv_dut = -1 / dt;
-
-							adhesion_hessian_prev =
-								varform.solve_data()->tangential_adhesion_form->tangential_adhesion_potential().force_jacobian(
-									diff_cache.tangential_adhesion_collision_set(force_step),
-									varform.collision_mesh(),
-									varform.collision_mesh().rest_positions(),
-									/*lagged_displacements=*/surface_solution_prev,
-									surface_velocities,
-									varform.solve_data()->normal_adhesion_form->normal_adhesion_potential(),
-									ipc::TangentialPotential::DiffWRT::LAGGED_DISPLACEMENTS)
-								+ varform.solve_data()->tangential_adhesion_form->tangential_adhesion_potential().force_jacobian(
-									  diff_cache.tangential_adhesion_collision_set(force_step),
-									  varform.collision_mesh(),
-									  varform.collision_mesh().rest_positions(),
-									  /*lagged_displacements=*/surface_solution_prev,
-									  surface_velocities,
-									  varform.solve_data()->normal_adhesion_form->normal_adhesion_potential(),
-									  ipc::TangentialPotential::DiffWRT::VELOCITIES)
-									  * dv_dut;
-
-							adhesion_hessian_prev *= -1;
-
-							adhesion_hessian_prev = varform.collision_mesh().to_full_dof(adhesion_hessian_prev); // / (beta * dt) / (beta * dt);
-
-							hessian_prev += adhesion_hessian_prev;
+							add_force_jacobian(
+								varform.solve_data()->tangential_adhesion_form->tangential_adhesion_potential(),
+								diff_cache.tangential_adhesion_collision_set(force_step),
+								varform.solve_data()->normal_adhesion_form->normal_adhesion_potential());
 						}
 					}
 
@@ -237,7 +160,7 @@ namespace polyfem
 			{
 				auto solver = polysolve::linear::Solver::create(varform.get_args()["solver"]["adjoint_linear"], adjoint_logger());
 
-				StiffnessMatrix A = diff_cache.gradu_h(0); // This should be transposed, but A is symmetric in hyper-elastic and diffusion problems
+				StiffnessMatrix A = diff_cache.gradu_h(0).transpose(); // not symmetric with a pressure boundary
 
 				/*
 				For non-periodic problems, the adjoint solution p's size is the full size in NLProblem

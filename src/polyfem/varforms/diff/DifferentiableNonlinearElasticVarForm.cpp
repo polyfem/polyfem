@@ -41,12 +41,7 @@ namespace polyfem::varform
 
 		json updated_args = args;
 		// Generated vertices already include physical scaling; do not reapply the input geometry transform or refinement.
-		updated_args["geometry"][0]["mesh"] = std::filesystem::absolute(path).string();
-		updated_args["geometry"][0]["unit"] = "";
-		updated_args["geometry"][0]["n_refs"] = 0;
-		updated_args["geometry"][0]["advanced"]["normalize_mesh"] = false;
-		updated_args["geometry"][0]["transformation"] = {
-			{"dimensions", nullptr}, {"scale", 1}, {"rotation", nullptr}, {"rotation_mode", "xyz"}, {"translation", json::array()}};
+		set_generated_mesh(updated_args["geometry"][0], path);
 		updated_args["contact"]["_dhat_was_explicit"] = contact_dhat_was_explicit_;
 		if (!configured_dhat_.is_null())
 			updated_args["contact"]["dhat"] = configured_dhat_;
@@ -206,8 +201,15 @@ namespace polyfem::varform
 		return NonlinearElasticVarForm::n_boundary_samples(discr_order, discr_orderq, geometry_discr_order);
 	}
 
+	void DifferentiableNonlinearElasticVarForm::set_friction_coefficient(const double coefficient)
+	{
+		is_friction_variable_ = true;
+		DifferentiableVarForm::set_friction_coefficient(coefficient);
+	}
+
 	// The differentiable path matches NonlinearElasticVarForm::init_forms except
-	// that it enables IPC shape derivatives when constructing the contact forms.
+	// that it enables IPC shape derivatives when constructing the contact forms,
+	// and keeps the friction form if its coefficient is a variable.
 	void DifferentiableNonlinearElasticVarForm::init_forms(
 		const json &args,
 		const int dim,
@@ -286,7 +288,8 @@ namespace polyfem::varform
 			args["solver"]["rayleigh_damping"],
 			args["solver"]["augmented_lagrangian"]["lumping"],
 			mesh_.get(), &boundary_.total_local_boundary,
-			args["boundary_conditions"]["periodic"], /*fe_space_id=*/-1);
+			args["boundary_conditions"]["periodic"], /*fe_space_id=*/-1,
+			/*always_create_friction_form=*/is_friction_variable_);
 
 		for (const auto &form : forms)
 			form->set_output_dir(output_path);

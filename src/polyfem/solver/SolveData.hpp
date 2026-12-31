@@ -175,7 +175,10 @@ namespace polyfem::solver
 			const mesh::Mesh *periodic_mesh = nullptr,
 			const std::vector<mesh::LocalBoundary> *periodic_local_boundary = nullptr,
 			const json &periodic_conditions = json::array(),
-			const int fe_space_id = -1);
+			const int fe_space_id = -1,
+
+			// Create the friction form even if the friction coefficient is 0
+			const bool always_create_friction_form = false);
 
 		/// @brief update the barrier stiffness for the forms
 		/// @param x current solution

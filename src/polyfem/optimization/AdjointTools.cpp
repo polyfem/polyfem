@@ -590,7 +590,7 @@ namespace polyfem::solver
 		{
 			ElasticForceDerivative::force_shape_derivative(*varform.solve_data()->elastic_form, 0, varform.primary_space().geometry->n_bases, sol, sol, adjoint_zeroed, elasticity_term);
 			if (varform.solve_data()->body_form)
-				BodyForceDerivative::force_shape_derivative(*varform.solve_data()->body_form, varform.primary_space().geometry->n_bases, 0, sol, adjoint_zeroed, rhs_term);
+				BodyForceDerivative::force_shape_derivative(*varform.solve_data()->body_form, varform.primary_space().geometry->n_bases, 0, varform.solve_data()->body_form->x_prev(), adjoint_zeroed, diff_cache.basis_nodes_to_gbasis_nodes(), rhs_term);
 			else
 				rhs_term.setZero(one_form.size());
 
@@ -620,7 +620,7 @@ namespace polyfem::solver
 
 			if (varform.is_adhesion_enabled())
 			{
-				NormalAdhesionForceDerivative::force_shape_derivative(*varform.solve_data()->normal_adhesion_form, diff_cache.normal_adhesion_collision_set(0), sol, adjoint, adhesion_term);
+				NormalAdhesionForceDerivative::force_shape_derivative(*varform.solve_data()->normal_adhesion_form, diff_cache.normal_adhesion_collision_set(0), sol, adjoint_zeroed, adhesion_term);
 				adhesion_term = diff_cache.basis_nodes_to_gbasis_nodes() * adhesion_term;
 			}
 			else
@@ -649,7 +649,7 @@ namespace polyfem::solver
 		one_form.setZero(varform.primary_space().geometry->n_bases * dim);
 
 		const Eigen::MatrixXd affine_adjoint = homo_problem->reduced_to_disp_grad(adjoint, true);
-		const Eigen::VectorXd full_adjoint = homo_problem->NLProblem::reduced_to_full(adjoint.topRows(homo_problem->reduced_size())) + io::Evaluator::generate_linear_field(varform.primary_space().n_bases, varform.primary_space().mesh_nodes, affine_adjoint);
+		const Eigen::VectorXd full_adjoint = homo_problem->reduced_to_extended(adjoint, true).head(homo_problem->full_size()) + io::Evaluator::generate_linear_field(varform.primary_space().n_bases, varform.primary_space().mesh_nodes, affine_adjoint);
 
 		ElasticForceDerivative::force_shape_derivative(*varform.solve_data()->elastic_form, 0, varform.primary_space().geometry->n_bases, sol, sol, full_adjoint, elasticity_term);
 
@@ -705,7 +705,7 @@ namespace polyfem::solver
 
 		const Eigen::VectorXd extended_adjoint = homo_problem->reduced_to_extended(adjoint, true);
 		const Eigen::MatrixXd affine_adjoint = homo_problem->reduced_to_disp_grad(adjoint, true);
-		const Eigen::VectorXd full_adjoint = homo_problem->NLProblem::reduced_to_full(adjoint.topRows(homo_problem->reduced_size())) + io::Evaluator::generate_linear_field(varform.primary_space().n_bases, varform.primary_space().mesh_nodes, affine_adjoint);
+		const Eigen::VectorXd full_adjoint = extended_adjoint.head(homo_problem->full_size()) + io::Evaluator::generate_linear_field(varform.primary_space().n_bases, varform.primary_space().mesh_nodes, affine_adjoint);
 
 		const int dim = varform.get_mesh().dimension();
 
@@ -762,7 +762,7 @@ namespace polyfem::solver
 			{
 				InertiaForceDerivative::force_shape_derivative(*varform.solve_data()->inertia_form, varform.get_mesh().is_volume(), varform.primary_space().geometry->n_bases, t, varform.primary_space().basis_list(), varform.primary_space().geometry_basis_list(), varform.mass_assembler(), varform.mass_assembly_cache(), velocity, cur_nu, mass_term);
 				ElasticForceDerivative::force_shape_derivative(*varform.solve_data()->elastic_form, t, varform.primary_space().geometry->n_bases, diff_cache.u(i), diff_cache.u(i), cur_p, elasticity_term);
-				BodyForceDerivative::force_shape_derivative(*varform.solve_data()->body_form, varform.primary_space().geometry->n_bases, t, diff_cache.u(i - 1), cur_p, rhs_term);
+				BodyForceDerivative::force_shape_derivative(*varform.solve_data()->body_form, varform.primary_space().geometry->n_bases, t, diff_cache.u(i - 1), cur_p, diff_cache.basis_nodes_to_gbasis_nodes(), rhs_term);
 				PressureForceDerivative::force_shape_derivative(*varform.solve_data()->pressure_form, varform.primary_space().geometry->n_bases, t, diff_cache.u(i), cur_p, pressure_term);
 				pressure_term = diff_cache.basis_nodes_to_gbasis_nodes() * pressure_term;
 
@@ -789,8 +789,8 @@ namespace polyfem::solver
 
 				if (varform.solve_data()->friction_form)
 				{
-					FrictionForceDerivative::force_shape_derivative(*varform.solve_data()->friction_form, diff_cache.u(i - 1), diff_cache.u(i), cur_p, diff_cache.friction_collision_set(i), friction_term);
-					friction_term = diff_cache.basis_nodes_to_gbasis_nodes() * (friction_term / beta);
+					FrictionForceDerivative::force_shape_derivative(*varform.solve_data()->friction_form, diff_cache.u(i - 1), velocity, cur_p, diff_cache.friction_collision_set(i), friction_term);
+					friction_term = diff_cache.basis_nodes_to_gbasis_nodes() * friction_term;
 					// friction_term /= beta_dt * beta_dt;
 				}
 				else
@@ -808,8 +808,8 @@ namespace polyfem::solver
 
 				if (varform.solve_data()->tangential_adhesion_form)
 				{
-					TangentialAdhesionForceDerivative::force_shape_derivative(*varform.solve_data()->tangential_adhesion_form, diff_cache.u(i - 1), diff_cache.u(i), cur_p, diff_cache.tangential_adhesion_collision_set(i), tangential_adhesion_term);
-					tangential_adhesion_term = diff_cache.basis_nodes_to_gbasis_nodes() * (tangential_adhesion_term / beta);
+					TangentialAdhesionForceDerivative::force_shape_derivative(*varform.solve_data()->tangential_adhesion_form, diff_cache.u(i - 1), velocity, cur_p, diff_cache.tangential_adhesion_collision_set(i), tangential_adhesion_term);
+					tangential_adhesion_term = diff_cache.basis_nodes_to_gbasis_nodes() * tangential_adhesion_term;
 					// friction_term /= beta_dt * beta_dt;
 				}
 				else
@@ -893,8 +893,10 @@ namespace polyfem::solver
 		const Eigen::MatrixXd &adjoint_p,
 		Eigen::VectorXd &one_form)
 	{
+		if (varform.solve_data()->friction_form == nullptr)
+			log_and_throw_adjoint_error("The derivative with respect to the friction coefficient needs a simulation with contact.");
+
 		const double dt = varform.get_args()["time"]["dt"];
-		const double mu = varform.solve_data()->friction_form->mu();
 		const int time_steps = varform.get_args()["time"]["time_steps"];
 		const int dim = varform.get_mesh().dimension();
 		const int bdf_order = get_bdf_order(varform);
@@ -921,8 +923,7 @@ namespace polyfem::solver
 			const int real_order = std::min(bdf_order, t);
 			double beta = time_integrator::BDF::betas(real_order - 1);
 
-			const Eigen::MatrixXd surface_solution_prev = varform.collision_mesh().vertices(utils::unflatten(diff_cache.u(t - 1), dim));
-			// const Eigen::MatrixXd surface_solution = varform.collision_mesh().vertices(utils::unflatten(diff_cache.u(t), dim));
+			const Eigen::MatrixXd surface_solution_prev = varform.collision_mesh().map_displacements(utils::unflatten(diff_cache.u(t - 1), dim));
 
 			const Eigen::MatrixXd surface_velocities = varform.collision_mesh().map_displacements(utils::unflatten(time_integrator->compute_velocity(diff_cache.u(t)), varform.collision_mesh().dim()));
 			time_integrator->update_quantities(diff_cache.u(t));
@@ -1023,10 +1024,15 @@ namespace polyfem::solver
 				return value;
 			return 0.0;
 		});
-		one_form.setZero(varform.primary_space().ndof());
-		one_form(varform.boundary_state().boundary_nodes) -= adjoint(varform.boundary_state().boundary_nodes, 0);
-		one_form(varform.boundary_state().boundary_nodes) -= (gradd_h.transpose() * adjoint.col(0))(varform.boundary_state().boundary_nodes);
-		one_form = utils::flatten(utils::unflatten(one_form, varform.get_mesh().dimension())(varform.primitive_to_node(), Eigen::all));
+		Eigen::VectorXd node_term = Eigen::VectorXd::Zero(varform.primary_space().ndof());
+		node_term(varform.boundary_state().boundary_nodes) -= adjoint(varform.boundary_state().boundary_nodes, 0);
+		node_term(varform.boundary_state().boundary_nodes) -= (gradd_h.transpose() * adjoint.col(0))(varform.boundary_state().boundary_nodes);
+
+		// Order of the input vertices, like in DifferentiableVarForm::set_dirichlet_nodes.
+		const int dim = varform.get_mesh().dimension();
+		one_form.resize(varform.get_mesh().n_vertices() * dim);
+		for (int v = 0; v < varform.get_mesh().n_vertices(); ++v)
+			one_form.segment(v * dim, dim) = node_term.segment(varform.primary_space().space_in_node_to_node(v) * dim, dim);
 	}
 
 	void AdjointTools::dJ_dirichlet_transient_adjoint_term(
@@ -1260,8 +1266,6 @@ namespace polyfem::solver
 
 						// normal = normal * vals.jac_it[0]; // assuming linear geometry
 
-						const int n_loc_bases_ = int(vals.basis_values.size());
-
 						params.elem = e;
 						params.body_id = varform.get_mesh().get_body_id(e);
 						params.boundary_id = varform.get_mesh().get_boundary_id(global_primitive_id);
@@ -1290,38 +1294,32 @@ namespace polyfem::solver
 								dj_du.row(q) *= weights(q);
 						}
 
-						for (int l = 0; l < lb.size(); ++l)
+						for (const assembler::AssemblyValues &v : vals.basis_values)
 						{
-							const auto nodes = bases[e].local_nodes_for_primitive(lb.global_primitive_id(l), varform.get_mesh());
-
-							for (long n = 0; n < nodes.size(); ++n)
+							assert(v.global.size() == 1);
+							for (int d = 0; d < actual_dim; d++)
 							{
-								const assembler::AssemblyValues &v = vals.basis_values[nodes(n)];
-								assert(v.global.size() == 1);
-								for (int d = 0; d < actual_dim; d++)
-								{
-									double val = 0;
+								double val = 0;
 
-									// j = j(x, grad u)
-									if (j.depend_on_gradu())
-									{
-										for (int q = 0; q < weights.size(); ++q)
-											val += dot(dj_dgradu.block(q, d * dim, 1, dim), v.grad_t_m.row(q));
-									}
-									// j = j(x, grad u)
-									if (j.depend_on_gradu_local())
-									{
-										for (int q = 0; q < weights.size(); ++q)
-											val += dot(dj_dgradu_local.block(q, d * dim, 1, dim), v.grad.row(q));
-									}
-									// j = j(x, u)
-									if (j.depend_on_u())
-									{
-										for (int q = 0; q < weights.size(); ++q)
-											val += dj_du(q, d) * v.val(q);
-									}
-									local_storage.vec(v.global[0].index * actual_dim + d) += val;
+								// j = j(x, grad u)
+								if (j.depend_on_gradu())
+								{
+									for (int q = 0; q < weights.size(); ++q)
+										val += dot(dj_dgradu.block(q, d * dim, 1, dim), v.grad_t_m.row(q));
 								}
+								// j = j(x, grad u)
+								if (j.depend_on_gradu_local())
+								{
+									for (int q = 0; q < weights.size(); ++q)
+										val += dot(dj_dgradu_local.block(q, d * dim, 1, dim), v.grad.row(q));
+								}
+								// j = j(x, u)
+								if (j.depend_on_u())
+								{
+									for (int q = 0; q < weights.size(); ++q)
+										val += dj_du(q, d) * v.val(q);
+								}
+								local_storage.vec(v.global[0].index * actual_dim + d) += val;
 							}
 						}
 					}

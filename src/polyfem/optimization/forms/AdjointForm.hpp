@@ -6,6 +6,7 @@
 #include <polyfem/optimization/DiffCache.hpp>
 #include <polyfem/optimization/var2sims/VariableToSimulationGroup.hpp>
 
+#include <functional>
 #include <memory>
 #include <utility>
 #include <set>
@@ -41,6 +42,12 @@ namespace polyfem::solver
 	protected:
 		virtual void first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const final override;
 		virtual void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const final override;
+
+		/// @brief Vertices of the mesh at x, if they depend on x; X otherwise.
+		Eigen::VectorXd updated_vertices(const varform::DifferentiableVarForm &varform, const Eigen::VectorXd &x, const Eigen::VectorXd &X) const;
+		/// @brief Gradient with respect to x of a function of the vertices, given its gradient with respect to the vertices.
+		/// @param grad only evaluated if the vertices depend on x
+		Eigen::VectorXd apply_shape_jacobian(const varform::DifferentiableVarForm &varform, const Eigen::VectorXd &x, const std::function<Eigen::VectorXd()> &grad) const;
 
 		const VariableToSimulationGroup variable_to_simulations_;
 

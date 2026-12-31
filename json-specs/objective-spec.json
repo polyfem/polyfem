@@ -4,6 +4,7 @@
         "type": "string",
         "options": [
             "transient_integral",
+            "proxy_transient_integral",
             "power",
             "divide",
             "plus-const",
@@ -17,7 +18,6 @@
             "position",
             "acceleration",
             "kinetic",
-            "disp_grad",
             "homo_disp_grad",
             "stress",
             "stress_norm",
@@ -27,12 +27,9 @@
             "log_contact_force_norm",
             "max_stress",
             "compliance",
-            "weighted_solution",
-            "strain_norm",
             "boundary_smoothing",
             "collision_barrier",
             "deformed_collision_barrier",
-            "control_smoothing",
             "elastic_material_smoothing",
             "volume",
             "soft_constraint",
@@ -46,25 +43,25 @@
             "min_jacobian",
             "min-dist-target"
         ],
-        "doc": "TODO"
+        "doc": "Type of the objective."
     },
     {
         "pointer": "/print_energy",
         "type": "string",
         "default": "",
-        "doc": "TODO"
+        "doc": "If not empty, the value of this objective is written to the log under this name."
     },
     {
         "pointer": "/power",
         "type": "float",
         "default": 2,
-        "doc": "TODO"
+        "doc": "Exponent of the objective: p in f^p for `power`, in the Lp norm for `stress_norm`, in the penalty of `soft_constraint` and of the scale invariant `boundary_smoothing`."
     },
     {
         "pointer": "/scale_invariant",
         "type": "bool",
         "default": true,
-        "doc": "TODO"
+        "doc": "Whether the smoothing of a node is measured relative to the size of its adjacent edges."
     },
     {
         "pointer": "/",
@@ -78,7 +75,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Quotient of two objectives."
     },
     {
         "pointer": "/",
@@ -93,7 +90,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Objective plus the constant `value`."
     },
     {
         "pointer": "/",
@@ -108,7 +105,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Objective raised to `power`."
     },
     {
         "pointer": "/",
@@ -129,7 +126,7 @@
             "print_energy",
             "surface_selection"
         ],
-        "doc": "TODO"
+        "doc": "Integral over the surface of the squared distance to a B-spline curve (2D) or surface (3D)."
     },
     {
         "pointer": "/",
@@ -146,7 +143,7 @@
             "print_energy",
             "surface_selection"
         ],
-        "doc": "TODO"
+        "doc": "Integral over the surface of the squared distance to a surface mesh (3D)."
     },
     {
         "pointer": "/",
@@ -162,16 +159,18 @@
             "print_energy",
             "tolerance"
         ],
-        "doc": "TODO"
+        "doc": "Sum of the squared distances of nodes to given positions."
     },
     {
         "pointer": "/target_data_path",
-        "type": "file"
+        "type": "file",
+        "doc": "File with one row per node: the rest position followed by the target deformed position."
     },
     {
         "pointer": "/tolerance",
         "type": "float",
-        "default": 1e-7
+        "default": 1e-7,
+        "doc": "Maximal distance between a rest position in `target_data_path` and the matching node."
     },
     {
         "pointer": "/",
@@ -188,7 +187,7 @@
             "target_function_gradient",
             "surface_selection"
         ],
-        "doc": "TODO"
+        "doc": "Integral over the surface of a function of the deformed position."
     },
     {
         "pointer": "/",
@@ -205,7 +204,7 @@
             "reference_cached_body_ids",
             "target_state"
         ],
-        "doc": "TODO"
+        "doc": "Integral over the surface of the squared distance to the solution of another state on the same mesh."
     },
     {
         "pointer": "/",
@@ -222,7 +221,7 @@
             "active_dimension",
             "surface_selection"
         ],
-        "doc": "TODO"
+        "doc": "Integral over the surface of the squared difference between the displacement and a constant."
     },
     {
         "pointer": "/",
@@ -238,7 +237,7 @@
             "volume_selection",
             "target_state"
         ],
-        "doc": "TODO"
+        "doc": "Squared distance between the integrals of the deformed position over the volumes of two states."
     },
     {
         "pointer": "/",
@@ -255,227 +254,241 @@
             "target",
             "steps"
         ],
-        "doc": "TODO"
+        "doc": "Smooth minimum over the time steps `steps` of the squared distance between the barycenter of the volume and `target`."
     },
     {
         "pointer": "/value",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Constant added to the objective."
     },
     {
         "pointer": "/volume_selection",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Ids of the volumes on which the objective is evaluated, all if empty. A single id is the same as a list with one entry."
     },
     {
         "pointer": "/volume_selection",
-        "type": "file",
-        "doc": "TODO"
+        "type": "int",
+        "doc": "Ids of the volumes on which the objective is evaluated, all if empty. A single id is the same as a list with one entry."
     },
     {
         "pointer": "/volume_selection/*",
         "type": "int",
-        "doc": "TODO"
+        "doc": "Volume id."
     },
     {
         "pointer": "/surface_selection",
         "type": "int",
-        "doc": "TODO"
+        "doc": "Ids of the surfaces on which the objective is evaluated, all if empty. A single id is the same as a list with one entry."
     },
     {
         "pointer": "/surface_selection",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Ids of the surfaces on which the objective is evaluated, all if empty. A single id is the same as a list with one entry."
     },
     {
         "pointer": "/surface_selection/*",
         "type": "int",
-        "doc": "TODO"
+        "doc": "Surface id."
     },
     {
         "pointer": "/reference_cached_body_ids",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Ids of the volumes whose elements are matched one by one with those of the target state, all if empty."
     },
     {
         "pointer": "/reference_cached_body_ids/*",
         "type": "int",
-        "doc": "TODO"
+        "doc": "Volume id."
     },
     {
         "pointer": "/target_state",
         "type": "int",
         "default": -1,
-        "doc": "TODO"
+        "doc": "Index of the state whose solution is the target. It has to be given for `target` and `center-target`."
     },
     {
         "pointer": "/weight",
         "type": "float",
         "default": 1,
-        "doc": "TODO"
+        "doc": "Weight of the objective in the sum."
     },
     {
         "pointer": "/integral_type",
         "type": "string",
         "default": "uniform",
         "options": [
-            "simpson",
             "uniform",
+            "trapezoidal",
+            "simpson",
             "final",
             "steps"
         ],
-        "doc": "TODO"
+        "doc": "Quadrature in time: `uniform` weights every step but the first by dt, `trapezoidal` and `simpson` are the composite rules (Simpson's needs an even number of steps), `final` takes only the last step, `steps` the average over the given steps."
     },
     {
         "pointer": "/steps",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Time steps used by the integral type `steps` and by `min-dist-target`."
+    },
+    {
+        "pointer": "/steps/*",
+        "type": "int",
+        "doc": "Time step."
     },
     {
         "pointer": "/target_function",
         "type": "string",
         "default": "0",
-        "doc": "TODO"
+        "doc": "Expression of the deformed position (x, y, z) that is integrated over the selected surfaces."
     },
     {
         "pointer": "/target_function_gradient",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Derivatives of `target_function` with respect to x, y and z."
     },
     {
         "pointer": "/target_function_gradient/*",
         "type": "string",
-        "doc": "TODO"
+        "doc": "Expression of one derivative."
     },
     {
         "pointer": "/target_displacement",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Target displacement, one entry per dimension."
     },
     {
         "pointer": "/target_displacement/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Component of the target displacement."
     },
     {
         "pointer": "/target",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Target position of the barycenter."
     },
     {
         "pointer": "/target/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Component of the target position."
     },
     {
         "pointer": "/active_dimension",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Which dimensions of the displacement are compared with the target, all if empty."
     },
     {
         "pointer": "/active_dimension/*",
         "type": "bool",
-        "doc": "TODO"
+        "doc": "Whether this dimension is compared."
     },
     {
         "pointer": "/control_points",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Control points of the target B-spline curve (2D)."
     },
     {
         "pointer": "/control_points/*",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Control point."
     },
     {
         "pointer": "/control_points/*/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Coordinate."
     },
     {
         "pointer": "/knots",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Knots of the target B-spline curve (2D)."
     },
     {
         "pointer": "/knots/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Knot."
     },
     {
         "pointer": "/control_points_grid",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Control points of the target B-spline surface (3D), row by row."
     },
     {
         "pointer": "/control_points_grid/*",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Control point."
     },
     {
         "pointer": "/control_points_grid/*/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Coordinate."
     },
     {
         "pointer": "/knots_u",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Knots of the target B-spline surface in the first direction (3D)."
     },
     {
         "pointer": "/knots_u/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Knot."
     },
     {
         "pointer": "/knots_v",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Knots of the target B-spline surface in the second direction (3D)."
     },
     {
         "pointer": "/knots_v/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Knot."
     },
     {
-        "pointer": "delta",
-        "type": "int",
-        "doc": "TODO"
+        "pointer": "/delta",
+        "type": "float",
+        "doc": "Spacing of the grid on which the distance to the target is interpolated."
     },
     {
-        "pointer": "mesh_path",
+        "pointer": "/mesh_path",
         "type": "string",
-        "doc": "TODO"
+        "doc": "File with the target surface mesh."
     },
     {
         "pointer": "/state",
         "type": "int",
-        "doc": "TODO"
+        "doc": "Index of the state on which the objective is evaluated."
     },
     {
-        "pointer": "/matching",
-        "type": "string",
-        "options": [
-            "exact",
-            "marker-data",
-            "exact-marker"
-        ],
-        "doc": "TODO"
+        "pointer": "/dim",
+        "type": "int",
+        "min": 0,
+        "max": 2,
+        "doc": "Component of the position or acceleration."
+    },
+    {
+        "pointer": "/parametrization",
+        "type": "list",
+        "doc": "Functions that are applied to the optimization variables in the given order."
+    },
+    {
+        "pointer": "/parametrization/*",
+        "type": "include",
+        "spec_file": "parametrization-spec.json",
+        "doc": "A function that is applied to the optimization variables."
     },
     {
         "pointer": "/",
@@ -491,7 +504,7 @@
             "print_energy",
             "volume_selection"
         ],
-        "doc": "TODO"
+        "doc": "Integral over the volume of the component `dim` of the deformed position."
     },
     {
         "pointer": "/",
@@ -503,10 +516,9 @@
         ],
         "optional": [
             "weight",
-            "print_energy",
-            "power"
+            "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Product of the entries of the parametrized optimization variables."
     },
     {
         "pointer": "/",
@@ -522,7 +534,7 @@
             "print_energy",
             "power"
         ],
-        "doc": "TODO"
+        "doc": "Penalty for the values of the objective outside of `soft_bound`."
     },
     {
         "pointer": "/",
@@ -536,22 +548,22 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Logarithm of the objective."
     },
     {
         "pointer": "/objective",
         "type": "object",
-        "doc": "TODO"
+        "doc": "Objective, or list of objectives, that this one is a function of."
     },
     {
         "pointer": "/objective",
         "type": "list",
-        "doc": "TODO"
+        "doc": "Objective, or list of objectives, that this one is a function of."
     },
     {
         "pointer": "/objective/*",
         "type": "object",
-        "doc": "TODO"
+        "doc": "Objective."
     },
     {
         "pointer": "/",
@@ -568,12 +580,28 @@
             "integral_type",
             "steps"
         ],
-        "doc": "TODO"
+        "doc": "Integral over time of a static objective."
+    },
+    {
+        "pointer": "/",
+        "type": "object",
+        "type_name": "proxy_transient_integral",
+        "required": [
+            "type",
+            "static_objective",
+            "state"
+        ],
+        "optional": [
+            "steps",
+            "weight",
+            "print_energy"
+        ],
+        "doc": "Harmonic sum 1 / (1 / J_1 + 1 / J_2 + ...) of the values of a static objective at the given time steps, a smooth replacement of their minimum."
     },
     {
         "pointer": "/static_objective",
         "type": "object",
-        "doc": "TODO"
+        "doc": "Objective that is evaluated at the time steps."
     },
     {
         "pointer": "/",
@@ -589,7 +617,7 @@
             "print_energy",
             "volume_selection"
         ],
-        "doc": "TODO"
+        "doc": "Integral over the volume of the component `dim` of the acceleration. Only its value is implemented, not its derivative."
     },
     {
         "pointer": "/",
@@ -604,23 +632,7 @@
             "print_energy",
             "volume_selection"
         ],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/",
-        "type": "object",
-        "type_name": "disp_grad",
-        "required": [
-            "state",
-            "type"
-        ],
-        "optional": [
-            "volume_selection",
-            "weight",
-            "print_energy",
-            "dimensions"
-        ],
-        "doc": "One entry of displacement gradient matrix"
+        "doc": "Kinetic energy of the volume. Only its value is implemented, not its derivative."
     },
     {
         "pointer": "/",
@@ -656,7 +668,15 @@
     {
         "pointer": "/dimensions",
         "default": [],
-        "type": "list"
+        "type": "list",
+        "doc": "Row and column of the entry of the matrix for `stress` and `homo_disp_grad`; dimensions that are smoothed, all if empty, for `boundary_smoothing`."
+    },
+    {
+        "pointer": "/dimensions/*",
+        "type": "int",
+        "min": 0,
+        "max": 2,
+        "doc": "Dimension."
     },
     {
         "pointer": "/",
@@ -699,7 +719,6 @@
         ],
         "optional": [
             "volume_selection",
-            "power",
             "weight",
             "print_energy"
         ],
@@ -719,7 +738,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "Lp Norm of elastic stress over the volume selection"
+        "doc": "Contact force on the selected surfaces, with a quadratic potential of support `dhat`"
     },
     {
         "pointer": "/",
@@ -735,15 +754,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "Lp Norm of elastic stress over the volume selection"
-    },
-    {
-        "pointer": "/force_matching_function",
-        "type": "list"
-    },
-    {
-        "pointer": "/force_matching_function/*",
-        "type": "string"
+        "doc": "Contact force on the selected surfaces, with a logarithmic barrier of support `dhat`"
     },
     {
         "pointer": "/",
@@ -773,49 +784,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/",
-        "type": "object",
-        "type_name": "strain_norm",
-        "required": [
-            "state",
-            "type"
-        ],
-        "optional": [
-            "volume_selection",
-            "weight",
-            "print_energy"
-        ],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/bounds",
-        "type": "list",
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/bounds/*",
-        "type": "object",
-        "required": [
-            "min",
-            "max",
-            "type",
-            "dhat",
-            "kappa"
-        ],
-        "doc": "Barrier function parameters for material bounds."
-    },
-    {
-        "pointer": "/bounds/*/type",
-        "type": "string",
-        "options": [
-            "E",
-            "nu",
-            "lambda",
-            "mu"
-        ]
+        "doc": "Integral over the volume of the product of stress and strain."
     },
     {
         "pointer": "/",
@@ -833,7 +802,7 @@
             "surface_selection",
             "dimensions"
         ],
-        "doc": "TODO"
+        "doc": "Penalty on the distance between the boundary nodes and the average of their neighbors."
     },
     {
         "pointer": "/",
@@ -853,20 +822,6 @@
     {
         "pointer": "/",
         "type": "object",
-        "type_name": "control_smoothing",
-        "required": [
-            "state",
-            "type"
-        ],
-        "optional": [
-            "weight",
-            "print_energy"
-        ],
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/",
-        "type": "object",
         "type_name": "collision_barrier",
         "required": [
             "state",
@@ -877,7 +832,7 @@
             "print_energy",
             "dhat"
         ],
-        "doc": "TODO"
+        "doc": "Barrier against collisions of the boundary of the rest shape."
     },
     {
         "pointer": "/",
@@ -892,7 +847,7 @@
             "print_energy",
             "dhat"
         ],
-        "doc": "TODO"
+        "doc": "Barrier against collisions of the boundary of the deformed shape, static problems only."
     },
     {
         "pointer": "/",
@@ -908,7 +863,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Barrier on the distance between the selected surfaces of the rest shape."
     },
     {
         "pointer": "/",
@@ -925,7 +880,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Logarithmic barrier on the distance between the selected surfaces of the rest shape, with minimal distance `dmin`."
     },
     {
         "pointer": "/dhat",
@@ -942,26 +897,12 @@
         "pointer": "/boundary_ids",
         "type": "list",
         "default": [],
-        "doc": "TODO"
+        "doc": "Ids of the surfaces whose distance is measured, all if empty."
     },
     {
         "pointer": "/boundary_ids/*",
         "type": "int",
-        "doc": "TODO"
-    },
-    {
-        "pointer": "/",
-        "type": "object",
-        "type_name": "weighted_solution",
-        "required": [
-            "type",
-            "state"
-        ],
-        "optional": [
-            "weight",
-            "print_energy"
-        ],
-        "doc": "TODO"
+        "doc": "Surface id."
     },
     {
         "pointer": "/",
@@ -976,17 +917,19 @@
             "print_energy",
             "volume_selection"
         ],
-        "doc": "TODO"
+        "doc": "Volume (area in 2D) of the selected volumes."
     },
     {
         "pointer": "/soft_bound",
         "type": "list",
-        "doc": "TODO"
+        "min": 2,
+        "max": 2,
+        "doc": "Lower and upper bound of the objective."
     },
     {
         "pointer": "/soft_bound/*",
         "type": "float",
-        "doc": "TODO"
+        "doc": "Bound."
     },
     {
         "pointer": "/",
@@ -1001,7 +944,7 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Distortion of the elements of the rest shape with respect to the initial mesh."
     },
     {
         "pointer": "/",
@@ -1015,7 +958,8 @@
             "surface_selection",
             "weight",
             "print_energy"
-        ]
+        ],
+        "doc": "Half of the squared norm of the contact forces of a simulation with GCP contact, without the barrier stiffness. With a non-empty surface_selection, only the contacts between different selected surfaces, and between them and obstacles, are counted."
     },
     {
         "pointer": "/",
@@ -1044,6 +988,6 @@
             "weight",
             "print_energy"
         ],
-        "doc": "TODO"
+        "doc": "Smallest Jacobian of the elements of the rest shape. Only its value is implemented, not its derivative."
     }
 ]

@@ -18,8 +18,9 @@ namespace polyfem::solver
 		Eigen::MatrixXd adjoint_zeroed = adjoint;
 		adjoint_zeroed(form.dirichlet_nodes_, Eigen::all).setZero();
 
+		// Fixed nodes have no force, but their position changes the force of the other nodes.
 		StiffnessMatrix hessian;
-		form.pressure_assembler_.compute_force_jacobian(x, form.local_pressure_boundary_, form.dirichlet_nodes_, form.n_boundary_samples_, t, n_verts, hessian);
+		form.pressure_assembler_.compute_force_jacobian(x, form.local_pressure_boundary_, /*dirichlet_nodes=*/{}, form.n_boundary_samples_, t, n_verts, hessian);
 
 		term = -hessian.transpose() * adjoint_zeroed;
 	}

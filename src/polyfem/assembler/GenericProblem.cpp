@@ -1559,7 +1559,22 @@ namespace polyfem
 			}
 		}
 
-		void GenericTensorProblem::update_pressure_boundary(const int id, const int time_step, const double val)
+		namespace
+		{
+			/// Store a constant value once per time step, such that each time step can be changed.
+			void expand_over_time_steps(const int id, const std::vector<double> &times, utils::ExpressionValue &value)
+			{
+				if (value.is_mat())
+					return;
+				if (!value.is_constant())
+					log_and_throw_error("The value of boundary {} must be a constant or a list with one number per time step to be changed in each time step.", id);
+				const double constant = value(0, 0);
+				value.init(Eigen::MatrixXd(Eigen::MatrixXd::Constant(times.size(), 1, constant)));
+				value.set_t(times);
+			}
+		} // namespace
+
+		void GenericTensorProblem::update_pressure_boundary(const int id, const int time_step, const double val, const std::vector<double> &times)
 		{
 			int index = -1;
 			for (int i = 0; i < pressure_boundary_ids_.size(); ++i)
@@ -1575,6 +1590,8 @@ namespace polyfem
 				log_and_throw_error("Invalid boundary id {} for pressure update.", id);
 			}
 
+			if (!times.empty())
+				expand_over_time_steps(id, times, pressures_[index].value);
 			if (pressures_[index].value.is_mat())
 			{
 				Eigen::MatrixXd curr_val = pressures_[index].value.get_mat();
@@ -1590,7 +1607,7 @@ namespace polyfem
 			}
 		}
 
-		void GenericTensorProblem::update_dirichlet_boundary(const int id, const int time_step, const Eigen::VectorXd &val)
+		void GenericTensorProblem::update_dirichlet_boundary(const int id, const int time_step, const Eigen::VectorXd &val, const std::vector<double> &times)
 		{
 			int index = -1;
 			for (int i = 0; i < boundary_ids_.size(); ++i)
@@ -1608,6 +1625,8 @@ namespace polyfem
 
 			for (int i = 0; i < val.size(); ++i)
 			{
+				if (!times.empty())
+					expand_over_time_steps(id, times, displacements_[index].value[i]);
 				if (displacements_[index].value[i].is_mat())
 				{
 					Eigen::MatrixXd curr_val = displacements_[index].value[i].get_mat();

@@ -70,6 +70,9 @@ namespace polyfem::solver
 			const double t,
 			StiffnessMatrix &hessian) const;
 
+		/// @brief Displacement that the normals of the current load are evaluated at
+		const Eigen::MatrixXd &x_prev() const { return x_prev_; }
+
 	private:
 		double t_;       ///< Current time
 		const int ndof_; ///< Number of degrees of freedom

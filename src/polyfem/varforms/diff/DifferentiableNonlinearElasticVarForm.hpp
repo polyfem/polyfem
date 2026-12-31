@@ -48,6 +48,9 @@ namespace polyfem::varform
 		/// that convert graph based representation to periodic mesh. Thus requiring an API to update mesh.
 		void replace_mesh(const std::string &path) override;
 
+		/// The friction form is kept from now on also for a coefficient of 0, because its derivative is needed.
+		void set_friction_coefficient(double coefficient) override;
+
 	protected:
 		mesh::Mesh &mutable_mesh() override;
 		void invalidate_after_geometry_update() override;
@@ -59,6 +62,7 @@ namespace polyfem::varform
 
 	private:
 		bool differentiable_mode_ = false;
+		bool is_friction_variable_ = false;
 	};
 
 	class DifferentiableNonlinearElasticStaticVarForm final : public DifferentiableNonlinearElasticVarForm

@@ -201,7 +201,9 @@ namespace polyfem::solver
 		const mesh::Mesh *periodic_mesh,
 		const std::vector<mesh::LocalBoundary> *periodic_local_boundary,
 		const json &periodic_conditions,
-		const int fe_space_id)
+		const int fe_space_id,
+
+		const bool always_create_friction_form)
 	{
 		const bool is_time_dependent = time_integrator != nullptr;
 		assert(!is_time_dependent || time_integrator != nullptr);
@@ -572,7 +574,7 @@ namespace polyfem::solver
 				forms.push_back(contact_form);
 			}
 
-			if (friction_coefficient != 0)
+			if (friction_coefficient != 0 || always_create_friction_form)
 			{
 				friction_form = std::make_shared<FrictionForm>(
 					collision_mesh, time_integrator, epsv, friction_coefficient,

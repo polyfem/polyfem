@@ -2,14 +2,30 @@
 
 #include <polyfem/varforms/diff/DifferentiableVarForm.hpp>
 #include <polyfem/optimization/DiffCache.hpp>
+#include <polyfem/utils/Logger.hpp>
 
 #include <Eigen/Core>
 
-#include <cassert>
 #include <vector>
 
 namespace polyfem::solver
 {
+	TransientForm::TransientForm(const VariableToSimulationGroup &variable_to_simulations, const int time_steps, const double dt, const std::string &transient_integral_type, const std::vector<int> &steps, const std::shared_ptr<StaticForm> &obj)
+		: AdjointForm(variable_to_simulations), time_steps_(time_steps), dt_(dt), steps_(steps), obj_(obj), transient_integral_type_(transient_integral_type)
+	{
+		if (transient_integral_type_ == "simpson" && time_steps_ % 2 != 0)
+			log_and_throw_adjoint_error("The integral type \"simpson\" needs an even number of time steps, but there are {}; use \"trapezoidal\" instead.", time_steps_);
+
+		if (transient_integral_type_ == "steps")
+		{
+			if (steps_.empty())
+				log_and_throw_adjoint_error("The integral type \"steps\" needs a non-empty list \"steps\".");
+			for (const int step : steps_)
+				if (step < 0 || step > time_steps_)
+					log_and_throw_adjoint_error("Step {} in \"steps\" is not in the simulation, which has the steps 0 to {}.", step, time_steps_);
+		}
+	}
+
 	std::vector<double> TransientForm::get_transient_quadrature_weights() const
 	{
 		std::vector<double> weights;
@@ -32,7 +48,7 @@ namespace polyfem::solver
 				if (i % 2)
 					weights[i] = dt_ * 4. / 3.;
 				else
-					weights[i] = dt_ * 2. / 4.;
+					weights[i] = dt_ * 2. / 3.;
 			}
 		}
 		else if (transient_integral_type_ == "final")
@@ -44,13 +60,10 @@ namespace polyfem::solver
 		{
 			weights.assign(time_steps_ + 1, 0);
 			for (const int step : steps_)
-			{
-				assert(step > 0 && step < weights.size());
 				weights[step] += 1. / steps_.size();
-			}
 		}
 		else
-			assert(false);
+			log_and_throw_adjoint_error("Unknown integral type \"{}\".", transient_integral_type_);
 
 		return weights;
 	}
@@ -160,7 +173,7 @@ namespace polyfem::solver
 			vals(j++) = obj_->value_unweighted_step(i, x);
 		}
 
-		return eval(vals);
+		return eval(vals) * obj_->weight();
 	}
 	Eigen::MatrixXd ProxyTransientForm::compute_adjoint_rhs(const Eigen::VectorXd &x, const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache) const
 	{
@@ -181,7 +194,7 @@ namespace polyfem::solver
 		j = 0;
 		for (int i : steps_)
 		{
-			out.col(i) = terms.col(j) * (g(j) * weight());
+			out.col(i) += terms.col(j) * (g(j) * weight());
 			j++;
 		}
 

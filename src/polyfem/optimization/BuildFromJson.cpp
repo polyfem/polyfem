@@ -51,6 +51,7 @@
 #include <cassert>
 #include <cstddef>
 #include <fstream>
+#include <numeric>
 #include <set>
 #include <utility>
 #include <vector>
@@ -104,6 +105,30 @@ namespace polyfem::from_json
 			}
 		}
 
+		/// Two shape variables must not move the same vertex: the forward solve uses the position of the last one,
+		/// but both would get the derivative.
+		void check_overlapping_shapes(
+			const solver::VariableToSimulationGroup &v2s_group,
+			const std::vector<std::shared_ptr<varform::DifferentiableVarForm>> &varforms)
+		{
+			for (int i = 0; i < varforms.size(); ++i)
+			{
+				std::set<std::pair<int, int>> coordinates;
+				for (const auto &v2s : v2s_group.data)
+				{
+					const auto *shape = dynamic_cast<const solver::ShapeVariableToSimulation *>(v2s.get());
+					if (!shape || !shape->affects_varform(*varforms[i]))
+						continue;
+					for (const int vertex : shape->active_geometry_nodes())
+						for (const int d : shape->active_dimensions())
+							if (!coordinates.emplace(vertex, d).second)
+								log_and_throw_adjoint_error(
+									"Two shape variables move vertex {} of state {} in dimension {}. Select each vertex in only one variable.",
+									vertex, i, d);
+				}
+			}
+		}
+
 	} // namespace
 
 	std::shared_ptr<varform::DifferentiableVarForm> build_differentiable_varform(
@@ -130,12 +155,31 @@ namespace polyfem::from_json
 			std::move(state), differentiable_varform.get());
 	}
 
+	namespace
+	{
+		/// @brief Throw if a state index given in the input does not exist.
+		void check_state_index(const json &args, const std::string &key, const size_t n_states)
+		{
+			if (!args.contains(key))
+				return;
+			for (const int state : utils::json_as_array<int>(args[key]))
+			{
+				if (state < 0 || state >= n_states)
+					log_and_throw_adjoint_error(
+						"\"{}\" of \"{}\" must be the index of a state, but it is {} and there are {} state(s).",
+						key, args["type"].get<std::string>(), state, n_states);
+			}
+		}
+	} // namespace
+
 	std::shared_ptr<solver::Parametrization> build_parametrization(
 		const json &args,
 		const std::vector<std::shared_ptr<varform::DifferentiableVarForm>> &varforms,
 		const std::vector<int> &variable_sizes)
 	{
 		using namespace polyfem::solver;
+
+		check_state_index(args, "state", varforms.size());
 
 		std::shared_ptr<Parametrization> map;
 		const std::string type = args["type"];
@@ -158,11 +202,18 @@ namespace polyfem::from_json
 		{
 			if (args["from"] != -1 || args["to"] != -1)
 			{
-				map = std::make_shared<SliceMap>(args["from"], args["to"], args["last"]);
+				int last = args["last"];
+				if (last == -1 && !variable_sizes.empty())
+					last = std::accumulate(variable_sizes.begin(), variable_sizes.end(), 0);
+				map = std::make_shared<SliceMap>(args["from"], args["to"], last);
 			}
 			else if (args["parameter_index"] != -1)
 			{
 				int idx = args["parameter_index"].get<int>();
+				if (idx < 0 || idx >= variable_sizes.size())
+					log_and_throw_adjoint_error(
+						"\"parameter_index\" of \"slice\" is {}, but only {} block(s) of parameters are known here. Use \"from\" and \"to\" inside of objectives.",
+						idx, variable_sizes.size());
 				int from, to, last;
 				int cumulative = 0;
 				for (int i = 0; i < variable_sizes.size(); ++i)
@@ -234,6 +285,8 @@ namespace polyfem::from_json
 	{
 		using namespace polyfem::solver;
 
+		check_state_index(args, "state", varforms.size());
+
 		// Collect relevant varforms from the state-index JSON field.
 		std::vector<std::shared_ptr<varform::DifferentiableVarForm>> relevant_varforms;
 		std::vector<std::shared_ptr<DiffCache>> rel_diff_caches;
@@ -259,6 +312,10 @@ namespace polyfem::from_json
 		std::vector<std::shared_ptr<Parametrization>> map_list;
 		for (const auto &arg : args["composition"])
 		{
+			if (arg["type"] == "per-body-to-per-node" && (args["type"] == "shape" || args["type"] == "periodic-shape"))
+				log_and_throw_adjoint_error(
+					"The composition \"per-body-to-per-node\" cannot be used in a variable of type \"{}\": it gives the same position to all nodes of a body.",
+					args["type"].get<std::string>());
 			map_list.push_back(build_parametrization(arg, varforms, variable_sizes));
 		}
 		CompositeParametrization compo{std::move(map_list)};
@@ -378,6 +435,7 @@ namespace polyfem::from_json
 			v2s_group.data.push_back(
 				build_variable_to_simulation(arg, varforms, diff_caches, variable_sizes, resources));
 		}
+		check_overlapping_shapes(v2s_group, varforms);
 		return v2s_group;
 	}
 
@@ -404,6 +462,8 @@ namespace polyfem::from_json
 		else
 		{
 			const std::string type = args["type"];
+			check_state_index(args, "state", varforms.size());
+			check_state_index(args, "target_state", varforms.size());
 			if (type == "transient_integral")
 			{
 				std::shared_ptr<StaticForm> static_obj =
@@ -426,14 +486,10 @@ namespace polyfem::from_json
 				{
 					log_and_throw_adjoint_error("Transient integral objective must have a static objective!");
 				}
-				if (args["steps"].size() == 0)
-				{
-					log_and_throw_adjoint_error("ProxyTransientForm requires non-empty \"steps\"!");
-				}
 				const auto &varform = varforms[args["state"]];
 				obj = std::make_shared<ProxyTransientForm>(
 					var2sim, varform->get_args()["time"]["time_steps"], varform->get_args()["time"]["dt"],
-					args["integral_type"], args["steps"].get<std::vector<int>>(),
+					args["steps"].get<std::vector<int>>(),
 					static_obj);
 			}
 			else if (type == "power")
@@ -444,6 +500,8 @@ namespace polyfem::from_json
 			}
 			else if (type == "divide")
 			{
+				if (!args["objective"].is_array() || args["objective"].size() != 2)
+					log_and_throw_adjoint_error("The objective \"divide\" needs a list of two objectives.");
 				std::shared_ptr<AdjointForm> obj1 =
 					build_form(args["objective"][0], var2sim, varforms, diff_caches, resources);
 				std::shared_ptr<AdjointForm> obj2 =
@@ -473,8 +531,8 @@ namespace polyfem::from_json
 			}
 			else if (type == "kinetic")
 			{
-				obj = std::make_shared<AccelerationForm>(var2sim,
-														 varforms[args["state"]], diff_caches[args["state"]], args);
+				obj = std::make_shared<KineticForm>(var2sim,
+													varforms[args["state"]], diff_caches[args["state"]], args);
 			}
 			else if (type == "target")
 			{
@@ -642,7 +700,6 @@ namespace polyfem::from_json
 			// so existing objective JSONs keep working.
 			else if (type == "gcp_force_norm" || type == "smooth_contact_force_norm")
 			{
-				// assert(varforms[args["state"]]->args["contact"]["use_gcp_formulation"]);
 				obj = std::make_shared<GCPContactForceForm>(var2sim, varforms[args["state"]], diff_caches[args["state"]], args);
 			}
 			else if (type == "volume")
@@ -662,25 +719,15 @@ namespace polyfem::from_json
 			else if (type == "AMIPS")
 			{
 				obj = std::make_shared<AMIPSForm>(
-					var2sim, varforms[args["state"]], resources.at(args["state"].get<int>()).get());
+					var2sim, varforms[args["state"]], resources.at(args["state"].get<int>()).get(),
+					args["volume_selection"].get<std::vector<int>>());
 			}
 			else if (type == "boundary_smoothing")
 			{
-				if (args["surface_selection"].is_array())
-				{
-					obj = std::make_shared<BoundarySmoothingForm>(
-						var2sim, varforms[args["state"]], args["scale_invariant"],
-						args["power"], args["surface_selection"].get<std::vector<int>>(),
-						args["dimensions"].get<std::vector<int>>());
-				}
-				else
-				{
-					obj = std::make_shared<BoundarySmoothingForm>(
-						var2sim, varforms[args["state"]], args["scale_invariant"],
-						args["power"],
-						std::vector<int>{args["surface_selection"].get<int>()},
-						args["dimensions"].get<std::vector<int>>());
-				}
+				obj = std::make_shared<BoundarySmoothingForm>(
+					var2sim, varforms[args["state"]], args["scale_invariant"],
+					args["power"], args["surface_selection"].get<std::vector<int>>(),
+					args["dimensions"].get<std::vector<int>>());
 			}
 			else if (type == "elastic_material_smoothing")
 			{
