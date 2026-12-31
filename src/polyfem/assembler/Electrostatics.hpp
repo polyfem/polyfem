@@ -17,6 +17,7 @@ namespace polyfem
 			using LinearAssembler::assemble;
 
 			std::string name() const override { return "Electrostatics"; }
+			bool is_time_dependent() const override { return epsilon_.is_time_dependent(); }
 			std::map<std::string, ParamFunc> parameters() const override;
 
 			// inialize material parameter

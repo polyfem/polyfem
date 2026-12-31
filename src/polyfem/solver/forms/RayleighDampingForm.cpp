@@ -72,8 +72,8 @@ namespace polyfem::solver
 	void RayleighDampingForm::update_lagging(const Eigen::VectorXd &x, const int iter_num)
 	{
 		form_to_damp_.second_derivative(x, lagged_stiffness_matrix_);
-		// Divide by form_to_damp_.weight() to cancel out the weighting in form_to_damp_.second_derivative
-		lagged_stiffness_matrix_ /= form_to_damp_.weight();
+		// Cancel out the time step scaling in form_to_damp_.second_derivative, but keep factors like the barrier stiffness
+		lagged_stiffness_matrix_ /= form_to_damp_.base_weight();
 	}
 
 	double RayleighDampingForm::stiffness() const
@@ -81,6 +81,6 @@ namespace polyfem::solver
 		if (use_stiffness_as_ratio_)
 			return 0.75 * stiffness_ * std::pow(time_integrator_.dt(), 3);
 		else
-			return stiffness_;
+			return stiffness_ * time_integrator_.acceleration_scaling();
 	}
 } // namespace polyfem::solver

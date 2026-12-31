@@ -1138,10 +1138,6 @@ namespace polyfem::varform
 		assert(nl_problem_);
 		const json nonlinear_params = residual_solver_params(args["solver"]["nonlinear"]);
 		const json al_nonlinear_params = residual_solver_params(args["solver"]["augmented_lagrangian"]["nonlinear"]);
-		std::shared_ptr<polysolve::nonlinear::Solver> nl_solver =
-			polysolve::nonlinear::Solver::create(
-				nonlinear_params, args["solver"]["linear"], units.characteristic_length(), logger());
-
 		solver::ALSolver al_solver(
 			al_forms_, args["solver"]["augmented_lagrangian"]["initial_weight"],
 			args["solver"]["augmented_lagrangian"]["scaling"],
@@ -1162,10 +1158,10 @@ namespace polyfem::varform
 		if (!al_forms_.empty())
 			al_solver.solve_al(
 				*nl_problem_, sol, al_nonlinear_params,
-				args["solver"]["linear"], units.characteristic_length(), nl_solver);
+				args["solver"]["linear"], units.characteristic_length());
 		al_solver.solve_reduced(
 			*nl_problem_, sol, nonlinear_params,
-			args["solver"]["linear"], units.characteristic_length(), nl_solver);
+			args["solver"]["linear"], units.characteristic_length());
 	}
 
 	void NavierStokesVarForm::solve_problem(

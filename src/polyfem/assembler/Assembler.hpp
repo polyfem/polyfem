@@ -213,6 +213,8 @@ namespace polyfem::assembler
 		}
 
 		virtual bool is_linear() const = 0;
+		/// True if a coefficient of a linear assembler can change with time, so that its matrix must be reassembled
+		virtual bool is_time_dependent() const { return false; }
 		virtual bool is_solution_displacement() const { return false; }
 		virtual bool is_fluid() const { return false; }
 		virtual bool is_tensor() const { return false; }

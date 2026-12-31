@@ -88,7 +88,11 @@ namespace polyfem::solver
 
 		/// @brief Update the barrier stiffness based on the current elasticity energy
 		/// @param x Current solution
+		/// @param grad_energy Gradient of the other energies with respect to the displacement of the periodic mesh
 		void update_barrier_stiffness(const Eigen::VectorXd &x, const Eigen::MatrixXd &grad_energy) override;
+
+	protected:
+		Eigen::VectorXd surface_grad_to_dof(const Eigen::VectorXd &grad) const override;
 
 	private:
 		void update_projection() const;

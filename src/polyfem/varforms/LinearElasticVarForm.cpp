@@ -58,14 +58,14 @@ namespace polyfem::varform
 											  solve_data_.elastic_form.get());
 	}
 
-	void LinearElasticVarForm::build_stiffness_mat(StiffnessMatrix &stiffness)
+	void LinearElasticVarForm::build_stiffness_mat(StiffnessMatrix &stiffness, const double t)
 	{
 		igl::Timer timer;
 		timer.start();
 		logger().info("Assembling stiffness mat...");
 		assert(primary_assembler_->is_linear());
 
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, stiffness);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, t, stiffness);
 
 		timer.stop();
 		timings.assembling_stiffness_mat_time = timer.getElapsedTime();
@@ -142,7 +142,6 @@ namespace polyfem::varform
 		if (problem->is_time_dependent())
 		{
 			solve_data_.time_integrator = time_integrator::ImplicitTimeIntegrator::construct_time_integrator(args["time"]["integrator"]);
-			solve_data_.inertia_form = std::make_shared<solver::InertiaForm>(mass_, *solve_data_.time_integrator);
 
 			POLYFEM_SCOPED_TIMER("Initialize time integrator");
 
@@ -163,9 +162,11 @@ namespace polyfem::varform
 			}
 
 			solve_data_.time_integrator->init(solution, velocity, acceleration, dt);
+			integrator_has_solution_ = true;
 			restore_checkpoint_integrator(
 				solve_data_.time_integrator, "/checkpoint/state/primary_integrator", dt,
 				"primary", space_, mesh_->dimension());
+			solve_data_.inertia_form = std::make_shared<solver::InertiaForm>(mass_, *solve_data_.time_integrator);
 
 			solve_data_.elastic_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
 			solve_data_.body_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
@@ -210,11 +211,20 @@ namespace polyfem::varform
 		Eigen::MatrixXd current_rhs = rhs_;
 
 		StiffnessMatrix stiffness;
-		build_stiffness_mat(stiffness);
+		build_stiffness_mat(stiffness, t0 + dt);
 
 		for (int t = 1; t <= time_steps; ++t)
 		{
 			const double time = t0 + t * dt;
+			if (t > 1 && primary_assembler_->is_time_dependent())
+				build_stiffness_mat(stiffness, time);
+
+			integrator_has_solution_ = false;
+			solve_data_.elastic_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
+			solve_data_.body_form->set_weight(solve_data_.time_integrator->acceleration_scaling());
+			solve_data_.elastic_form->update_quantities(time, sol);
+			solve_data_.body_form->update_quantities(time, sol);
+			solve_data_.inertia_form->update_quantities(time, sol);
 
 			rhs_assembler_->assemble(mass_assembler_->density(), current_rhs, time);
 			current_rhs *= -1;
@@ -237,8 +247,10 @@ namespace polyfem::varform
 			if (post_step)
 				post_step(t, sol);
 
-			solve_data_.time_integrator->update_quantities(sol);
+			// The exported forces need the forms and the integrator of this step.
 			save_timestep(time, t, t0, dt, sol);
+			solve_data_.time_integrator->update_quantities(sol);
+			integrator_has_solution_ = true;
 			save_elastic_step_state(t0, dt, t, sol, solve_data_.time_integrator.get());
 
 			logger().info("{}/{}  t={}", t, time_steps, time);

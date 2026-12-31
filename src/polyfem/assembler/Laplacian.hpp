@@ -52,6 +52,7 @@ namespace polyfem
 			Eigen::Matrix<AutodiffScalarGrad, Eigen::Dynamic, 1, 0, 3, 1> kernel(const int dim, const AutodiffGradPt &rvect, const AutodiffScalarGrad &r) const override;
 
 			bool is_linear() const override { return true; }
+			bool is_time_dependent() const override { return !conductivity_param_name_.empty() && conductivity_.is_time_dependent(); }
 
 		private:
 			double conductivity(const RowVectorNd &uv, const RowVectorNd &p, double t, int element_id) const;

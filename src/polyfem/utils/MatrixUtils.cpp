@@ -262,6 +262,18 @@ Eigen::MatrixXi polyfem::utils::map_index_matrix(
 	return out;
 }
 
+void polyfem::utils::prune_numerical_zeros(StiffnessMatrix &matrix)
+{
+	double largest = 0;
+	for (int k = 0; k < matrix.outerSize(); ++k)
+		for (StiffnessMatrix::InnerIterator it(matrix, k); it; ++it)
+			largest = std::max(largest, std::abs(it.value()));
+
+	matrix.prune([tolerance = 1e-16 * largest](const Eigen::Index &, const Eigen::Index &, const double &value) {
+		return std::abs(value) > tolerance;
+	});
+}
+
 void polyfem::utils::scatter_matrix(const int n_dofs,
 									const int dim,
 									const Eigen::MatrixXd &A,

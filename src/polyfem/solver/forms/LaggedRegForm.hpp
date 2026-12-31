@@ -4,6 +4,8 @@
 
 #include <polyfem/utils/Types.hpp>
 
+#include <limits>
+
 namespace polyfem::solver
 {
 	/// @brief Tikonov regularization form between x and x_lagged
@@ -40,6 +42,9 @@ namespace polyfem::solver
 		/// @param x Current solution
 		/// @return True if the lagged fields have been updated
 		void update_lagging(const Eigen::VectorXd &x, const int iter_num) override;
+
+		/// @brief One more than the iterations with regularization, for a last solve without it
+		int max_lagging_iterations() const override { return n_lagging_iters_ == std::numeric_limits<int>::max() ? n_lagging_iters_ : n_lagging_iters_ + 1; }
 
 		/// @brief Does this form require lagging?
 		/// @return True if the form requires lagging

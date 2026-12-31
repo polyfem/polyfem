@@ -236,16 +236,17 @@ namespace polyfem::solver
 			Q2t_ = Q2_.transpose();
 
 			reduced_size_ = Q2_.cols();
-			if (reduced_size_ == 0)
-				return;
 			num_penalty_constraints_ = full_size_ - reduced_size_;
 
-			timer.start();
-			StiffnessMatrix Q2tQ2 = Q2t_ * Q2_;
-			solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
-			solver_->factorize(Q2tQ2);
-			timer.stop();
-			logger().debug("Factorization and computation of Q2tQ2 took: {}", timer.getElapsedTime());
+			if (reduced_size_ > 0)
+			{
+				timer.start();
+				StiffnessMatrix Q2tQ2 = Q2t_ * Q2_;
+				solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
+				solver_->factorize(Q2tQ2);
+				timer.stop();
+				logger().debug("Factorization and computation of Q2tQ2 took: {}", timer.getElapsedTime());
+			}
 
 			std::vector<std::shared_ptr<Form>> tmp;
 			tmp.insert(tmp.end(), penalty_forms_.begin(), penalty_forms_.end());
@@ -405,11 +406,14 @@ namespace polyfem::solver
 		timer.stop();
 		logger().debug("Getting Q2'*Q2, took: {}", timer.getElapsedTime());
 
-		timer.start();
-		solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
-		solver_->factorize(Q2tQ2);
-		timer.stop();
-		logger().debug("Factorization of Q2'*Q2 took: {}", timer.getElapsedTime());
+		if (reduced_size_ > 0)
+		{
+			timer.start();
+			solver_->analyze_pattern(Q2tQ2, Q2tQ2.rows());
+			solver_->factorize(Q2tQ2);
+			timer.stop();
+			logger().debug("Factorization of Q2'*Q2 took: {}", timer.getElapsedTime());
+		}
 
 #ifndef NDEBUG
 		StiffnessMatrix test = R.bottomRows(reduced_size_);
@@ -672,6 +676,9 @@ namespace polyfem::solver
 		}
 
 		TVector reduced(reduced_size());
+		if (reduced_size() == 0)
+			return reduced;
+
 		const TVector k = full - Q1R1iTb_;
 		const TVector rhs = Q2t_ * k;
 		solver_->solve(rhs, reduced);
@@ -745,10 +752,7 @@ namespace polyfem::solver
 		else
 		{
 			hessian = Q2t_ * hessian * Q2_;
-			// remove numerical zeros
-			hessian.prune([](const Eigen::Index &row, const Eigen::Index &col, const Scalar &value) {
-				return std::abs(value) > 1e-10;
-			});
+			utils::prune_numerical_zeros(hessian);
 		}
 	}
 } // namespace polyfem::solver

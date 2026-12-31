@@ -83,11 +83,7 @@ namespace polyfem::solver
 		/// @brief Update time-dependent fields
 		/// @param t Current time
 		/// @param x Current solution at time t
-		void update_quantities(const double t, const Eigen::VectorXd &x) override
-		{
-			t_ = t;
-			x_prev_ = x;
-		}
+		void update_quantities(const double t, const Eigen::VectorXd &x) override;
 
 		/// @brief Determine the maximum step size allowable between the current and next solution
 		/// @param x0 Current solution (step size = 0)

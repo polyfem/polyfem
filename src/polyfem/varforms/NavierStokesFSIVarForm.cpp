@@ -1028,8 +1028,6 @@ namespace polyfem::varform
 	{
 		const json nonlinear_params = residual_solver_params(args["solver"]["nonlinear"]);
 		const json al_params = residual_solver_params(args["solver"]["augmented_lagrangian"]["nonlinear"]);
-		std::shared_ptr<polysolve::nonlinear::Solver> nonlinear_solver = polysolve::nonlinear::Solver::create(
-			nonlinear_params, args["solver"]["linear"], units.characteristic_length(), logger());
 		solver::ALSolver al_solver(
 			fsi_al_forms_, args["solver"]["augmented_lagrangian"]["initial_weight"],
 			args["solver"]["augmented_lagrangian"]["scaling"],
@@ -1044,11 +1042,18 @@ namespace polyfem::varform
 			stats.solver_info.push_back({{"type", weight > 0 ? "al" : "rc"}, {"t", step}, {"info", al_solver.last_solver_info()}});
 			if (weight > 0)
 				stats.solver_info.back()["weight"] = weight;
+			if (al_solver.lagging_iteration() > 0)
+				stats.solver_info.back()["lag_i"] = al_solver.lagging_iteration();
 			save_subsolve(stats.solver_info.size(), step, sol);
 		};
+		if (fsi_problem_->uses_lagging())
+			fsi_problem_->init_lagging(sol);
 		if (!fsi_al_forms_.empty())
-			al_solver.solve_al(*fsi_problem_, sol, al_params, args["solver"]["linear"], units.characteristic_length(), nonlinear_solver);
-		al_solver.solve_reduced(*fsi_problem_, sol, nonlinear_params, args["solver"]["linear"], units.characteristic_length(), nonlinear_solver);
+			al_solver.solve_al(*fsi_problem_, sol, al_params, args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_reduced(*fsi_problem_, sol, nonlinear_params, args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_lagging(
+			*fsi_problem_, sol, nonlinear_params, args["solver"]["linear"], units.characteristic_length(),
+			args["solver"]["contact"]["friction_convergence_tol"].get<double>() * units.characteristic_length());
 	}
 
 	void NavierStokesFSIVarForm::solve_problem(

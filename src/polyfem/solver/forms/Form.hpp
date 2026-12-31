@@ -131,6 +131,9 @@ namespace polyfem::solver
 		/// @param weight New weight to use
 		void set_weight(const double weight) { weight_ = weight; }
 
+		/// @brief Get the weight given to set_weight, without the factors that weight() of some forms adds (e.g., the barrier stiffness)
+		double base_weight() const { return weight_; }
+
 		// NOTE: The following functions are really specific to the different form and should be implemented in the derived class.
 
 		/// @brief Checks if the step is collision free

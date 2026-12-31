@@ -1277,7 +1277,7 @@
         "default": 0.001,
         "min": 0,
         "type": "float",
-        "doc": "Contact barrier activation distance."
+        "doc": "Contact barrier activation distance. If it is not given and the default is longer than the shortest edge of the collision mesh, dhat_percentage times that edge is used."
     },
     {
         "pointer": "/contact/dhat",
@@ -1288,7 +1288,7 @@
         "pointer": "/contact/dhat_percentage",
         "default": 0.8,
         "type": "float",
-        "doc": "$\\hat{d}$ as percentage of the diagonal of the bounding box"
+        "doc": "Fraction of the shortest edge of the collision mesh that replaces the default dhat when the default is longer than this edge. Not used if dhat is given."
     },
     {
         "pointer": "/contact/epsv",
@@ -1336,7 +1336,12 @@
         "pointer": "/contact/collision_set_type",
         "default": "IPC",
         "type": "string",
-        "doc": "Type of collision set to use. Options: \"IPC\", \"IMPROVED_MAX_APPROX\", \"OGC\"."
+        "options": [
+            "IPC",
+            "IMPROVED_MAX_APPROX",
+            "OGC"
+        ],
+        "doc": "Type of collision set to use."
     },
     {
         "pointer": "/contact/skip_obstacles",
@@ -1429,7 +1434,7 @@
         "pointer": "/contact/periodic",
         "default": false,
         "type": "bool",
-        "doc": "Set to true to check collision between adjacent periodic cells."
+        "doc": "Set to true to check collision between adjacent periodic cells. Not available with friction, adhesion, the GCP and the ESP formulation."
     },
     {
         "pointer": "/contact/collision_pairs",
@@ -1577,7 +1582,7 @@
         "default": 1e-2,
         "min": 0,
         "type": "float",
-        "doc": "Don't stop AL unless the error is smaller than this number."
+        "doc": "Not used, accepted for old input files. The augmented Lagrangian solves stop when the constraints can be applied exactly without inverting elements or causing intersections."
     },
     {
         "pointer": "/solver/augmented_lagrangian/scaling",
@@ -1597,7 +1602,7 @@
         "min": 0,
         "max": 1,
         "type": "float",
-        "doc": "Tolerance for increasing the weight or updating the lagrangian"
+        "doc": "The weight increases after a solve that removes less than this fraction of the initial constraint error. The Lagrange multipliers are updated after every solve."
     },
     {
         "pointer": "/solver/contact",
@@ -1651,6 +1656,7 @@
             "SH",
             "bvh",
             "BVH",
+            "LBVH",
             "sweep_and_prune",
             "SAP",
             "sweep_and_tiniest_queue",
@@ -1746,13 +1752,13 @@
         "pointer": "/solver/rayleigh_damping/*/stiffness_ratio",
         "type": "float",
         "min": 0,
-        "doc": "Ratio of to damp (stiffness = 0.75 * stiffness_ratio * Δt³)."
+        "doc": "Damping relative to the time step: the damping force is (0.75 * stiffness_ratio * Δt³) / s * K * v, with the Hessian K of the damped energy, the velocity v, and the scaling s of the forces in the time integrator (Δt² for implicit Euler)."
     },
     {
         "pointer": "/solver/rayleigh_damping/*/stiffness",
         "type": "float",
         "min": 0,
-        "doc": "Ratio of to damp."
+        "doc": "Damping coefficient k in seconds: the damping force is k * K * v, with the Hessian K of the damped energy and the velocity v."
     },
     {
         "pointer": "/solver/rayleigh_damping/*/lagging_iterations",
@@ -1828,13 +1834,13 @@
         "pointer": "/solver/advanced/lagged_regularization_weight",
         "default": 0,
         "type": "float",
-        "doc": "Weight used to regularize singular static problems."
+        "doc": "Weight of the term w/2 ||u - u_prev||^2, used to regularize singular static problems."
     },
     {
         "pointer": "/solver/advanced/lagged_regularization_iterations",
         "default": 1,
         "type": "int",
-        "doc": "Number of regularize singular static problems."
+        "doc": "Number of solves with the regularization, which pulls towards the solution of the previous solve; negative for no limit. A solve without regularization follows, unless the gradient is already below solver/contact/friction_convergence_tol times the characteristic length."
     },
     {
         "pointer": "/solver/advanced/bernstein_validity",
@@ -2597,7 +2603,7 @@
             "weight",
             "data"
         ],
-        "doc": "constraint hdf5 file for soft constraint w||Ax-b||^2. The file must contain these datasets: weight w, local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
+        "doc": "constraint hdf5 file for soft constraint w/2||Ax-b||^2. The file must contain these datasets: weight w, local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/cols A_triplets/rows A_triplets/shape"
     },
     {
         "pointer": "/constraints/soft/*/weight",
@@ -2609,7 +2615,7 @@
         "pointer": "/constraints/soft/*/data",
         "default": "",
         "type": "string",
-        "doc": "constraint hdf5 file for soft constraint w||Ax-b||^2. The file must contain these datasets: local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/col A_triplets/rows A_triplets/shape"
+        "doc": "constraint hdf5 file for soft constraint w/2||Ax-b||^2. The file must contain these datasets: local2global, dense/sparse matrix A, and vector b. The colums of b nees to be the same as the dimentionality of the problem. if A is sparse it should contain A_triplets/value A_triplets/col A_triplets/rows A_triplets/shape"
     },
     {
         "pointer": "/output",

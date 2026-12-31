@@ -255,7 +255,7 @@ namespace polyfem::solver
 			double transient_check_time = 0;
 			{
 				POLYFEM_SCOPED_TIMER("Transient Jacobian Check", transient_check_time);
-				std::tie(step, invalidID, invalidStep, subdivision_tree) = max_time_step(dim, bases_, geom_bases_, x0, x1, .25, 0., conservative_max_iter_);
+				std::tie(step, invalidID, invalidStep, subdivision_tree) = max_time_step(dim, bases_, geom_bases_, x0, x1, .25, jacobian_threshold_, conservative_max_iter_);
 			}
 
 			logger().log(step == 0 ? spdlog::level::err : (step == 1. ? spdlog::level::trace : spdlog::level::debug),
@@ -291,7 +291,7 @@ namespace polyfem::solver
 		if (check_inversion_ == ElementInversionCheck::Discrete)
 			return true;
 
-		const auto [isvalid, id, tree] = is_valid(is_volume_ ? 3 : 2, bases_, geom_bases_, x1, 0., conservative_max_iter_);
+		const auto [isvalid, id, tree] = is_valid(is_volume_ ? 3 : 2, bases_, geom_bases_, x1, jacobian_threshold_, conservative_max_iter_);
 		return isvalid;
 	}
 
@@ -336,6 +336,19 @@ namespace polyfem::solver
 			auto &bs = bases_[id];
 			auto &gbs = geom_bases_[id];
 			update_quadrature(id, dim, quadrature_hierarchy_[id], quadrature_order_, bs, gbs, ass_vals_cache_);
+		}
+	}
+
+	void ElasticForm::update_quantities(const double t, const Eigen::VectorXd &x)
+	{
+		const bool outdated_stiffness = t != t_ && assembler_.is_linear() && assembler_.is_time_dependent();
+		t_ = t;
+		x_prev_ = x;
+
+		if (outdated_stiffness)
+		{
+			cached_stiffness_.resize(0, 0);
+			compute_cached_stiffness();
 		}
 	}
 

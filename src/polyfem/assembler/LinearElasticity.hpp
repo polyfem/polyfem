@@ -70,6 +70,7 @@ namespace polyfem::assembler
 		}
 
 		virtual bool is_linear() const override { return true; }
+		bool is_time_dependent() const override { return params_.is_time_dependent(); }
 
 		std::string name() const override { return "LinearElasticity"; }
 		bool allow_inversion() const override { return true; }

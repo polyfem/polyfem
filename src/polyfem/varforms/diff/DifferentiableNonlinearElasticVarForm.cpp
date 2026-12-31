@@ -48,6 +48,8 @@ namespace polyfem::varform
 		updated_args["geometry"][0]["transformation"] = {
 			{"dimensions", nullptr}, {"scale", 1}, {"rotation", nullptr}, {"rotation_mode", "xyz"}, {"translation", json::array()}};
 		updated_args["contact"]["_dhat_was_explicit"] = contact_dhat_was_explicit_;
+		if (!configured_dhat_.is_null())
+			updated_args["contact"]["dhat"] = configured_dhat_;
 		const io::FileSystemIO generated_resources(resources_.host_directory());
 		auto updated_mesh = mesh::GeometryLoader(units, generated_resources).load_fem(updated_args["geometry"]);
 		const std::string formulation = primary_assembler_->name();
@@ -460,7 +462,11 @@ namespace polyfem::varform
 		}
 
 		if (energy_csv)
+		{
+			// The energies of lagged forms are not defined before their first update.
+			solve_data_.nl_problem->init_lagging(solution);
 			energy_csv->write(save_i, solution);
+		}
 		save_timestep(t0, 0, t0, dt, solution);
 		++save_i;
 
@@ -470,6 +476,7 @@ namespace polyfem::varform
 			const double remeshing_time = 0;
 			const double global_relaxation_time = 0;
 
+			integrator_has_solution_ = false;
 			{
 				POLYFEM_SCOPED_TIMER(forward_solve_time);
 				solve_tensor_nonlinear(t, solution, true);
@@ -486,6 +493,7 @@ namespace polyfem::varform
 				POLYFEM_SCOPED_TIMER("Update quantities");
 				if (solve_data_.time_integrator)
 					solve_data_.time_integrator->update_quantities(solution);
+				integrator_has_solution_ = true;
 				solve_data_.update_dt();
 				if (t < time_steps) // prepare the next step
 				{

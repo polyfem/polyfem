@@ -51,6 +51,9 @@ namespace polyfem::solver
 	class PressureForm;
 	class NormalAdhesionForm;
 	class TangentialAdhesionForm;
+	class QuadraticPenaltyForm;
+	class LaggedRegForm;
+	class RayleighDampingForm;
 
 	/// class to store time stepping data
 	class SolveData
@@ -176,7 +179,8 @@ namespace polyfem::solver
 
 		/// @brief update the barrier stiffness for the forms
 		/// @param x current solution
-		void update_barrier_stiffness(const Eigen::VectorXd &x);
+		/// @param extended_x current solution as [fluctuation, macro strain], for periodic contact only
+		void update_barrier_stiffness(const Eigen::VectorXd &x, const Eigen::VectorXd &extended_x = Eigen::VectorXd());
 
 		/// @brief updates the dt inside the different forms
 		void update_dt();
@@ -199,6 +203,9 @@ namespace polyfem::solver
 		std::shared_ptr<solver::PressureForm> pressure_form;
 		std::shared_ptr<solver::NormalAdhesionForm> normal_adhesion_form;
 		std::shared_ptr<solver::TangentialAdhesionForm> tangential_adhesion_form;
+		std::vector<std::shared_ptr<solver::QuadraticPenaltyForm>> soft_constraint_forms;
+		std::shared_ptr<solver::LaggedRegForm> lagged_regularization_form;
+		std::vector<std::shared_ptr<solver::RayleighDampingForm>> rayleigh_damping_forms;
 
 		std::shared_ptr<solver::PeriodicContactForm> periodic_contact_form;
 

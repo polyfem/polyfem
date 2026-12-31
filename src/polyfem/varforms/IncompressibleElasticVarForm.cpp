@@ -10,7 +10,7 @@
 #include <polyfem/io/Evaluator.hpp>
 #include <polyfem/mesh/mesh2D/Mesh2D.hpp>
 #include <polyfem/mesh/mesh3D/Mesh3D.hpp>
-#include <polyfem/time_integrator/BDF.hpp>
+#include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
@@ -67,6 +67,8 @@ namespace polyfem::varform
 			if (args.contains(path) && !args.at(path).empty())
 				log_and_throw_error("{} does not support boundary_conditions.{}.", formulation, field);
 		}
+		if (!args.value("/solver/rayleigh_damping"_json_pointer, json::array()).empty())
+			log_and_throw_error("{} does not support solver/rayleigh_damping; remove it or use a compressible material.", formulation);
 
 		ElasticVarForm::init(formulation, units, args, out_path);
 		const json &discr_orders = args.at("space").at("discr_order");
@@ -316,16 +318,16 @@ namespace polyfem::varform
 		}
 	}
 
-	void IncompressibleElasticVarForm::build_stiffness_mat(StiffnessMatrix &stiffness)
+	void IncompressibleElasticVarForm::build_stiffness_mat(StiffnessMatrix &stiffness, const double t)
 	{
 		igl::Timer timer;
 		timer.start();
 		logger().info("Assembling stiffness mat...");
 
 		StiffnessMatrix elastic_stiffness, mixed_stiffness, pressure_stiffness;
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, elastic_stiffness);
-		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, ass_vals_cache_, 0, mixed_stiffness);
-		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, 0, pressure_stiffness);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, t, elastic_stiffness);
+		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, ass_vals_cache_, t, mixed_stiffness);
+		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, t, pressure_stiffness);
 
 		assembler::AssemblerUtils::merge_mixed_matrices(
 			space_.n_bases, pressure_space_.n_bases, mesh_->dimension(), /*add_average=*/false,
@@ -381,14 +383,11 @@ namespace polyfem::varform
 
 		Eigen::MatrixXd displacement, pressure;
 		split_solution(sol, displacement, pressure);
-		auto bdf = time_integrator::ImplicitTimeIntegrator::construct_bdf_integrator(
-			args["time"]["integrator"]);
-		bdf->init(
-			displacement,
-			Eigen::MatrixXd::Zero(displacement.rows(), displacement.cols()),
-			Eigen::MatrixXd::Zero(displacement.rows(), displacement.cols()),
-			dt);
-		time_integrator = bdf;
+		Eigen::MatrixXd velocity, acceleration;
+		initial_velocity(velocity);
+		initial_acceleration(acceleration);
+		time_integrator = time_integrator::ImplicitTimeIntegrator::construct_time_integrator(args["time"]["integrator"]);
+		time_integrator->init(displacement, velocity, acceleration, dt);
 		restore_checkpoint_integrator(
 			time_integrator, "/checkpoint/state/primary_integrator", dt,
 			"primary", space_, mesh_->dimension());
@@ -397,12 +396,14 @@ namespace polyfem::varform
 
 		Eigen::MatrixXd current_rhs = rhs_;
 		StiffnessMatrix stiffness, expanded_mass;
-		build_stiffness_mat(stiffness);
+		build_stiffness_mat(stiffness, t0 + dt);
 		expand_primary_matrix(stacked_ndof(), mass_, expanded_mass);
 
 		for (int t = 1; t <= time_steps; ++t)
 		{
 			const double time = t0 + t * dt;
+			if (t > 1 && primary_assembler_->is_time_dependent())
+				build_stiffness_mat(stiffness, time);
 			rhs_assembler_->compute_energy_grad(
 				boundary_.local_boundary, boundary_.boundary_nodes, mass_assembler_->density(), elastic_boundary_samples(), boundary_.local_neumann_boundary, rhs_, time,
 				current_rhs);
@@ -418,16 +419,21 @@ namespace polyfem::varform
 			}
 			current_rhs.bottomRows(pressure_space_.n_bases).setZero();
 
-			StiffnessMatrix A = expanded_mass / bdf->beta_dt() + stiffness;
+			const double scaling = time_integrator->acceleration_scaling();
+			StiffnessMatrix A = stiffness;
 			Eigen::VectorXd b = Eigen::VectorXd::Zero(stacked_ndof());
-			b.head(primary_ndof()) = (mass_ * bdf->weighted_sum_x_prevs()) / bdf->beta_dt();
+			if (!args["time"]["quasistatic"])
+			{
+				A += expanded_mass / scaling;
+				b.head(primary_ndof()) = (mass_ * time_integrator->x_tilde()) / scaling;
+			}
 			for (int i : boundary_.boundary_nodes)
 				b[i] = 0;
 			b += current_rhs;
 
 			solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"].get<bool>() && t == time_steps, sol);
 			split_solution(sol, displacement, pressure);
-			bdf->update_quantities(displacement.col(0));
+			time_integrator->update_quantities(displacement.col(0));
 
 			save_timestep(time, t, t0, dt, sol);
 			save_elastic_step_state(t0, dt, t, sol, time_integrator.get());

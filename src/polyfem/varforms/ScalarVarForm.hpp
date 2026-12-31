@@ -67,7 +67,7 @@ namespace polyfem::varform
 
 		void prepare_initial_solution(Eigen::MatrixXd &solution) const;
 
-		void build_stiffness_mat(StiffnessMatrix &stiffness);
+		void build_stiffness_mat(StiffnessMatrix &stiffness, const double t = 0);
 
 		void solve_problem(
 			Eigen::MatrixXd &sol,

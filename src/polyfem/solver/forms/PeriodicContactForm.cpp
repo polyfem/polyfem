@@ -168,6 +168,11 @@ namespace polyfem::solver
 
 	void PeriodicContactForm::update_barrier_stiffness(const Eigen::VectorXd &x, const Eigen::MatrixXd &grad_energy)
 	{
-		BarrierContactForm::update_barrier_stiffness(single_to_tiled(x), single_to_tiled(grad_energy));
+		BarrierContactForm::update_barrier_stiffness(single_to_tiled(x), grad_energy);
+	}
+
+	Eigen::VectorXd PeriodicContactForm::surface_grad_to_dof(const Eigen::VectorXd &grad) const
+	{
+		return tiled_to_single_grad(BarrierContactForm::surface_grad_to_dof(grad)).head(n_single_dof_ * collision_mesh_.dim());
 	}
 } // namespace polyfem::solver

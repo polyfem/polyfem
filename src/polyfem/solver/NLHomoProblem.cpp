@@ -3,6 +3,9 @@
 #include "forms/lagrangian/MacroStrainLagrangianForm.hpp"
 #include <polyfem/assembler/MacroStrain.hpp>
 #include <polyfem/io/Evaluator.hpp>
+#include <polyfem/utils/MatrixUtils.hpp>
+
+#include <algorithm>
 
 namespace polyfem::solver
 {
@@ -28,6 +31,10 @@ namespace polyfem::solver
 		  macro_strain_constraint_(macro_strain_constraint)
 	{
 		assert(mesh_nodes_);
+		if (num_penalty_constraints_ == 0)
+			log_and_throw_error(
+				"constraints/macro_displacement_gradient needs periodic boundary conditions, a Dirichlet boundary, "
+				"or constraints/zero_mean: without them the fluctuation can cancel the macro strain.");
 		init_projection();
 	}
 
@@ -201,10 +208,7 @@ namespace polyfem::solver
 			}
 
 			reduced = Q2_extended.transpose() * reduced * Q2_extended;
-			// remove numerical zeros
-			reduced.prune([](const Eigen::Index &row, const Eigen::Index &col, const Scalar &value) {
-				return std::abs(value) > 1e-10;
-			});
+			utils::prune_numerical_zeros(reduced);
 		}
 	}
 	Eigen::MatrixXd NLHomoProblem::reduced_to_disp_grad(const TVector &reduced, bool homogeneous) const
@@ -309,10 +313,7 @@ namespace polyfem::solver
 			}
 
 			hessian = Q2_extended.transpose() * hessian * Q2_extended;
-			// remove numerical zeros
-			hessian.prune([](const Eigen::Index &row, const Eigen::Index &col, const Scalar &value) {
-				return std::abs(value) > 1e-10;
-			});
+			utils::prune_numerical_zeros(hessian);
 		}
 	}
 
@@ -441,6 +442,24 @@ namespace polyfem::solver
 		for (auto &form : homo_forms)
 			form->line_search_begin(reduced_to_extended(x0), reduced_to_extended(x1));
 	}
+	void NLHomoProblem::line_search_end()
+	{
+		NLProblem::line_search_end();
+		for (auto &form : homo_forms)
+			form->line_search_end();
+	}
+	void NLHomoProblem::finish()
+	{
+		NLProblem::finish();
+		for (auto &form : homo_forms)
+			form->finish();
+	}
+	void NLHomoProblem::set_project_to_psd(bool val)
+	{
+		NLProblem::set_project_to_psd(val);
+		for (auto &form : homo_forms)
+			form->set_project_to_psd(val);
+	}
 	void NLHomoProblem::post_step(const polysolve::nonlinear::PostStepData &data)
 	{
 		NLProblem::post_step(data);
@@ -467,6 +486,18 @@ namespace polyfem::solver
 		NLProblem::update_lagging(x, iter_num);
 		for (auto &form : homo_forms)
 			form->update_lagging(reduced_to_extended(x), iter_num);
+	}
+	int NLHomoProblem::max_lagging_iterations() const
+	{
+		int max_iterations = NLProblem::max_lagging_iterations();
+		for (const auto &form : homo_forms)
+			max_iterations = std::max(max_iterations, form->max_lagging_iterations());
+		return max_iterations;
+	}
+	bool NLHomoProblem::uses_lagging() const
+	{
+		return NLProblem::uses_lagging()
+			   || std::any_of(homo_forms.begin(), homo_forms.end(), [](const auto &form) { return form->uses_lagging(); });
 	}
 
 	void NLHomoProblem::update_quantities(const double t, const TVector &x)

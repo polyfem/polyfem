@@ -173,6 +173,9 @@ namespace polyfem
 			dst.bottomRows(n_zero_rows).setZero();
 		}
 
+		/// @brief Remove the entries that are zero up to rounding, that is below 1e-16 times the largest entry
+		void prune_numerical_zeros(StiffnessMatrix &matrix);
+
 		void scatter_matrix(const int n_dofs,
 							const int dim,
 							const Eigen::MatrixXd &A,

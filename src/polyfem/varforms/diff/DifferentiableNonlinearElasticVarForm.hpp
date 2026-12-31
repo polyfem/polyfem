@@ -55,6 +55,7 @@ namespace polyfem::varform
 		QuadratureOrders boundary_samples(int discr_order, int discr_orderq, int geometry_discr_order) const override;
 		void init_forms(const json &args, int dim, Eigen::MatrixXd &solution, double time) override;
 		void solve_tensor_nonlinear(int step, Eigen::MatrixXd &solution, bool init_lagging = true) override;
+		bool iterates_lagging() const override { return !differentiable_mode_; }
 
 	private:
 		bool differentiable_mode_ = false;

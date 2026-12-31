@@ -1,5 +1,7 @@
 #include "StackedAugmentedLagrangianForm.hpp"
 
+#include <polyfem/utils/MatrixUtils.hpp>
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -86,9 +88,7 @@ namespace polyfem::solver
 		assert(can_project());
 		assert(hessian.rows() == size_ && hessian.cols() == size_);
 		hessian = A_proj_.transpose() * hessian * A_proj_;
-		hessian.prune([](const Eigen::Index &, const Eigen::Index &, const double &value) {
-			return std::abs(value) > 1e-10;
-		});
+		utils::prune_numerical_zeros(hessian);
 	}
 
 	void StackedAugmentedLagrangianForm::project_diag(Eigen::VectorXd &diag) const

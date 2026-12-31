@@ -17,6 +17,9 @@ namespace polyfem::solver
 		using NLSolver = polysolve::nonlinear::Solver;
 
 	public:
+		/// Solves with the same weight after which the constraints count as impossible to apply
+		static constexpr int max_steps_with_same_weight = 100;
+
 		ALSolver(
 			const std::vector<std::shared_ptr<AugmentedLagrangianForm>> &alagr_form,
 			const double initial_al_weight,
@@ -50,6 +53,25 @@ namespace polyfem::solver
 						   const double characteristic_length,
 						   std::shared_ptr<polysolve::nonlinear::Solver> nl_solver = nullptr);
 
+		/// @brief Repeat solve_reduced with updated lagged fields (friction, damping, regularization) until they converge
+		/// @param sol solution of solve_reduced with the initial lagged fields
+		/// @param lagging_tol tolerance on the norm of the gradient with the updated lagged fields
+		void solve_lagging(NLProblem &nl_problem, Eigen::MatrixXd &sol,
+						   const json &nl_solver_params,
+						   const json &linear_solver,
+						   const double characteristic_length,
+						   const double lagging_tol);
+
+		/// @brief The loop of solve_lagging for any problem
+		/// @param x solution with the initial lagged fields, in the current variables of the problem
+		/// @param solve solves the problem again starting from x; its argument is the lagging iteration
+		static void iterate_lagging(FullNLProblem &nl_problem, Eigen::VectorXd &x,
+									const double lagging_tol,
+									const std::function<void(const int)> &solve);
+
+		/// @brief Lagging iteration of the latest subsolve, 0 for the initial lagged fields
+		int lagging_iteration() const { return lagging_iteration_; }
+
 		std::function<void(const double)> post_subsolve = [](const double) {};
 
 		/// @brief info() of the nonlinear solver behind the latest subsolve, including its termination
@@ -69,5 +91,7 @@ namespace polyfem::solver
 
 		void record_solver_info(const std::shared_ptr<polysolve::nonlinear::Solver> &nl_solver);
 		json nl_solver_info;
+
+		int lagging_iteration_ = 0;
 	};
 } // namespace polyfem::solver

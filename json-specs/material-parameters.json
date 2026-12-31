@@ -219,7 +219,7 @@
             "heat_capacity",
             "conductivity"
         ],
-        "doc": "Thermoelastic mixed material. The displacement block currently reuses the nested elastic_material and the temperature block uses a scalar Laplacian."
+        "doc": "Thermoelastic mixed material. The displacement block currently reuses the nested elastic_material and the temperature block uses a scalar Laplacian. The coupling is one-way: the temperature changes the stress through the thermal expansion, the deformation does not change the temperature."
     },
     {
         "pointer": "/",

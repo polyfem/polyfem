@@ -80,6 +80,9 @@ namespace polyfem::solver
 
 		void update_collision_set(const Eigen::MatrixXd &displaced_surface) override;
 
+		/// @brief Map a gradient on the collision mesh to the dofs of the elastic problem
+		virtual Eigen::VectorXd surface_grad_to_dof(const Eigen::VectorXd &grad) const { return collision_mesh_.to_full_dof(grad); }
+
 		/// @brief Cached constraint set for the current solution
 		ipc::NormalCollisions collision_set_;
 

@@ -79,12 +79,17 @@ namespace polyfem::solver
 		double max_step_size(const TVector &x0, const TVector &x1) override;
 
 		void line_search_begin(const TVector &x0, const TVector &x1) override;
+		void line_search_end() override;
+		void finish() override;
+		void set_project_to_psd(bool val) override;
 		void post_step(const polysolve::nonlinear::PostStepData &data) override;
 
 		void solution_changed(const TVector &new_x) override;
 
 		void init_lagging(const TVector &x) override;
 		void update_lagging(const TVector &x, const int iter_num) override;
+		int max_lagging_iterations() const override;
+		bool uses_lagging() const override;
 
 		void update_quantities(const double t, const TVector &x) override;
 

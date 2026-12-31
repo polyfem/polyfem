@@ -24,6 +24,7 @@ namespace polyfem::varform
 			return args["contact"]["enabled"];
 		}
 		io::OutputSpace output_space() const override;
+		void serialize_checkpoint(io::CheckpointWriter &writer, const Eigen::MatrixXd &solution, const io::CheckpointMetadata &metadata) const override;
 		std::vector<io::OutputField> output_fields(
 			const io::OutputSample &sample,
 			const Eigen::MatrixXd &solution,
@@ -93,6 +94,16 @@ namespace polyfem::varform
 			Eigen::MatrixXd &solution, const ForwardStepCallback &post_step);
 		virtual void solve_tensor_nonlinear(int step, Eigen::MatrixXd &sol, bool init_lagging = true);
 
+		/// Throw if contact is on and the displaced collision mesh intersects itself
+		void check_initial_intersections(const Eigen::MatrixXd &displacement) const;
+		/// Log the flipped elements if space/advanced/count_flipped_els_continuous is set
+		void report_flipped_elements(const Eigen::MatrixXd &displacement) const;
+
+		/// Tolerance on the gradient norm for the iterations with lagged fields
+		double lagging_tolerance() const;
+		/// Solve again with updated lagged fields (friction, damping, regularization) after the first solve of a step?
+		virtual bool iterates_lagging() const { return true; }
+
 		std::shared_ptr<assembler::PressureAssembler> build_pressure_assembler() const;
 		void build_collision_mesh(const mesh::Mesh &mesh, const json &args);
 		void build_periodic_collision_mesh();
@@ -115,6 +126,8 @@ namespace polyfem::varform
 		solver::SolveData solve_data_;
 		std::vector<std::shared_ptr<solver::Form>> forms;
 		bool contact_dhat_was_explicit_ = false;
+		/// contact/dhat of the input; args holds the value for the current mesh.
+		json configured_dhat_;
 
 		int n_obstacle_vertices() const override { return obstacle.n_vertices(); }
 	};

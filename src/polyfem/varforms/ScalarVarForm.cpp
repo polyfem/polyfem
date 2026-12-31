@@ -686,7 +686,7 @@ namespace polyfem::varform
 		return fields;
 	}
 
-	void ScalarVarForm::build_stiffness_mat(StiffnessMatrix &stiffness)
+	void ScalarVarForm::build_stiffness_mat(StiffnessMatrix &stiffness, const double t)
 	{
 		igl::Timer timer;
 		timer.start();
@@ -694,7 +694,7 @@ namespace polyfem::varform
 		assert(primary_assembler_->is_linear());
 		assert(problem->is_scalar());
 
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, stiffness);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, t, stiffness);
 
 		timer.stop();
 		timings.assembling_stiffness_mat_time = timer.getElapsedTime();
@@ -918,13 +918,15 @@ namespace polyfem::varform
 		Eigen::MatrixXd current_rhs = rhs_;
 
 		StiffnessMatrix stiffness;
-		build_stiffness_mat(stiffness);
+		build_stiffness_mat(stiffness, t0 + dt);
 
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders n_b_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 		for (int t = 1; t <= time_steps; ++t)
 		{
 			const double time = t0 + t * dt;
+			if (t > 1 && primary_assembler_->is_time_dependent())
+				build_stiffness_mat(stiffness, time);
 
 			rhs_assembler_->compute_energy_grad(
 				boundary_.local_boundary, boundary_.boundary_nodes, mass_assembler_->density(), n_b_samples,

@@ -117,6 +117,7 @@ namespace polyfem::assembler
 		{
 			lambda_mu<Eigen::MatrixXd, Eigen::MatrixXd>(param, p, t, el_id, lambda, mu);
 		}
+		bool is_time_dependent() const;
 
 		Eigen::MatrixXd lambda_mat_, mu_mat_;
 
@@ -241,6 +242,8 @@ namespace polyfem::assembler
 		bool is_vector(const int el_id) const { return entry(el_id).type == Type::Vector || entry(el_id).type == Type::File; }
 		/// The direction of the material is independent of position, time and element.
 		bool is_constant(const int index) const;
+		/// The direction of the material depends on time.
+		bool is_time_dependent(const int index) const;
 
 	private:
 		enum class Type
@@ -286,6 +289,9 @@ namespace polyfem::assembler
 
 		/// The tensor if it is the same everywhere, throws an error mentioning name otherwise.
 		const ElasticityTensor &uniform(const std::string &name) const;
+
+		/// The tensor of an element depends on time.
+		bool is_time_dependent() const;
 
 	private:
 		void evaluate(const RowVectorNd &p, double t, int el_id, ElasticityTensor &res) const;

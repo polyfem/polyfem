@@ -1,5 +1,6 @@
 #include <polyfem/varforms/VarFormFactory.hpp>
 
+#include <polyfem/utils/JSONUtils.hpp>
 #include <polyfem/varforms/BilaplacianVarForm.hpp>
 #include <polyfem/varforms/FluidVarForm.hpp>
 #include <polyfem/varforms/IncompressibleElasticVarForm.hpp>
@@ -89,6 +90,26 @@ namespace polyfem::varform
 				if (!has_solid_fields(material))
 					return false;
 			return true;
+		}
+
+		/// Transient options that only the nonlinear elastic forms have
+		bool needs_nonlinear_transient_form(const json &args)
+		{
+			if (!args.contains("time") || args["time"].is_null())
+				return false;
+			if (args.value("/time/quasistatic"_json_pointer, false)
+				|| has_non_empty_entries(args, "/solver/rayleigh_damping"_json_pointer))
+				return true;
+
+			// One viscosity is enough for damping. It can also be an expression, a file or a value with a unit.
+			const auto has_viscosity = [](const json &material, const std::string &name) {
+				return material.contains(name) && !(material[name].is_number() && material[name].get<double>() == 0);
+			};
+			if (args.contains("materials"))
+				for (const json &material : utils::json_as_array(args["materials"]))
+					if (has_viscosity(material, "phi") || has_viscosity(material, "psi"))
+						return true;
+			return false;
 		}
 	} // namespace
 
@@ -260,12 +281,9 @@ namespace polyfem::varform
 		const bool has_constraints =
 			has_file_constraints || has_periodic_constraints || has_zero_mean_constraints;
 
-		// The linear solver always has inertia in time dependent problems.
-		const bool quasistatic = args.contains("time") && !args["time"].is_null()
-								 && args.value("/time/quasistatic"_json_pointer, false);
-
 		if (is_linear_elastic_formulation(formulation)
-			&& !has_contact && !has_pressure && !has_constraints && !quasistatic)
+			&& !has_contact && !has_pressure && !has_constraints
+			&& !needs_nonlinear_transient_form(args))
 		{
 			return is_optimization
 					   ? std::static_pointer_cast<VarForm>(std::make_shared<DifferentiableLinearElasticVarForm>(resources))

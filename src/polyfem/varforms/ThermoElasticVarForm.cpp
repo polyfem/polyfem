@@ -136,7 +136,11 @@ namespace polyfem::varform
 		{
 			json params = solver_params;
 			if (is_residual)
+			{
 				disable_newton_psd_projection(params);
+				// The residual is not the gradient of the value of the problem, so the line search only compares its norms.
+				params["line_search"]["method"] = "ResidualBacktracking";
+			}
 			return params;
 		}
 
@@ -389,10 +393,13 @@ namespace polyfem::varform
 		const int n_fe_bases = space_.n_bases;
 		space_.n_bases += obstacle.n_vertices();
 
-		logger().info("Building collision mesh...");
-		build_collision_mesh(mesh, args);
-		preprocess_contact_parameters();
-		logger().info("Done!");
+		if (is_contact_enabled())
+		{
+			logger().info("Building collision mesh...");
+			build_collision_mesh(mesh, args);
+			preprocess_contact_parameters();
+			logger().info("Done!");
+		}
 
 		for (int i = n_fe_bases; i < space_.n_bases; ++i)
 		{
@@ -726,6 +733,7 @@ namespace polyfem::varform
 			initial_velocity(displacement_velocity);
 			initial_acceleration(displacement_acceleration);
 			solve_data_.time_integrator->init(displacement_solution, displacement_velocity, displacement_acceleration, dt);
+			integrator_has_solution_ = true;
 			restore_checkpoint_integrator(
 				solve_data_.time_integrator, "/checkpoint/state/primary_integrator", dt,
 				"primary", space_, mesh_->dimension());
@@ -755,6 +763,8 @@ namespace polyfem::varform
 			space_.basis_list(), temperature_space_.basis_list(), space_.geometry_basis_list(),
 			*thermoelastic_assembler_, ass_vals_cache_, temperature_ass_vals_cache_,
 			t, form_dt, mesh_->is_volume());
+		// The coupling is one-way: the temperature changes the stress, but the stress does not enter the heat equation.
+		thermoelastic_form_->set_row_weights(1, 0);
 		stacked_form_->add(displacement_block, temperature_block, thermoelastic_form_);
 
 		assert(temperature_space_.disc_orders.size() > 0 && "Thermal boundary quadrature requires initialized FE orders");
@@ -876,7 +886,7 @@ namespace polyfem::varform
 		if (temperature_body_form_)
 			temperature_body_form_->set_weight(temperature_scaling);
 		if (thermoelastic_form_)
-			thermoelastic_form_->set_row_weights(displacement_scaling, temperature_scaling);
+			thermoelastic_form_->set_row_weights(displacement_scaling, 0);
 	}
 
 	void ThermoElasticVarForm::solve_nonlinear_step(const int step, Eigen::MatrixXd &solution)
@@ -887,11 +897,6 @@ namespace polyfem::varform
 		const json nonlinear_params = solver_params_for_residual_mode(args["solver"]["nonlinear"], nl_problem.is_residual());
 		const json al_nonlinear_params = solver_params_for_residual_mode(args["solver"]["augmented_lagrangian"]["nonlinear"], nl_problem.is_residual());
 
-		std::shared_ptr<polysolve::nonlinear::Solver> nl_solver =
-			polysolve::nonlinear::Solver::create(
-				nonlinear_params, args["solver"]["linear"],
-				units.characteristic_length(), logger());
-
 		if (nl_problem.uses_lagging())
 			nl_problem.init_lagging(solution);
 
@@ -900,44 +905,37 @@ namespace polyfem::varform
 			solve_data_.update_barrier_stiffness(displacement);
 		};
 
-		if (!solve_data_.al_form.empty())
-		{
-			solver::ALSolver al_solver(
-				solve_data_.al_form,
-				args["solver"]["augmented_lagrangian"]["initial_weight"],
-				args["solver"]["augmented_lagrangian"]["scaling"],
-				args["solver"]["augmented_lagrangian"]["max_weight"],
-				args["solver"]["augmented_lagrangian"]["eta"],
-				update_displacement_barrier_stiffness);
+		solver::ALSolver al_solver(
+			solve_data_.al_form,
+			args["solver"]["augmented_lagrangian"]["initial_weight"],
+			args["solver"]["augmented_lagrangian"]["scaling"],
+			args["solver"]["augmented_lagrangian"]["max_weight"],
+			args["solver"]["augmented_lagrangian"]["eta"],
+			update_displacement_barrier_stiffness);
 
-			al_solver.post_subsolve = [&](const double al_weight) {
-				stats.solver_info.push_back(
-					{{"type", al_weight > 0 ? "al" : "rc"},
-					 {"t", step},
-					 {"info", al_solver.last_solver_info()}});
-				if (al_weight > 0)
-					stats.solver_info.back()["weight"] = al_weight;
-				save_subsolve(stats.solver_info.size(), step, solution);
-			};
+		al_solver.post_subsolve = [&](const double al_weight) {
+			stats.solver_info.push_back(
+				{{"type", al_weight > 0 ? "al" : "rc"},
+				 {"t", step},
+				 {"info", al_solver.last_solver_info()}});
+			if (al_weight > 0)
+				stats.solver_info.back()["weight"] = al_weight;
+			if (al_solver.lagging_iteration() > 0)
+				stats.solver_info.back()["lag_i"] = al_solver.lagging_iteration();
+			save_subsolve(stats.solver_info.size(), step, solution);
+		};
 
-			al_solver.solve_al(
-				nl_problem, solution, al_nonlinear_params,
-				args["solver"]["linear"], units.characteristic_length(), nl_solver);
-			al_solver.solve_reduced(
-				nl_problem, solution, nonlinear_params,
-				args["solver"]["linear"], units.characteristic_length(), nl_solver);
-			return;
-		}
+		al_solver.solve_al(
+			nl_problem, solution, al_nonlinear_params,
+			args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_reduced(
+			nl_problem, solution, nonlinear_params,
+			args["solver"]["linear"], units.characteristic_length());
+		al_solver.solve_lagging(
+			nl_problem, solution, nonlinear_params,
+			args["solver"]["linear"], units.characteristic_length(), lagging_tolerance());
 
-		Eigen::VectorXd x = solution;
-		nl_problem.init(x);
-		update_displacement_barrier_stiffness(x);
-		nl_problem.normalize_forms();
-		nl_solver->minimize(nl_problem, x);
-		nl_problem.finish();
-		solution = x;
-		stats.solver_info.push_back({{"type", "rc"}, {"t", step}, {"info", nl_solver->info()}});
-		save_subsolve(stats.solver_info.size(), step, solution);
+		report_flipped_elements(solution.topRows(displacement_ndof()));
 	}
 
 	void ThermoElasticVarForm::solve_problem(
@@ -974,6 +972,8 @@ namespace polyfem::varform
 				sol.conservativeResize(Eigen::NoChange, 1);
 		}
 
+		check_initial_intersections(sol.topRows(displacement_ndof()));
+
 		build_forms(sol, problem->is_time_dependent() ? t0 + dt : 1.0);
 
 		double characteristic_length = 0;
@@ -1002,7 +1002,7 @@ namespace polyfem::varform
 			characteristic_length, characteristic_force_density,
 			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : identity_mass(total_ndof()),
 			mesh_->dimension(),
-			problem->is_time_dependent());
+			/*is_residual=*/true); // the one-way coupled system is not the gradient of an energy
 		solve_data_.nl_problem->init(sol);
 		solve_data_.nl_problem->update_quantities(problem->is_time_dependent() ? t0 + dt : 1.0, sol);
 		stats.solver_info = json::array();
@@ -1017,6 +1017,7 @@ namespace polyfem::varform
 			for (int t = 1; t <= time_steps; ++t)
 			{
 				const double time = t0 + dt * t;
+				integrator_has_solution_ = false;
 				solve_nonlinear_step(t, sol);
 
 				save_timestep(time, t, t0, dt, sol);
@@ -1025,11 +1026,12 @@ namespace polyfem::varform
 				split_solution(sol, displacement, temperature);
 				solve_data_.time_integrator->update_quantities(displacement);
 				temperature_time_integrator_->update_quantities(temperature);
+				integrator_has_solution_ = true;
 				update_transient_form_weights();
 				if (t < time_steps) // prepare the next step
 				{
-					solve_data_.update_barrier_stiffness(displacement);
 					solve_data_.nl_problem->update_quantities(t0 + (t + 1) * dt, sol);
+					solve_data_.update_barrier_stiffness(displacement);
 				}
 
 				logger().info("{}/{}  t={}", t, time_steps, time);

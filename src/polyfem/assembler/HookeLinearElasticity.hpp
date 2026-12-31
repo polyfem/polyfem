@@ -38,6 +38,7 @@ namespace polyfem::assembler
 
 		virtual bool is_linear() const override { return true; }
 		bool allow_inversion() const override { return true; }
+		bool is_time_dependent() const override { return elasticity_tensor_.is_time_dependent(); }
 		std::string name() const override { return "HookeLinearElasticity"; }
 		std::map<std::string, ParamFunc> parameters() const override;
 

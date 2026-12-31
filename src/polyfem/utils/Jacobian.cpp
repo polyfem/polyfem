@@ -336,7 +336,7 @@ namespace polyfem::utils
 					switch (order)
 					{
 					case 1:
-						invalid = JacEval_P1Tri(rv<3>(cp, o, 0, tri1_perm), rv<3>(cp, o, 1, tri1_perm)) <= 0;
+						invalid = JacEval_P1Tri(rv<3>(cp, o, 0, tri1_perm), rv<3>(cp, o, 1, tri1_perm)) <= threshold;
 						break;
 					case 2:
 						invalid = run_solve(make_p2tri_val(cp, o), e);
@@ -356,7 +356,7 @@ namespace polyfem::utils
 					switch (order)
 					{
 					case 1:
-						invalid = JacEval_P1Tet(rv<4>(cp, o, 0, tet1_perm), rv<4>(cp, o, 1, tet1_perm), rv<4>(cp, o, 2, tet1_perm)) <= 0;
+						invalid = JacEval_P1Tet(rv<4>(cp, o, 0, tet1_perm), rv<4>(cp, o, 1, tet1_perm), rv<4>(cp, o, 2, tet1_perm)) <= threshold;
 						break;
 					case 2:
 						invalid = run_solve(make_p2tet_val(cp, o), e);

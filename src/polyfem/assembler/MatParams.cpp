@@ -499,6 +499,13 @@ namespace polyfem::assembler
 		assert(!std::isinf(mu));
 	}
 
+	bool LameParameters::is_time_dependent() const
+	{
+		const auto depends_on_time = [](const utils::ExpressionValue &value) { return value.is_time_dependent(); };
+		return std::any_of(lambda_or_E_.begin(), lambda_or_E_.end(), depends_on_time)
+			   || std::any_of(mu_or_nu_.begin(), mu_or_nu_.end(), depends_on_time);
+	}
+
 	void LameParameters::add_multimaterial(const int index, const json &params, const bool is_volume, const std::string &stress_unit, const io::ResourceIO &resources)
 	{
 		const int size = is_volume ? 3 : 2;
@@ -666,6 +673,12 @@ namespace polyfem::assembler
 	{
 		const Entry &e = entry(index);
 		return e.type != Type::File && std::all_of(e.dir.data(), e.dir.data() + e.dir.size(), [](const auto &v) { return v.is_constant(); });
+	}
+
+	bool FiberDirection::is_time_dependent(const int index) const
+	{
+		const Entry &e = entry(index);
+		return e.type != Type::File && std::any_of(e.dir.data(), e.dir.data() + e.dir.size(), [](const auto &v) { return v.is_time_dependent(); });
 	}
 
 	Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 1, 3, 3> FiberDirection::operator()(double px, double py, double pz, double x, double y, double z, double t, int el_id) const
@@ -959,6 +972,25 @@ namespace polyfem::assembler
 			log_and_throw_error("The right-hand side of an exact solution needs one constant elasticity tensor for all elements of {}", name);
 
 		return constant_tensors_[0];
+	}
+
+	bool ElasticityTensorField::is_time_dependent() const
+	{
+		if (n_variable_ == 0)
+			return false;
+		if (lame_params_.is_time_dependent())
+			return true;
+
+		for (int i = 0; i < constant_index_.size(); ++i)
+		{
+			if (constant_index_[i] != VARIABLE)
+				continue;
+			if (entries_[i] && std::any_of(entries_[i]->begin(), entries_[i]->end(), [](const auto &v) { return v.is_time_dependent(); }))
+				return true;
+			if (fiber_direction_.is_time_dependent(i))
+				return true;
+		}
+		return false;
 	}
 
 	// template instantiation

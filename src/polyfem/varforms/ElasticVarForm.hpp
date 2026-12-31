@@ -110,6 +110,14 @@ namespace polyfem::varform
 		/// Stress of the files output/data/stress_mat and output/data/mises
 		virtual void compute_stress_at_quadrature_points(const Eigen::MatrixXd &solution, const double t, Eigen::MatrixXd &stress, Eigen::VectorXd &von_mises) const;
 
+		/// Velocity of a solution, also when the time integrator is not yet updated with it
+		Eigen::VectorXd output_velocity(const time_integrator::ImplicitTimeIntegrator &time_integrator, const Eigen::MatrixXd &solution) const;
+		/// Acceleration of a solution, also when the time integrator is not yet updated with it
+		Eigen::VectorXd output_acceleration(const time_integrator::ImplicitTimeIntegrator &time_integrator, const Eigen::MatrixXd &solution) const;
+
+		/// False from the start of a time step until the time integrator is updated with its solution
+		bool integrator_has_solution_ = true;
+
 		FESpace space_;
 		VarFormBoundaryState boundary_;
 

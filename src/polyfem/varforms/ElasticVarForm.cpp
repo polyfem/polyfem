@@ -403,6 +403,16 @@ namespace polyfem::varform
 		return n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 	}
 
+	Eigen::VectorXd ElasticVarForm::output_velocity(const time_integrator::ImplicitTimeIntegrator &time_integrator, const Eigen::MatrixXd &solution) const
+	{
+		return integrator_has_solution_ ? Eigen::VectorXd(time_integrator.v_prev()) : time_integrator.compute_velocity(solution);
+	}
+
+	Eigen::VectorXd ElasticVarForm::output_acceleration(const time_integrator::ImplicitTimeIntegrator &time_integrator, const Eigen::MatrixXd &solution) const
+	{
+		return integrator_has_solution_ ? Eigen::VectorXd(time_integrator.a_prev()) : time_integrator.compute_acceleration(time_integrator.compute_velocity(solution));
+	}
+
 	io::OutputFieldFunction ElasticVarForm::snapshot_elastic_output_fields(
 		const Eigen::MatrixXd &solution, const io::OutGeometryData::ExportOptions &opts,
 		const mesh::Obstacle *obstacle,
@@ -416,9 +426,9 @@ namespace polyfem::varform
 		if (problem->is_time_dependent())
 		{
 			if (flags["velocity"] && options.export_field("velocity"))
-				state->velocity = time_integrator ? time_integrator->v_prev() : Eigen::VectorXd::Zero(solution.size());
+				state->velocity = time_integrator ? output_velocity(*time_integrator, solution) : Eigen::VectorXd::Zero(solution.size());
 			if (flags["acceleration"] && options.export_field("acceleration"))
-				state->acceleration = time_integrator ? time_integrator->a_prev() : Eigen::VectorXd::Zero(solution.size());
+				state->acceleration = time_integrator ? output_acceleration(*time_integrator, solution) : Eigen::VectorXd::Zero(solution.size());
 		}
 		if (flags["forces"] && !problem->is_scalar())
 		{
@@ -1078,13 +1088,13 @@ namespace polyfem::varform
 			if (velocity && options.export_field("velocity"))
 				append_sampled_dof_field(
 					"velocity",
-					output_state ? output_state->velocity : time_integrator ? time_integrator->v_prev()
+					output_state ? output_state->velocity : time_integrator ? output_velocity(*time_integrator, solution)
 																			: Eigen::VectorXd::Zero(solution.size()),
 					actual_dim);
 			if (acceleration && options.export_field("acceleration"))
 				append_sampled_dof_field(
 					"acceleration",
-					output_state ? output_state->acceleration : time_integrator ? time_integrator->a_prev()
+					output_state ? output_state->acceleration : time_integrator ? output_acceleration(*time_integrator, solution)
 																				: Eigen::VectorXd::Zero(solution.size()),
 					actual_dim);
 		}
