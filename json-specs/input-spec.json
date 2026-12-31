@@ -2244,7 +2244,7 @@
         "pointer": "/boundary_conditions/pressure_boundary",
         "default": [],
         "type": "list",
-        "doc": "Neumann boundary condition for normal times value for vector-valued PDEs."
+        "doc": "Follower load of an elastic problem: the traction is the value times the outward normal of the deformed surface (a positive value pulls, a negative value pushes). The surface with one of these conditions has to be closed or end at fixed nodes, and the value has to be the same on all neighboring faces that are not fixed; otherwise the load has no potential energy, the forces are still right, but the energy used by the line search is only approximate."
     },
     {
         "pointer": "/boundary_conditions/pressure_boundary/*",
@@ -2298,7 +2298,7 @@
         "pointer": "/boundary_conditions/pressure_cavity",
         "default": [],
         "type": "list",
-        "doc": "Neumann boundary condition for normal times value for vector-valued PDEs."
+        "doc": "Gas in a closed cavity of an elastic problem. The value is the pressure above the atmospheric one in the undeformed configuration (a positive value pushes on the walls); it changes with the volume of the cavity like in an adiabatic process. The surface with one id has to be the whole boundary of the cavity or end at fixed nodes."
     },
     {
         "pointer": "/boundary_conditions/pressure_cavity/*",

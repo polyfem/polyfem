@@ -75,8 +75,6 @@ namespace polyfem::varform
 			const InitialConditionOverride *override = nullptr,
 			const std::string &state_prefix = "") const;
 		QuadratureOrders elastic_boundary_samples() const;
-		std::vector<int> elastic_primitive_to_node() const;
-		std::vector<int> elastic_node_to_primitive() const;
 		void build_mesh_matrices(Eigen::MatrixXd &V, Eigen::MatrixXi &F) const;
 		void save_elastic_step_state(
 			const double t0,

@@ -64,5 +64,7 @@ namespace polyfem::solver
 		const QuadratureOrders n_boundary_samples_;
 
 		const assembler::PressureAssembler &pressure_assembler_; ///< Reference to the pressure assembler
+
+		bool warned_no_potential_ = false; ///< The warning about varying pressures was already printed
 	};
 } // namespace polyfem::solver

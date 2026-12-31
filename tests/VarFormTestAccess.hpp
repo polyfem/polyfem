@@ -132,6 +132,22 @@ namespace polyfem::test
 			form.set_args(form.args);
 		}
 
+		static const json &args(const varform::VarForm &form)
+		{
+			return form.args;
+		}
+
+		static const assembler::Problem &problem(const varform::VarForm &form)
+		{
+			return *form.problem;
+		}
+
+		/// The solid of FSI with two meshes, also before prepare().
+		static const varform::VarForm &fsi_solid(const varform::VarForm &form)
+		{
+			return *dynamic_cast<const varform::NavierStokesFSIVarForm &>(form).solid_varform_;
+		}
+
 		static ElasticFormDebugData elastic_form_data(varform::ElasticVarForm &form)
 		{
 			return {
@@ -160,7 +176,7 @@ namespace polyfem::test
 			return std::make_shared<assembler::PressureAssembler>(
 				*form.primary_assembler_, *form.mesh_, *output.obstacle,
 				form.boundary_.local_pressure_boundary, form.boundary_.local_pressure_cavity,
-				form.boundary_.boundary_nodes, form.elastic_primitive_to_node(), form.elastic_node_to_primitive(),
+				form.boundary_.boundary_nodes,
 				form.space_.n_bases, form.mesh_->dimension(), form.space_.basis_list(),
 				form.space_.geometry_basis_list(), *form.problem, /*atmospheric_pressure=*/101.3e3);
 		}
@@ -302,8 +318,6 @@ namespace polyfem::test
 		{
 			return *dynamic_cast<const varform::ScalarVarForm &>(form).solve_data_.body_form;
 		}
-
-		static const json &args(const varform::VarForm &form) { return form.args; }
 
 		static const std::vector<int> &constrained_dofs(const varform::VarForm &form)
 		{

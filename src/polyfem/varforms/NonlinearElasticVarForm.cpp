@@ -896,7 +896,6 @@ namespace polyfem::varform
 			boundary_.local_pressure_boundary,
 			boundary_.local_pressure_cavity,
 			boundary_.boundary_nodes,
-			elastic_primitive_to_node(), elastic_node_to_primitive(),
 			space_.n_bases, size, space_.basis_list(), space_.geometry_basis_list(), *problem,
 			Units::convert(101.3e3, "Pa", units.stress()));
 	}

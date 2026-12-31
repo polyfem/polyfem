@@ -88,7 +88,6 @@ namespace polyfem
 							  const std::vector<mesh::LocalBoundary> &local_pressure_boundary,
 							  const std::unordered_map<int, std::vector<mesh::LocalBoundary>> &local_pressure_cavity,
 							  const std::vector<int> &dirichlet_nodes,
-							  const std::vector<int> &primitive_to_nodes, const std::vector<int> &node_to_primitives,
 							  const int n_basis, const int size,
 							  const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Problem &problem,
 							  const double atmospheric_pressure);
@@ -135,6 +134,14 @@ namespace polyfem
 				const bool project_to_psd,
 				StiffnessMatrix &hess) const;
 
+			/// Whether the energy is the potential of the forces: the pressure has to be constant on every
+			/// face, and may change from one face to the next only where the nodes in between are fixed.
+			bool has_potential(
+				const std::vector<mesh::LocalBoundary> &local_pressure_boundary,
+				const std::vector<int> &dirichlet_nodes,
+				const QuadratureOrders &resolution,
+				const double t) const;
+
 			void compute_force_jacobian(
 				const Eigen::MatrixXd &displacement,
 				const std::vector<mesh::LocalBoundary> &local_pressure_boundary,
@@ -179,16 +186,21 @@ namespace polyfem
 				const std::vector<int> &dirichlet_nodes,
 				const QuadratureOrders &resolution,
 				StiffnessMatrix &hess,
-				const double t = 0,
-				const bool multiply_pressure = false) const;
+				const double t,
+				const bool multiply_pressure,
+				const int psd_sign) const; // if not 0: make psd_sign times the Hessian of each primitive positive semidefinite
 			void compute_hess_volume_2d(
 				const Eigen::MatrixXd &displacement,
 				const std::vector<mesh::LocalBoundary> &local_boundary,
 				const std::vector<int> &dirichlet_nodes,
 				const QuadratureOrders &resolution,
 				StiffnessMatrix &hess,
-				const double t = 0,
-				const bool multiply_pressure = false) const;
+				const double t,
+				const bool multiply_pressure,
+				const int psd_sign) const; // if not 0: make psd_sign times the Hessian of each primitive positive semidefinite
+
+			/// The nodes on each vertex (2D) or edge (3D) of the i-th primitive of lb
+			std::vector<std::set<int>> rim_nodes(const mesh::LocalBoundary &lb, const int i) const;
 
 			bool is_closed_or_boundary_fixed(
 				const std::vector<mesh::LocalBoundary> &local_boundary,
@@ -207,8 +219,6 @@ namespace polyfem
 			std::unordered_map<int, double> starting_volumes_;
 			std::unique_ptr<ThermodynamicProcess> cavity_thermodynamics_;
 
-			const std::vector<int> primitive_to_nodes_;
-			const std::vector<int> node_to_primitives_;
 			std::set<int> relevant_pressure_nodes_;
 		};
 	} // namespace assembler

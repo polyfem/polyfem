@@ -403,33 +403,6 @@ namespace polyfem::varform
 		return n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
 	}
 
-	std::vector<int> ElasticVarForm::elastic_primitive_to_node() const
-	{
-		if (!mesh_ || !space_.geometry)
-			return {};
-
-		const auto &nodes = space_.is_iso_parametric() ? space_.mesh_nodes : space_.geometry->mesh_nodes;
-		if (!nodes)
-			return {};
-
-		auto indices = nodes->primitive_to_node();
-		indices.resize(mesh_->n_vertices());
-		return indices;
-	}
-
-	std::vector<int> ElasticVarForm::elastic_node_to_primitive() const
-	{
-		const auto p2n = elastic_primitive_to_node();
-		const int n_geometry_bases = space_.geometry ? space_.geometry->n_bases : 0;
-		std::vector<int> indices(n_geometry_bases, -1);
-		for (int i = 0; i < int(p2n.size()); ++i)
-		{
-			if (p2n[i] >= 0 && p2n[i] < int(indices.size()))
-				indices[p2n[i]] = i;
-		}
-		return indices;
-	}
-
 	io::OutputFieldFunction ElasticVarForm::snapshot_elastic_output_fields(
 		const Eigen::MatrixXd &solution, const io::OutGeometryData::ExportOptions &opts,
 		const mesh::Obstacle *obstacle,

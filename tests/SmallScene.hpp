@@ -27,7 +27,8 @@ namespace polyfem::test
 		Quad,
 		Tet,
 		Hex,
-		Prism
+		Prism,
+		Pyramid
 	};
 
 	struct GridMesh
@@ -39,7 +40,7 @@ namespace polyfem::test
 	};
 
 	/// Grid of the unit square or cube with n cells per side; triangles, tets and
-	/// prisms split every quad or hex.
+	/// prisms split every quad or hex, pyramids split a hex into one per face.
 	/// @param map  deformation applied to the vertices
 	/// @param body body id from the centroid of the undeformed cell (default: 1)
 	inline GridMesh grid_mesh(
@@ -47,7 +48,7 @@ namespace polyfem::test
 		const std::function<Eigen::Vector3d(const Eigen::Vector3d &)> &map = nullptr,
 		const std::function<int(const Eigen::Vector3d &)> &body = nullptr)
 	{
-		const bool is_volume = type == Cell::Tet || type == Cell::Hex || type == Cell::Prism;
+		const bool is_volume = type != Cell::Triangle && type != Cell::Quad;
 		const int nz = is_volume ? n : 0;
 
 		GridMesh mesh;
@@ -85,6 +86,11 @@ namespace polyfem::test
 					case Cell::Prism:
 						split = {{0, 1, 2, 4, 5, 6}, {0, 2, 3, 4, 6, 7}};
 						break;
+					case Cell::Pyramid:
+						h.push_back(mesh.vertices.size());
+						mesh.vertices.emplace_back((i + 0.5) / n, (j + 0.5) / n, (k + 0.5) / n);
+						split = {{0, 1, 2, 3, 8}, {4, 7, 6, 5, 8}, {0, 3, 7, 4, 8}, {1, 5, 6, 2, 8}, {0, 4, 5, 1, 8}, {3, 2, 6, 7, 8}};
+						break;
 					}
 					for (std::vector<int> &cell : split)
 					{
@@ -121,6 +127,8 @@ namespace polyfem::test
 				return 5;
 			case Cell::Prism:
 				return 6;
+			case Cell::Pyramid:
+				return 7;
 			}
 			throw std::runtime_error("unknown cell type");
 		}();
