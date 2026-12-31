@@ -303,6 +303,50 @@ TEST_CASE("mixed assembly preserves cached values across quadrature changes", "[
 	}
 }
 
+TEST_CASE("mixed nonlinear assembly can reuse the pattern when zeros appear and disappear", "[assembler][cache]")
+{
+	utils::NThread::get().set_num_threads(2);
+	// The gradient of the only basis is along x: the temperature acts on the y component only after a shear.
+	ElementBases element = make_synthetic_element_bases(2, 1);
+	element.has_parameterization = false;
+	element.set_quadrature([](quadrature::Quadrature &quadrature) { quadrature::TriQuadrature().get_quadrature(2, quadrature); });
+	element.set_bases_func([](const Eigen::MatrixXd &points, std::vector<AssemblyValues> &values) {
+		values[0].val = (1 + points.col(0).array()).matrix();
+	});
+	element.set_grads_func([](const Eigen::MatrixXd &points, std::vector<AssemblyValues> &values) {
+		values[0].grad.setZero(points.rows(), 2);
+		values[0].grad.col(0).setOnes();
+	});
+	const std::vector<ElementBases> bases{element};
+	AssemblyValsCache cache;
+	cache.init_empty();
+
+	ThermoElasticity assembler;
+	assembler.set_size(2);
+	assembler.add_multimaterial(0, json{{"alpha", 0.01}, {"T0", 0.0}, {"elastic_material", {{"type", "NeoHookean"}, {"E", 100.0}, {"nu", 0.3}}}},
+								Units(), test_resources());
+	const MixedNLAssembler::SolutionSplitter split = [](const Eigen::MatrixXd &x, Eigen::MatrixXd &phi, Eigen::MatrixXd &psi) {
+		phi = x.topRows(2);
+		psi = x.bottomRows(1);
+	};
+	const auto hessian = [&](const Eigen::Vector3d &x, SparseMatrixCache &matrix_cache) {
+		StiffnessMatrix result;
+		assembler.assemble_hessian(false, 1, 1, false, bases, bases, bases, cache, cache, 0, 0, x, Eigen::MatrixXd(), split, matrix_cache, result);
+		return Eigen::MatrixXd(result);
+	};
+
+	const Eigen::Vector3d rest(0, 0, 0), deformed(0.1, 0.2, 0.5);
+	SparseMatrixCache reused;
+	for (const Eigen::Vector3d &x : {rest, deformed, rest})
+	{
+		SparseMatrixCache fresh;
+		require_approx_matrix(hessian(x, reused), hessian(x, fresh), 1e-12);
+	}
+	SparseMatrixCache fresh;
+	CHECK(hessian(rest, reused)(1, 2) == 0);
+	CHECK(std::abs(hessian(deformed, fresh)(1, 2)) > 1e-3);
+}
+
 TEST_CASE("cached nonlinear assembly handles mixed global mappings", "[assembler][cache]")
 {
 	const int geometry_dim = GENERATE(2, 3);

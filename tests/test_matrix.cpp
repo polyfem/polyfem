@@ -303,3 +303,29 @@ TEST_CASE("cache compressed export", "[matrix]")
 	REQUIRE(empty_cached.cols() == 4);
 	REQUIRE(empty_cached.nonZeros() == 0);
 }
+
+TEST_CASE("a cache without the mapping gives the same matrix and records no positions", "[matrix]")
+{
+	SparseMatrixCache with_mapping(6), without_mapping(6);
+	without_mapping.disable_mapping();
+	SparseMatrixCache thread_cache(without_mapping); // as in the assembly with several threads
+
+	Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(6, 6);
+	for (int e = 0; e < 5; ++e)
+		for (int i = e; i < e + 2; ++i)
+			for (int j = e; j < e + 2; ++j)
+			{
+				const double value = 1 + e + 10 * i - 3 * j;
+				expected(i, j) += value;
+				with_mapping.add_value(e, i, j, value);
+				(e < 3 ? without_mapping : thread_cache).add_value(e, i, j, value);
+			}
+	CHECK(with_mapping.element_entries_size() == 20);
+	CHECK(without_mapping.element_entries_size() == 0);
+	CHECK(thread_cache.element_entries_size() == 0);
+
+	CHECK(Eigen::MatrixXd(with_mapping.get_matrix()) == expected);
+	thread_cache.prune();
+	without_mapping += thread_cache;
+	CHECK(Eigen::MatrixXd(without_mapping.get_matrix(/*compute_mapping=*/false)) == expected);
+}

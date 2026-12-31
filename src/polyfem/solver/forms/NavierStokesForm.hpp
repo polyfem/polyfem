@@ -48,6 +48,7 @@ namespace polyfem::solver
 		double t_;
 		bool is_volume_;
 		StiffnessMatrix stokes_stiffness_;
+		mutable utils::SparseMatrixCache convection_cache_; ///< Pattern of the convection matrix, which depends only on the bases
 	};
 
 	/// Constant saddle-point coupling between velocity and pressure.

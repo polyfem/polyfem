@@ -29,15 +29,19 @@ namespace
 		int n_bases = 0;
 	};
 
-	SquareSpace make_square_space(const int left_boundary_id = 1)
+	/// Quadratic bases on the unit square with n x n cells
+	SquareSpace make_square_space(const int left_boundary_id = 1, const int n = 1)
 	{
-		Eigen::MatrixXd vertices(4, 2);
-		vertices << 0, 0,
-			1, 0,
-			1, 1,
-			0, 1;
-		Eigen::MatrixXi cells(1, 4);
-		cells << 0, 1, 2, 3;
+		Eigen::MatrixXd vertices((n + 1) * (n + 1), 2);
+		Eigen::MatrixXi cells(n * n, 4);
+		for (int j = 0; j <= n; ++j)
+			for (int i = 0; i <= n; ++i)
+			{
+				const int v = j * (n + 1) + i;
+				vertices.row(v) << double(i) / n, double(j) / n;
+				if (i < n && j < n)
+					cells.row(j * n + i) << v, v + 1, v + n + 2, v + n + 1;
+			}
 
 		SquareSpace space;
 		space.mesh = mesh::Mesh::create(mesh::MeshData(vertices, cells));
@@ -269,6 +273,39 @@ TEST_CASE("periodic boundary form builds equality constraints", "[periodic][cons
 	}
 	CHECK(positive.isOnes());
 	CHECK((-negative).isOnes());
+}
+
+TEST_CASE("periodic boundary form pairs every node with the nearest one", "[periodic][constraints]")
+{
+	// The larger tolerance contains several nodes, whose distance is 1/20.
+	const double tolerance = GENERATE(1e-5, 0.12);
+	CAPTURE(tolerance);
+	const int n = 10;
+	const SquareSpace space = make_square_space(1, n);
+	const solver::PeriodicBoundaryLagrangianForm form(
+		space.n_bases, 1, *space.mesh, space.bases, space.local_boundary, {{1, 2}}, tolerance);
+
+	std::vector<RowVectorNd> nodes(space.n_bases);
+	for (const basis::ElementBases &element : space.bases)
+		for (const basis::Basis &basis : element.bases)
+			nodes[basis.global()[0].index] = basis.global()[0].node;
+
+	const Eigen::MatrixXd A(form.constraint_matrix());
+	REQUIRE(A.rows() == 2 * n + 1);
+	Eigen::VectorXi count = Eigen::VectorXi::Zero(space.n_bases);
+	for (int row = 0; row < A.rows(); ++row)
+	{
+		int left, right;
+		const double min = A.row(row).minCoeff(&left), max = A.row(row).maxCoeff(&right);
+		CHECK(A.row(row).cwiseAbs().sum() == 2);
+		CHECK(min == -max);
+		if (nodes[left](0) > 0.5)
+			std::swap(left, right);
+		CHECK((nodes[left] + point(1, 0) - nodes[right]).norm() < 1e-12);
+		++count(left);
+		++count(right);
+	}
+	CHECK(count.maxCoeff() == 1);
 }
 
 TEST_CASE("periodic boundary form accepts boundary ID zero", "[periodic][constraints]")

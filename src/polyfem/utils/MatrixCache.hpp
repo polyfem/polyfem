@@ -76,11 +76,17 @@ namespace polyfem::utils
 		inline size_t triplet_count() const override { return entries_.size() + mat_.nonZeros(); }
 		inline bool is_sparse() const override { return true; }
 		inline size_t mapping_size() const { return mapping_.size(); }
+		/// number of recorded (row, column) positions of the elements
+		size_t element_entries_size() const;
+
+		/// Do not record the positions of the entries of every element. They are needed only to reuse the
+		/// pattern in the next assembly; without them get_matrix must not compute the mapping.
+		void disable_mapping() { record_element_entries_ = false; }
 
 		struct CachedElementWriter
 		{
 			double *values;
-			const int *positions;
+			const StiffnessMatrix::StorageIndex *positions;
 
 			void add(double value) { values[*positions++] += value; }
 		};
@@ -117,16 +123,19 @@ namespace polyfem::utils
 		const std::vector<Eigen::Triplet<double>> &entries() const { return entries_; }
 
 	private:
-		size_t size_;
+		using StorageIndex = StiffnessMatrix::StorageIndex;
+
+		size_t size_ = 0;
 		StiffnessMatrix tmp_, mat_;
 		std::vector<Eigen::Triplet<double>> entries_;              ///< contains global matrix indices and corresponding value
 		std::vector<std::vector<std::pair<int, size_t>>> mapping_; ///< maps row indices to column index/local index pairs
-		std::vector<int> inner_index_, outer_index_;               ///< saves inner/outer indices for sparse matrix
+		std::vector<StorageIndex> inner_index_, outer_index_;      ///< saves inner/outer indices for sparse matrix
 		std::vector<double> values_;                               ///< buffer for values (corresponds to inner/outer_index_ structure for sparse matrix)
 		const SparseMatrixCache *main_cache_ = nullptr;
 
-		std::vector<std::vector<int>> second_cache_;                         ///< maps element index to local index
+		std::vector<std::vector<StorageIndex>> second_cache_;                ///< maps element index to local index
 		std::vector<std::vector<std::pair<int, int>>> second_cache_entries_; ///< maps element indices to global matrix indices
+		bool record_element_entries_ = true;                                 ///< whether add_value fills second_cache_entries_
 		int current_e_ = -1;
 		int current_e_index_ = -1;
 
@@ -140,7 +149,7 @@ namespace polyfem::utils
 			return main_cache()->mapping_;
 		}
 
-		inline const std::vector<std::vector<int>> &second_cache() const
+		inline const std::vector<std::vector<StorageIndex>> &second_cache() const
 		{
 			return main_cache()->second_cache_;
 		}

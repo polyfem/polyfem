@@ -64,6 +64,6 @@ namespace polyfem::solver
 		Eigen::VectorXd x_prev_;
 		double phi_row_weight_ = 1;
 		double psi_row_weight_ = 1;
-		mutable std::unique_ptr<utils::MatrixCache> mat_cache_;
+		mutable std::unique_ptr<utils::MatrixCache> mat_cache_; ///< Pattern of the Hessian, which depends only on the bases
 	};
 } // namespace polyfem::solver

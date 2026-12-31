@@ -235,6 +235,17 @@ namespace polyfem
 			return a < b ? 1.0 : 0.0;
 		}
 
+		/// Coordinates and time of the evaluation that runs on this thread. A compiled expression reads
+		/// them from here, so all threads and all copies of an ExpressionValue can share it.
+		static thread_local struct
+		{
+			double x, y, z, t;
+		} arguments;
+		static double argument_x() { return arguments.x; }
+		static double argument_y() { return arguments.y; }
+		static double argument_z() { return arguments.z; }
+		static double argument_t() { return arguments.t; }
+
 		ExpressionValue::ExpressionValue()
 		{
 			clear();
@@ -249,6 +260,7 @@ namespace polyfem
 			tfunc_ = nullptr;
 			value_ = 0;
 			index_ = -1;
+			compiled_expr_ = nullptr;
 		}
 
 		void ExpressionValue::init(const double val)
@@ -292,13 +304,11 @@ namespace polyfem
 
 			expr_ = expr;
 
-			double x = 0, y = 0, z = 0, t = 0;
-
-			std::vector<te_variable> vars = {
-				{"x", &x, TE_VARIABLE},
-				{"y", &y, TE_VARIABLE},
-				{"z", &z, TE_VARIABLE},
-				{"t", &t, TE_VARIABLE},
+			const std::vector<te_variable> vars = {
+				{"x", (const void *)argument_x, TE_FUNCTION0},
+				{"y", (const void *)argument_y, TE_FUNCTION0},
+				{"z", (const void *)argument_z, TE_FUNCTION0},
+				{"t", (const void *)argument_t, TE_FUNCTION0},
 				{"min", (const void *)min, TE_FUNCTION2},
 				{"max", (const void *)max, TE_FUNCTION2},
 				{"smoothstep", (const void *)smoothstep, TE_FUNCTION1},
@@ -313,16 +323,15 @@ namespace polyfem
 			};
 
 			int err;
-			te_expr *tmp = te_compile(expr.c_str(), vars.data(), vars.size(), &err);
-			if (!tmp && !file_error.empty())
+			compiled_expr_.reset(te_compile(expr.c_str(), vars.data(), vars.size(), &err), te_free);
+			if (!compiled_expr_ && !file_error.empty())
 				log_and_throw_error("Unable to read a matrix from the file '{}': {}", expr, file_error);
-			if (!tmp)
+			if (!compiled_expr_)
 			{
 				logger().error("Unable to parse: {}", expr);
 				logger().error("Error near character {}.", err);
 				log_and_throw_error("Invalid expression '{}'.", expr);
 			}
-			te_free(tmp);
 		}
 
 		void ExpressionValue::init(const json &vals, const io::ResourceIO &resources)
@@ -518,35 +527,8 @@ namespace polyfem
 			}
 			else
 			{
-
-				std::vector<te_variable> vars = {
-					{"x", &x, TE_VARIABLE},
-					{"y", &y, TE_VARIABLE},
-					{"z", &z, TE_VARIABLE},
-					{"t", &t, TE_VARIABLE},
-					{"min", (const void *)min, TE_FUNCTION2},
-					{"max", (const void *)max, TE_FUNCTION2},
-					{"smoothstep", (const void *)smoothstep, TE_FUNCTION1},
-					{"half_smoothstep", (const void *)half_smoothstep, TE_FUNCTION1},
-					{"deg2rad", (const void *)deg2rad, TE_FUNCTION1},
-					{"rotate_2D_x", (const void *)rotate_2D_x, TE_FUNCTION3},
-					{"rotate_2D_y", (const void *)rotate_2D_y, TE_FUNCTION3},
-					{"if", (const void *)iflargerthanzerothenelse, TE_FUNCTION3},
-					{"compare", (const void *)compare, TE_FUNCTION2},
-					{"smooth_abs", (const void *)smooth_abs, TE_FUNCTION2},
-					{"sign", (const void *)sign, TE_FUNCTION1},
-				};
-
-				int err;
-				te_expr *tmp = te_compile(expr_.c_str(), vars.data(), vars.size(), &err);
-				if (!tmp)
-				{
-					logger().error("Unable to parse: {}", expr_);
-					logger().error("Error near character {}.", err);
-					log_and_throw_error("Invalid expression '{}'.", expr_);
-				}
-				result = te_eval(tmp);
-				te_free(tmp);
+				arguments = {x, y, z, t};
+				result = te_eval(compiled_expr_.get());
 			}
 
 			if (!unit_.base_units().empty())

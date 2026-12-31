@@ -12,6 +12,7 @@
 #include <polyfem/io/ResourceIO.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/JSONUtils.hpp>
+#include <polyfem/utils/MaybeParallelFor.hpp>
 
 #include <Eigen/Dense>
 
@@ -218,6 +219,44 @@ TEST_CASE("expression", "[utils]")
 
 	std::filesystem::remove(python_file);
 #endif
+}
+
+TEST_CASE("an expression can be evaluated by many threads and through copies", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	utils::ExpressionValue expr;
+	expr.init(json("if(x-0.5, max(x, y)*z, min(x, z)) + rotate_2D_x(x, y, t) + deg2rad(t)^2 + pi"), resources);
+	expr.set_unit_type("");
+	const auto expected = [](const double x, const double y, const double z, const double t) {
+		const double pi = 3.14159265358979323846;
+		return (x >= 0.5 ? std::max(x, y) * z : std::min(x, z)) + x * std::cos(t) - y * std::sin(t) + std::pow(t * pi / 180, 2) + pi;
+	};
+
+	utils::ExpressionValue copy = expr;
+	utils::ExpressionValue changed = expr;
+	changed.init(json("y+1"), resources);
+	changed.set_unit_type("");
+
+	const int n_threads = utils::NThread::get().num_threads();
+	utils::NThread::get().set_num_threads(8);
+	const int n = 2000;
+	Eigen::VectorXd error(n), error_copy(n), error_changed(n);
+	utils::maybe_parallel_for(n, [&](int i) {
+		const double x = std::sin(1. * i), y = std::sin(2. * i), z = std::sin(3. * i), t = i * 0.01;
+		error(i) = expr(x, y, z, t) - expected(x, y, z, t);
+		error_changed(i) = changed(x, y, z, t) - (y + 1);
+		error_copy(i) = copy(y, x, z, t) - expected(y, x, z, t);
+	});
+	utils::NThread::get().set_num_threads(n_threads);
+	CHECK(error.lpNorm<Eigen::Infinity>() < 1e-13);
+	CHECK(error_copy.lpNorm<Eigen::Infinity>() < 1e-13);
+	CHECK(error_changed.lpNorm<Eigen::Infinity>() < 1e-15);
+
+	// The copy keeps the old expression after a change of the original.
+	expr.init(json(2.5), resources);
+	CHECK(expr(1, 2, 3, 4) == 2.5);
+	CHECK(copy(1, 2, 3, 0) == Catch::Approx(expected(1, 2, 3, 0)));
+	CHECK_THROWS(expr.init(json("x+"), resources));
 }
 
 TEST_CASE("expression constant classification", "[utils][constant_inputs]")

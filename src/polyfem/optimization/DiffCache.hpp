@@ -52,7 +52,7 @@ namespace polyfem
 			return bdf_order_(step);
 		}
 
-		Eigen::MatrixXd disp_grad(int step = 0) const
+		const Eigen::MatrixXd &disp_grad(int step = 0) const
 		{
 			assert(step < size());
 			if (step < 0)
@@ -60,26 +60,27 @@ namespace polyfem
 			return disp_grad_[step];
 		}
 
-		Eigen::VectorXd u(int step) const
+		/// Solution of a step as a column, a reference because it is read once per element
+		const Eigen::MatrixXd &u(int step) const
 		{
 			assert(step < size());
 			if (step < 0)
-				step += u_.cols();
-			return u_.col(step);
+				step += u_.size();
+			return u_[step];
 		}
-		Eigen::VectorXd v(int step) const
+		const Eigen::MatrixXd &v(int step) const
 		{
 			assert(step < size());
 			if (step < 0)
-				step += v_.cols();
-			return v_.col(step);
+				step += v_.size();
+			return v_[step];
 		}
-		Eigen::VectorXd acc(int step) const
+		const Eigen::MatrixXd &acc(int step) const
 		{
 			assert(step < size());
 			if (step < 0)
-				step += acc_.cols();
-			return acc_.col(step);
+				step += acc_.size();
+			return acc_[step];
 		}
 
 		const StiffnessMatrix &gradu_h(int step) const
@@ -135,9 +136,9 @@ namespace polyfem
 		StiffnessMatrix basis_nodes_to_gbasis_nodes_;
 
 		std::vector<Eigen::MatrixXd> disp_grad_; // macro linear displacement in homogenization
-		Eigen::MatrixXd u_;                      // PDE solution
-		Eigen::MatrixXd v_;                      // velocity in transient elastic simulations
-		Eigen::MatrixXd acc_;                    // acceleration in transient elastic simulations
+		std::vector<Eigen::MatrixXd> u_;         // PDE solution of each step
+		std::vector<Eigen::MatrixXd> v_;         // velocity in transient elastic simulations
+		std::vector<Eigen::MatrixXd> acc_;       // acceleration in transient elastic simulations
 
 		Eigen::VectorXi bdf_order_; // BDF orders used at each time step in forward simulation
 

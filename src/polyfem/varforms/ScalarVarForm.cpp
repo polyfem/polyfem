@@ -9,6 +9,7 @@
 #include <polyfem/problem/ProblemFactory.hpp>
 #include <polyfem/refinement/APriori.hpp>
 
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/forms/lagrangian/BCLagrangianForm.hpp>
 #include <polyfem/solver/forms/lagrangian/MatrixLagrangianForm.hpp>
@@ -16,7 +17,6 @@
 
 #include <polyfem/time_integrator/BDF.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
-#include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
@@ -53,15 +53,12 @@ namespace polyfem::varform
 		boundary_.reset();
 		ass_vals_cache_.init_empty();
 		mass_ass_vals_cache_.init_empty(true);
-		pure_mass_ass_vals_cache_.init_empty(true);
 		rhs_assembler_ = nullptr;
 		mass_.resize(0, 0);
-		pure_mass_.resize(0, 0);
 		avg_mass_ = 0;
 		rhs_.resize(0, 0);
 		primary_assembler_ = nullptr;
 		mass_assembler_ = nullptr;
-		pure_mass_assembler_ = nullptr;
 		t0 = 0;
 		time_steps = 0;
 		dt = 0;
@@ -86,7 +83,6 @@ namespace polyfem::varform
 		assert(primary_assembler_->is_linear());
 		assert(!primary_assembler_->is_tensor());
 		mass_assembler_ = std::make_shared<assembler::Mass>();
-		pure_mass_assembler_ = std::make_shared<assembler::HRZMass>();
 
 		if (!args.contains("preset_problem"))
 		{
@@ -120,7 +116,6 @@ namespace polyfem::varform
 	{
 		set_materials(*primary_assembler_, 1);
 		set_materials(*mass_assembler_, 1);
-		pure_mass_assembler_->set_size(mass_assembler_->size());
 
 		problem->init(mesh);
 	}
@@ -130,7 +125,6 @@ namespace polyfem::varform
 		assert(problem);
 		assert(primary_assembler_);
 		assert(mass_assembler_);
-		assert(pure_mass_assembler_);
 
 		Eigen::VectorXi space_disc_orders, space_disc_ordersq;
 		assign_discr_orders(args["space"], mesh, space_disc_orders, space_disc_ordersq);
@@ -231,14 +225,12 @@ namespace polyfem::varform
 			logger().info("Building cache...");
 			ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases);
 			mass_ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases, true);
-			pure_mass_ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases, true);
 			logger().info(" took {}s", timer.getElapsedTime());
 		}
 		else
 		{
 			ass_vals_cache_.init_empty();
 			mass_ass_vals_cache_.init_empty(true);
-			pure_mass_ass_vals_cache_.init_empty(true);
 		}
 	}
 
@@ -803,15 +795,7 @@ namespace polyfem::varform
 			solver, A, b, args["output"]["advanced"]["spectrum"],
 			boundary_samples, /*time=*/1, sol);
 
-		// Static scalar solves do not use solver forms, but the current adjoint
-		// implementation requires them through SolveData to compute force derivatives.
-		// TODO: Remove this hack
-		solve_data_.elastic_form = std::make_shared<solver::ElasticForm>(
-			space_.n_bases, *space_.bases, space_.geometry_basis_list(),
-			*primary_assembler_, ass_vals_cache_, 0, 0, mesh_->is_volume(),
-			args["solver"]["advanced"]["jacobian_threshold"],
-			args["solver"]["advanced"]["check_inversion"],
-			args["solver"]["advanced"]["conservative_max_iter"]);
+		// Static scalar solves do not use solver forms, but the derivatives of the loads need the body form.
 		solve_data_.body_form = std::make_shared<solver::BodyForm>(
 			space_.ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, boundary_samples, rhs_, *rhs_assembler_,
@@ -826,7 +810,8 @@ namespace polyfem::varform
 		assert(problem->is_time_dependent());
 		assert(rhs_assembler_ != nullptr);
 
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		auto bdf = time_integrator::ImplicitTimeIntegrator::construct_bdf_integrator(

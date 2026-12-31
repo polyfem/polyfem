@@ -49,16 +49,13 @@ namespace polyfem::varform
 		VarFormBoundaryState boundary_;
 		assembler::AssemblyValsCache ass_vals_cache_;
 		assembler::AssemblyValsCache mass_ass_vals_cache_;
-		assembler::AssemblyValsCache pure_mass_ass_vals_cache_;
 		std::shared_ptr<assembler::RhsAssembler> rhs_assembler_;
 		StiffnessMatrix mass_;
-		StiffnessMatrix pure_mass_;
 		double avg_mass_ = 0;
 		Eigen::MatrixXd rhs_;
 
 		std::shared_ptr<assembler::Assembler> primary_assembler_ = nullptr;
 		std::shared_ptr<assembler::Mass> mass_assembler_ = nullptr;
-		std::shared_ptr<assembler::HRZMass> pure_mass_assembler_ = nullptr;
 		solver::SolveData solve_data_;
 
 		double t0 = 0;

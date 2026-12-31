@@ -1,5 +1,7 @@
+#include <atomic>
 #include <numeric>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/utils/MaybeParallelFor.hpp>
 #include <polyfem/utils/par_for.hpp>
 #include "Jacobian.hpp"
 #include <polyfem/autogen/auto_p_bases.hpp>
@@ -18,6 +20,25 @@ using namespace polyfem::assembler;
 
 namespace polyfem::utils
 {
+	namespace
+	{
+		/// Displaced positions of the points local_pts of one element
+		Eigen::MatrixXd displaced_points(const int dim, const Eigen::MatrixXd &local_pts, const basis::ElementBases &basis, const basis::ElementBases &gbasis, const Eigen::VectorXd &u)
+		{
+			Eigen::MatrixXd cp = Eigen::MatrixXd::Zero(local_pts.rows(), dim);
+			ElementAssemblyValues vals;
+			vals.compute(0, dim == 3, local_pts, basis, gbasis);
+			for (std::size_t j = 0; j < vals.basis_values.size(); ++j)
+				for (const auto &g : vals.basis_values[j].global)
+					cp += g.val * vals.basis_values[j].val * u.segment(g.index * dim, dim).transpose();
+
+			Eigen::MatrixXd mapped;
+			gbasis.eval_geom_mapping(local_pts, mapped);
+			cp += mapped;
+			return cp;
+		}
+	} // namespace
+
 	Eigen::MatrixXd extract_nodes(const int dim, const std::vector<basis::ElementBases> &bases, const std::vector<basis::ElementBases> &gbases, const Eigen::VectorXd &u, int order, int n_elem)
 	{
 		if (n_elem < 0)
@@ -28,20 +49,9 @@ namespace polyfem::utils
 		else
 			autogen::p_nodes_2d(order, local_pts);
 		const int n_basis_per_cell = local_pts.rows();
-		Eigen::MatrixXd cp = Eigen::MatrixXd::Zero(n_elem * n_basis_per_cell, dim);
+		Eigen::MatrixXd cp(n_elem * n_basis_per_cell, dim);
 		for (int e = 0; e < n_elem; ++e)
-		{
-			ElementAssemblyValues vals;
-			vals.compute(e, dim == 3, local_pts, bases[e], gbases[e]);
-
-			for (std::size_t j = 0; j < vals.basis_values.size(); ++j)
-				for (const auto &g : vals.basis_values[j].global)
-					cp.middleRows(e * n_basis_per_cell, n_basis_per_cell) += g.val * vals.basis_values[j].val * u.segment(g.index * dim, dim).transpose();
-
-			Eigen::MatrixXd mapped;
-			gbases[e].eval_geom_mapping(local_pts, mapped);
-			cp.middleRows(e * n_basis_per_cell, n_basis_per_cell) += mapped;
-		}
+			cp.middleRows(e * n_basis_per_cell, n_basis_per_cell) = displaced_points(dim, local_pts, bases[e], gbases[e], u);
 		return cp;
 	}
 
@@ -308,9 +318,12 @@ namespace polyfem::utils
 		// The interval arithmetic needs upward rounding; the caller's mode comes back at the end.
 		return tight::roundUpward([&]() -> std::tuple<bool, int, Tree> {
 			const int order = max_order(bases, gbases);
-			const Eigen::MatrixXd cp = extract_nodes(dim, bases, gbases, u, order);
 			const int n_elem = static_cast<int>(bases.size());
-			const int n_per = cp.rows() / n_elem;
+			Eigen::MatrixXd local_pts;
+			if (dim == 3)
+				autogen::p_nodes_3d(order, local_pts);
+			else
+				autogen::p_nodes_2d(order, local_pts);
 
 			auto run_solve = [threshold, max_iter](auto problem, int e) {
 				Parameters params;
@@ -327,9 +340,9 @@ namespace polyfem::utils
 				return !sols.empty();
 			};
 
-			for (int e = 0; e < n_elem; ++e)
-			{
-				const int o = e * n_per;
+			const auto is_invalid = [&](const int e) {
+				const Eigen::MatrixXd cp = displaced_points(dim, local_pts, bases[e], gbases[e], u);
+				const int o = 0; // first row of the nodes of the element
 				bool invalid = false;
 				if (dim == 2)
 				{
@@ -368,11 +381,26 @@ namespace polyfem::utils
 						throw std::invalid_argument("Order not supported");
 					}
 				}
-				if (invalid)
-				{
-					return {false, e, Tree{}};
-				}
-			}
+				return invalid;
+			};
+
+			// Elements after an invalid one are skipped, so this is the first one for any number of threads.
+			std::atomic<int> first_invalid = n_elem;
+			maybe_parallel_for(n_elem, [&](int start, int end, int) {
+				tight::roundUpward([&] { // each thread has its own rounding mode
+					for (int e = start; e < end && e < first_invalid; ++e)
+					{
+						if (!is_invalid(e))
+							continue;
+						int previous = first_invalid;
+						while (e < previous && !first_invalid.compare_exchange_weak(previous, e))
+							;
+						return;
+					}
+				});
+			});
+			if (first_invalid < n_elem)
+				return {false, first_invalid, Tree{}};
 			return {true, -1, Tree{}};
 		});
 #else

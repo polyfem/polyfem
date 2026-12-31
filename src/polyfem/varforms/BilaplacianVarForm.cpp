@@ -9,6 +9,7 @@
 #include <polyfem/mesh/mesh2D/Mesh2D.hpp>
 #include <polyfem/mesh/mesh3D/Mesh3D.hpp>
 #include <polyfem/problem/ProblemFactory.hpp>
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/time_integrator/BDF.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
@@ -52,12 +53,10 @@ namespace polyfem::varform
 		boundary_.reset();
 		ass_vals_cache_.init_empty();
 		mass_ass_vals_cache_.init_empty(true);
-		pure_mass_ass_vals_cache_.init_empty(true);
 		auxiliary_mass_ass_vals_cache_.init_empty(true);
 		rhs_assembler_ = nullptr;
 		auxiliary_rhs_assembler_ = nullptr;
 		mass_.resize(0, 0);
-		pure_mass_.resize(0, 0);
 		avg_mass_ = 0;
 		rhs_.resize(0, 0);
 		pressure_space_.reset();
@@ -65,7 +64,6 @@ namespace polyfem::varform
 		pressure_ass_vals_cache_.init_empty();
 		primary_assembler_ = nullptr;
 		mass_assembler_ = nullptr;
-		pure_mass_assembler_ = nullptr;
 		mixed_assembler_ = nullptr;
 		pressure_assembler_ = nullptr;
 		t0 = 0;
@@ -128,7 +126,6 @@ namespace polyfem::varform
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(formulation);
 		mass_assembler_ = std::make_shared<assembler::Mass>();
-		pure_mass_assembler_ = std::make_shared<assembler::HRZMass>();
 		mixed_assembler_ = assembler::AssemblerUtils::make_mixed_assembler(formulation);
 		pressure_assembler_ = assembler::AssemblerUtils::make_assembler(assembler::AssemblerUtils::other_assembler_name(formulation));
 
@@ -286,7 +283,6 @@ namespace polyfem::varform
 	{
 		set_materials(*primary_assembler_, 1);
 		set_materials(*mass_assembler_, 1);
-		pure_mass_assembler_->set_size(mass_assembler_->size());
 		problem->init(mesh);
 
 		if (mixed_assembler_)
@@ -332,7 +328,6 @@ namespace polyfem::varform
 		assert(problem);
 		assert(primary_assembler_);
 		assert(mass_assembler_);
-		assert(pure_mass_assembler_);
 
 		Eigen::VectorXi space_disc_orders, space_disc_ordersq;
 		assign_discr_orders(args["space"], solution_space_id_, mesh, space_disc_orders, space_disc_ordersq);
@@ -376,14 +371,12 @@ namespace polyfem::varform
 			logger().info("Building cache...");
 			ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases);
 			mass_ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases, true);
-			pure_mass_ass_vals_cache_.init(mesh.is_volume(), space_.basis_list(), current_bases, true);
 			logger().info(" took {}s", timer.getElapsedTime());
 		}
 		else
 		{
 			ass_vals_cache_.init_empty();
 			mass_ass_vals_cache_.init_empty(true);
-			pure_mass_ass_vals_cache_.init_empty(true);
 		}
 
 		if (space_.disc_orders.maxCoeff() != space_.disc_orders.minCoeff())
@@ -644,7 +637,8 @@ namespace polyfem::varform
 
 	void BilaplacianVarForm::solve_transient_linear(Eigen::MatrixXd &sol)
 	{
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		Eigen::MatrixXd value, pressure;

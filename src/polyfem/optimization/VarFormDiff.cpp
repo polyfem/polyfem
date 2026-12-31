@@ -11,6 +11,7 @@
 
 #include <polysolve/linear/FEMSolver.hpp>
 
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
 #include <polyfem/solver/forms/BarrierContactForm.hpp>
@@ -32,7 +33,8 @@
 #include <algorithm>
 #include <vector>
 #include <cassert>
-#include <vector>
+#include <memory>
+#include <unordered_set>
 
 using namespace polyfem::basis;
 
@@ -151,6 +153,26 @@ namespace polyfem
 			}
 		}
 
+		/// Solves the systems of an adjoint. The solver is kept for all time steps and right-hand sides,
+		/// so that a matrix that stays the same is factorized once.
+		class AdjointSolver
+		{
+		public:
+			explicit AdjointSolver(const varform::DifferentiableVarForm &varform)
+				: solver_(polysolve::linear::Solver::create(varform.get_args()["solver"]["adjoint_linear"], adjoint_logger()))
+			{
+			}
+
+			/// Solve A x = b with the values of b at the fixed rows.
+			void solve(StiffnessMatrix &A, Eigen::VectorXd &b, const std::vector<int> &fixed_rows, Eigen::VectorXd &x)
+			{
+				dirichlet_solve(solver_, A, b, fixed_rows, x, A.rows(), "", false, false, false);
+			}
+
+		private:
+			solver::CachedLinearSolver solver_;
+		};
+
 		Eigen::MatrixXd solve_static_adjoint(const varform::DifferentiableVarForm &varform, const DiffCache &diff_cache, const Eigen::MatrixXd &adjoint_rhs)
 		{
 
@@ -158,8 +180,6 @@ namespace polyfem
 
 			Eigen::MatrixXd adjoint;
 			{
-				auto solver = polysolve::linear::Solver::create(varform.get_args()["solver"]["adjoint_linear"], adjoint_logger());
-
 				StiffnessMatrix A = diff_cache.gradu_h(0).transpose(); // not symmetric with a pressure boundary
 
 				/*
@@ -168,6 +188,7 @@ namespace polyfem
 				*/
 				if (!varform.is_homogenization())
 				{
+					AdjointSolver adjoint_solver(varform);
 					adjoint.setZero(varform.primary_space().ndof(), adjoint_rhs.cols());
 					for (int i = 0; i < b.cols(); i++)
 					{
@@ -176,7 +197,7 @@ namespace polyfem
 
 						Eigen::VectorXd x;
 						x.setZero(tmp.size());
-						dirichlet_solve(*solver, A, tmp, varform.boundary_state().boundary_nodes, x, A.rows(), "", false, false, false);
+						adjoint_solver.solve(A, tmp, varform.boundary_state().boundary_nodes, x);
 
 						adjoint.col(i) = x;
 						adjoint(varform.boundary_state().boundary_nodes, i) = -b(varform.boundary_state().boundary_nodes, i);
@@ -184,6 +205,7 @@ namespace polyfem
 				}
 				else
 				{
+					auto solver = polysolve::linear::Solver::create(varform.get_args()["solver"]["adjoint_linear"], adjoint_logger());
 					solver->analyze_pattern(A, A.rows());
 					solver->factorize(A);
 
@@ -231,6 +253,8 @@ namespace polyfem
 			StiffnessMatrix reduced_mass;
 			replace_rows_by_identity(reduced_mass, varform.mass_matrix(), varform.boundary_state().boundary_nodes);
 
+			AdjointSolver adjoint_solver(varform); // all steps of a linear problem have the same matrix
+
 			Eigen::MatrixXd sum_alpha_p, sum_alpha_nu;
 			for (int i = time_steps; i >= 0; --i)
 			{
@@ -272,10 +296,8 @@ namespace polyfem
 						Eigen::VectorXd b_ = rhs_;
 						b_(varform.boundary_state().boundary_nodes).setZero();
 
-						auto solver = polysolve::linear::Solver::create(varform.get_args()["solver"]["adjoint_linear"], adjoint_logger());
-
 						Eigen::VectorXd x;
-						dirichlet_solve(*solver, A, b_, varform.boundary_state().boundary_nodes, x, A.rows(), "", false, false, false);
+						adjoint_solver.solve(A, b_, varform.boundary_state().boundary_nodes, x);
 						adjoints.col(i + cols_per_adjoint) = x;
 					}
 
@@ -341,6 +363,7 @@ namespace polyfem
 	{
 
 		node_ids = {};
+		std::unordered_set<int> visited;
 
 		const auto &gbases = varform.primary_space().geometry_basis_list();
 		for (const auto &lb : varform.boundary_state().total_local_boundary)
@@ -358,7 +381,7 @@ namespace polyfem
 					{
 						const int g_id = gbases[e].bases[nodes(n)].global()[0].index;
 
-						if (std::count(node_ids.begin(), node_ids.end(), g_id) == 0)
+						if (visited.insert(g_id).second)
 							node_ids.push_back(g_id);
 					}
 				}
@@ -370,6 +393,7 @@ namespace polyfem
 	{
 
 		node_ids = {};
+		std::unordered_set<int> visited;
 
 		const auto &gbases = varform.primary_space().geometry_basis_list();
 		for (const auto &lb : varform.boundary_state().total_local_boundary)
@@ -384,7 +408,7 @@ namespace polyfem
 				{
 					const int g_id = gbases[e].bases[nodes(n)].global()[0].index;
 
-					if (std::count(node_ids.begin(), node_ids.end(), g_id) == 0)
+					if (visited.insert(g_id).second)
 						node_ids.push_back(g_id);
 				}
 			}

@@ -187,13 +187,13 @@ namespace polyfem
 		cur_size_ = 0;
 		n_time_steps_ = n_time_steps;
 
-		u_.setZero(ndof, n_time_steps + 1);
+		u_.assign(n_time_steps + 1, Eigen::MatrixXd::Zero(ndof, 1));
 		disp_grad_.assign(n_time_steps + 1, Eigen::MatrixXd::Zero(dimension, dimension));
 		if (n_time_steps_ > 0)
 		{
 			bdf_order_.setZero(n_time_steps + 1);
-			v_.setZero(ndof, n_time_steps + 1);
-			acc_.setZero(ndof, n_time_steps + 1);
+			v_ = u_;
+			acc_ = u_;
 			// gradu_h_prev_.resize(n_time_steps + 1);
 		}
 		gradu_h_.resize(n_time_steps + 1);
@@ -214,7 +214,7 @@ namespace polyfem
 		const ipc::TangentialCollisions &tangential_adhesion_set,
 		const Eigen::MatrixXd &disp_grad)
 	{
-		u_ = u;
+		u_[0] = u;
 
 		gradu_h_[0] = gradu_h;
 		collision_set_[0] = collision_set;
@@ -243,9 +243,9 @@ namespace polyfem
 	{
 		bdf_order_(cur_step) = cur_bdf_order;
 
-		u_.col(cur_step) = u;
-		v_.col(cur_step) = v;
-		acc_.col(cur_step) = acc;
+		u_[cur_step] = u;
+		v_[cur_step] = v;
+		acc_[cur_step] = acc;
 
 		gradu_h_[cur_step] = gradu_h;
 		// gradu_h_prev_[cur_step] = gradu_h_prev;
@@ -268,7 +268,7 @@ namespace polyfem
 		const ipc::NormalCollisions &normal_adhesion_set,
 		const Eigen::MatrixXd &disp_grad)
 	{
-		u_.col(cur_step) = u;
+		u_[cur_step] = u;
 		gradu_h_[cur_step] = gradu_h;
 		collision_set_[cur_step] = collision_set;
 		smooth_collision_set_[cur_step] = smooth_collision_set;

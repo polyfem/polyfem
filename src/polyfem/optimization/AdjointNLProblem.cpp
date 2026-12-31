@@ -292,8 +292,10 @@ namespace polyfem::solver
 
 			{
 				POLYFEM_SCOPED_TIMER("adjoint solve");
+				// Only the variables read the adjoints, each one those of the states that it affects.
 				for (int i = 0; i < all_varforms_.size(); i++)
-					solve_adjoint_cached(*all_varforms_[i], *all_diff_caches_[i], form_->compute_reduced_adjoint_rhs(x, *all_varforms_[i], *all_diff_caches_[i]));
+					if (active_varform_mask[i])
+						solve_adjoint_cached(*all_varforms_[i], *all_diff_caches_[i], form_->compute_reduced_adjoint_rhs(x, *all_varforms_[i], *all_diff_caches_[i]));
 			}
 
 			{

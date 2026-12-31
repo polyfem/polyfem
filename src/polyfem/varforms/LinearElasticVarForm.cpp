@@ -1,5 +1,6 @@
 #include "LinearElasticVarForm.hpp"
 
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/solver/forms/InertiaForm.hpp>
@@ -187,7 +188,8 @@ namespace polyfem::varform
 		assert(rhs_assembler_ != nullptr);
 		assert(solve_data_.time_integrator != nullptr && "Transient linear elasticity requires an initialized time integrator");
 
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		save_timestep(t0, 0, t0, dt, sol);

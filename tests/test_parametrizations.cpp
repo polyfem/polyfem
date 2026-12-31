@@ -1,7 +1,7 @@
+////////////////////////////////////////////////////////////////////////////////
 #include "SmallScene.hpp"
 
 #include <polyfem/State.hpp>
-////////////////////////////////////////////////////////////////////////////////
 
 #include <polyfem/utils/StringUtils.hpp>
 #include <polyfem/utils/Logger.hpp>
@@ -9,9 +9,13 @@
 #include <polyfem/io/OBJReader.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 
+#include <polyfem/mesh/MeshData.hpp>
+#include <polyfem/optimization/forms/ParametrizedProductForm.hpp>
 #include <polyfem/optimization/parametrization/Parametrizations.hpp>
 #include <polyfem/optimization/parametrization/PeriodicMeshToMesh.hpp>
 #include <polyfem/optimization/parametrization/SplineParametrizations.hpp>
+
+#include "SmallScene.hpp"
 
 #include <iostream>
 #include <fstream>
@@ -137,4 +141,55 @@ TEST_CASE("a periodic mesh is recognized independently of its size", "[parametri
 	Eigen::VectorXd moved = y;
 	moved(2 * 6 + 1) += 0.02 * size;
 	CHECK_THROWS(map.inverse_eval(moved));
+}
+
+TEST_CASE("the linear filter averages over the elements within the radius", "[parametrization]")
+{
+	const test::Cell cell = GENERATE(test::Cell::Triangle, test::Cell::Tet);
+	const double radius = GENERATE(0.01, 0.3, 5.);
+	CAPTURE(int(cell), radius);
+	const test::GridMesh grid = test::grid_mesh(cell, 4, [](const Eigen::Vector3d &p) {
+		return Eigen::Vector3d(p(0) + 0.05 * std::sin(5 * p(1)), p(1) + 0.03 * p(0) * p(0), p(2));
+	});
+	const int dim = cell == test::Cell::Tet ? 3 : 2, n = grid.cells.size();
+	Eigen::MatrixXd vertices(grid.vertices.size(), dim), centers = Eigen::MatrixXd::Zero(n, dim);
+	for (size_t i = 0; i < grid.vertices.size(); ++i)
+		vertices.row(i) = grid.vertices[i].head(dim);
+	Eigen::MatrixXi cells(n, dim + 1);
+	for (int e = 0; e < n; ++e)
+		for (int j = 0; j <= dim; ++j)
+		{
+			cells(e, j) = grid.cells[e][j];
+			centers.row(e) += vertices.row(cells(e, j)) / (dim + 1);
+		}
+
+	const Eigen::VectorXd x = Eigen::VectorXd::NullaryExpr(n, [](const Eigen::Index i) { return 2 + std::sin(1. + 3. * i); });
+	Eigen::VectorXd expected(n);
+	for (int i = 0; i < n; ++i)
+	{
+		const Eigen::VectorXd weights = (radius - (centers.rowwise() - centers.row(i)).rowwise().norm().array()).max(0);
+		expected(i) = weights.dot(x) / weights.sum();
+	}
+	LinearFilter filter(*mesh::Mesh::create(mesh::MeshData(vertices, cells)), radius);
+	CHECK((filter.eval(x) - expected).norm() < 1e-12 * expected.norm());
+}
+
+TEST_CASE("the gradient of a product is the product of the other entries", "[parametrization]")
+{
+	const Eigen::VectorXd x = GENERATE(
+		Eigen::VectorXd(Eigen::Vector4d(2, -3, 0.5, 4)), Eigen::VectorXd(Eigen::Vector4d(2, 0, 0.5, 4)),
+		Eigen::VectorXd(Eigen::Vector4d(0, 0, 0.5, 4)), Eigen::VectorXd(Eigen::VectorXd::Constant(1, 3)));
+	ParametrizedProductForm form(CompositeParametrization{});
+	form.set_weight(1.5);
+	Eigen::VectorXd gradient;
+	form.first_derivative(x, gradient);
+	REQUIRE(gradient.size() == x.size());
+	for (int i = 0; i < x.size(); ++i)
+	{
+		double expected = 1.5;
+		for (int j = 0; j < x.size(); ++j)
+			if (j != i)
+				expected *= x(j);
+		CHECK(gradient(i) == Catch::Approx(expected));
+	}
 }

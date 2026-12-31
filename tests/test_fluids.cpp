@@ -9,6 +9,7 @@
 #include <polyfem/solver/forms/NavierStokesFSIForm.hpp>
 #include <polyfem/solver/forms/PressureForm.hpp>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/utils/par_for.hpp>
 #include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <spdlog/sinks/ostream_sink.h>
@@ -1285,6 +1286,49 @@ TEST_CASE("conditions without a finite element space reach the solid of FSI", "[
 				++n_top;
 			}
 	CHECK(n_top > 0);
+}
+
+TEST_CASE("the forms on a moving mesh do not depend on the number of threads", "[fsi]")
+{
+	const auto cell = GENERATE(test::Cell::Triangle, test::Cell::Quad);
+	CAPTURE(int(cell));
+	test::TempDirectory directory;
+	const auto result = test::run_scene(fsi_scene(directory, cell));
+	const auto data = test::VarFormTestAccess::navier_stokes_fsi_data(*result.state->variational_formulation);
+	const Eigen::VectorXd x = result.solution + 1e-3 * Eigen::VectorXd::NullaryExpr(result.solution.size(), [](const Eigen::Index i) { return std::sin(1. + 3. * i); });
+
+	// One node of the last element far away inverts the elements around it.
+	Eigen::VectorXd inverted = x;
+	const int node = data.mesh_displacement_bases->back().bases[0].global()[0].index;
+	inverted(data.velocity_ndof + data.pressure_ndof + 2 * node) += 10;
+
+	std::vector<Eigen::VectorXd> residuals;
+	std::vector<StiffnessMatrix> jacobians;
+	const int n_threads = utils::NThread::get().num_threads();
+	for (const int threads : {1, 8})
+	{
+		CAPTURE(threads);
+		utils::NThread::get().set_num_threads(threads);
+		residuals.emplace_back();
+		jacobians.emplace_back();
+		data.ale_form->first_derivative(x, residuals.back());
+		data.ale_form->second_derivative(x, jacobians.back());
+		CHECK(data.ale_form->is_step_valid(x, x));
+		CHECK(!data.ale_form->is_step_valid(x, inverted));
+	}
+	utils::NThread::get().set_num_threads(n_threads);
+	CHECK(residuals[0].norm() > 0);
+	CHECK((residuals[0] - residuals[1]).norm() < 1e-13 * residuals[0].norm());
+	CHECK(jacobians[0].nonZeros() == jacobians[1].nonZeros());
+	CHECK((jacobians[0] - jacobians[1]).norm() < 1e-13 * jacobians[0].norm());
+
+	// The derivative of the residual along a direction
+	const Eigen::VectorXd direction = Eigen::VectorXd::NullaryExpr(x.size(), [](const Eigen::Index i) { return std::cos(2. + 5. * i); });
+	Eigen::VectorXd plus, minus;
+	data.ale_form->first_derivative(x + 1e-5 * direction, plus);
+	data.ale_form->first_derivative(x - 1e-5 * direction, minus);
+	const Eigen::VectorXd expected = (plus - minus) / 2e-5;
+	CHECK((jacobians[1] * direction - expected).norm() < 1e-6 * expected.norm());
 }
 
 TEST_CASE("obstacles reach the solid of FSI", "[fsi][contact]")

@@ -1,5 +1,7 @@
 #include <polyfem/varforms/diff/DifferentiableScalarVarForm.hpp>
 
+#include <polyfem/solver/forms/ElasticForm.hpp>
+
 namespace polyfem::varform
 {
 	std::string DifferentiableScalarVarForm::name() const
@@ -14,6 +16,16 @@ namespace polyfem::varform
 		const bool)
 	{
 		ScalarVarForm::solve(solution, initial_condition_override, post_step);
+
+		// The derivatives with respect to the material and the shape evaluate the elastic form, which the
+		// static linear solve does not need.
+		if (!problem->is_time_dependent())
+			solve_data_.elastic_form = std::make_shared<solver::ElasticForm>(
+				space_.n_bases, *space_.bases, space_.geometry_basis_list(),
+				*primary_assembler_, ass_vals_cache_, /*t=*/1, /*dt=*/0, mesh_->is_volume(),
+				args["solver"]["advanced"]["jacobian_threshold"],
+				args["solver"]["advanced"]["check_inversion"],
+				args["solver"]["advanced"]["conservative_max_iter"]);
 	}
 
 	void DifferentiableScalarVarForm::prepare()

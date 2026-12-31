@@ -12,6 +12,7 @@
 #include <polyfem/problem/KernelProblem.hpp>
 #include <polyfem/problem/ProblemFactory.hpp>
 #include <polyfem/solver/ALSolver.hpp>
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/InertiaForm.hpp>
@@ -874,7 +875,8 @@ namespace polyfem::varform
 
 	void StokesVarForm::solve_transient_linear(Eigen::MatrixXd &sol)
 	{
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		Eigen::MatrixXd velocity, pressure;

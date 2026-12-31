@@ -7,6 +7,8 @@
 
 #include <units/units.hpp>
 
+struct te_expr;
+
 namespace polyfem
 {
 	namespace utils
@@ -117,6 +119,7 @@ namespace polyfem
 			int tfunc_coo_;
 
 			std::string expr_;
+			std::shared_ptr<const te_expr> compiled_expr_; ///< expr_ after parsing, set and cleared together with it
 			double value_;
 			std::shared_ptr<const Eigen::MatrixXd> mat_; ///< values by index or time, shared if read from the same file
 			std::vector<ExpressionValue> mat_expr_;

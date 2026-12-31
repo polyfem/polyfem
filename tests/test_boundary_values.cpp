@@ -174,6 +174,27 @@ TEST_CASE("vectors with too few components are rejected", "[boundary_values]")
 	CHECK_THROWS(run_scene(args));
 }
 
+TEST_CASE("a load next to fixed components acts only on the free ones", "[boundary_values]")
+{
+	// Homogeneous strain: the left side is fixed only in x, the bottom only in y, and the other sides are loaded.
+	const Cell cell = GENERATE(Cell::Triangle, Cell::Quad);
+	CAPTURE(int(cell));
+	const double lambda = 3, mu = 2, exx = 0.01, eyy = -0.02;
+	const double sxx = lambda * (exx + eyy) + 2 * mu * exx, syy = lambda * (exx + eyy) + 2 * mu * eyy;
+
+	TempDirectory dir;
+	json args = small_scene(dir.write("mesh.msh", grid_mesh(cell, 3)), {{"type", "LinearElasticity"}, {"lambda", lambda}, {"mu", mu}});
+	args["boundary_conditions"]["dirichlet_boundary"] = {
+		{{"id", 1}, {"value", {0, 7}}, {"dimension", {true, false}}},
+		{{"id", 2}, {"value", {7, 0}}, {"dimension", {false, true}}}};
+	args["boundary_conditions"]["neumann_boundary"] = {{{"id", 3}, {"value", {sxx, 0}}}, {{"id", 4}, {"value", {0, syy}}}};
+	args["output"]["reference"] = {{"solution", {"0.01*x", "-0.02*y"}}, {"gradient", {"0.01", "0", "0", "-0.02"}}};
+	const auto result = run_scene(args);
+	const auto errors = result.state->variational_formulation->compute_errors(result.solution);
+	CHECK(errors.l2_err < 1e-12);
+	CHECK(errors.h1_semi_err < 1e-11);
+}
+
 TEST_CASE("a flux on the side of a scalar problem", "[boundary_values]")
 {
 	// u = x: zero on the left, unit flux on the right and no flux on the other sides.

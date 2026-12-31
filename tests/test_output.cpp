@@ -30,6 +30,7 @@
 #include <polyfem/utils/par_for.hpp>
 #include <polyfem/varforms/VarForm.hpp>
 #include "TestTempPath.hpp"
+#include "SmallScene.hpp"
 #include "VarFormTestAccess.hpp"
 
 #ifdef POLYFEM_WITH_TBB
@@ -90,6 +91,52 @@ TEST_CASE("output interpolation preserves weighted mappings and sample order", "
 		-0.375, 0, 1.375;
 	const StiffnessMatrix interpolation = io::Evaluator::build_interpolation_matrix(3, bases, points, elements);
 	CHECK(Eigen::MatrixXd(interpolation).isApprox(expected, 1e-14));
+}
+
+TEST_CASE("the validity field marks the samples in inverted elements", "[output]")
+{
+	const test::TempDirectory directory;
+	json args = test::small_scene(directory.write("mesh.msh", test::grid_mesh(test::Cell::Triangle, 4)), {{"type", "NeoHookean"}, {"E", 1}, {"nu", 0.3}});
+	args["boundary_conditions"]["dirichlet_boundary"] = {{{"id", 1}, {"value", {0, 0}}}};
+	State state;
+	state.init(args, true);
+	state.load_mesh();
+	auto &form = *state.variational_formulation;
+	test::VarFormTestAccess::prepare(form);
+	const auto debug = test::VarFormTestAccess::debug_data(form);
+	const int n_elements = debug.bases->size();
+
+	// Large displacements invert many elements.
+	const Eigen::MatrixXd solution = Eigen::VectorXd::NullaryExpr(2 * debug.n_bases, [](const Eigen::Index i) { return 0.2 * std::sin(1. + 3. * i); });
+	io::OutputSample sample;
+	sample.element_ids.resize(2 * n_elements + 1);
+	sample.element_ids << Eigen::VectorXi::LinSpaced(n_elements, 0, n_elements - 1), Eigen::VectorXi::LinSpaced(n_elements, n_elements - 1, 0), -1;
+	sample.local_points = Eigen::MatrixXd::Constant(sample.element_ids.size(), 2, 0.25);
+	sample.points = sample.local_points;
+	const auto fields = form.output_fields(sample, solution, {{"validity"}});
+	REQUIRE(fields.size() == 1);
+	REQUIRE(fields[0].values.rows() == sample.element_ids.size());
+
+	int n_inverted = 0;
+	for (int i = 0; i < sample.element_ids.size(); ++i)
+	{
+		const int e = sample.element_ids(i);
+		double area = 1;
+		if (e >= 0)
+		{
+			Eigen::Matrix<double, 3, 2> x;
+			for (int j = 0; j < 3; ++j)
+			{
+				const auto &global = (*debug.bases)[e].bases[j].global()[0];
+				x.row(j) = global.node + solution.middleRows<2>(2 * global.index).transpose();
+			}
+			area = (x(1, 0) - x(0, 0)) * (x(2, 1) - x(0, 1)) - (x(1, 1) - x(0, 1)) * (x(2, 0) - x(0, 0));
+		}
+		CHECK(fields[0].values(i) == (area <= 0 ? 1 : 0));
+		n_inverted += area <= 0;
+	}
+	CHECK(n_inverted > 2);
+	CHECK(n_inverted < n_elements);
 }
 
 TEST_CASE("elastic output reuses samples without changing fields", "[output]")

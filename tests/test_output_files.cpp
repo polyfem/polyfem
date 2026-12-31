@@ -578,6 +578,38 @@ TEST_CASE("the traction force on every type of face is the stress times the area
 	}
 }
 
+TEST_CASE("the normals of a deformed surface are those of the deformed faces", "[output_files][paraview]")
+{
+	// A linear displacement maps planes to planes.
+	const Cell cell = GENERATE(Cell::Tet, Cell::Hex);
+	const TempDirectory directory;
+	json args = small_scene(directory.write("mesh.msh", grid_mesh(cell, 2)), {{"type", "LinearElasticity"}, {"E", 1}, {"nu", 0.3}});
+	args["boundary_conditions"]["dirichlet_boundary"] = on_all_sides({"0.1*x+0.2*y", "-0.1*y+0.3*z", "0.2*x+0.1*z"}, true);
+	args["output"]["directory"] = directory.path().string();
+	args["output"]["paraview"] = {{"file_name", "result.vtu"}, {"volume", false}, {"surface", true}, {"fields", {"displaced_normals", "normals", "solution"}}};
+	const SceneResult result = run_scene(args);
+	result.state->variational_formulation->export_data(result.solution);
+
+	const VtuFile file = read_vtu(directory.path() / "result_surf.vtu");
+	const Eigen::MatrixXd &normals = file.field("normals"), &displaced = file.field("displaced_normals");
+	const Eigen::MatrixXd deformed = file.points + file.field("solution");
+	REQUIRE(displaced.rows() == file.points.rows());
+	REQUIRE(!file.cells.empty());
+	for (const std::vector<int> &face : file.cells)
+	{
+		REQUIRE(face.size() == 3);
+		const auto normal = [&face](const Eigen::MatrixXd &points) {
+			const Eigen::RowVector3d a = points.row(face[0]), b = points.row(face[1]), c = points.row(face[2]);
+			return Eigen::RowVector3d((b - a).cross(c - a).normalized());
+		};
+		for (const int v : face)
+		{
+			const double sign = normals.row(v).dot(normal(file.points)) > 0 ? 1 : -1; // orientation of the triangle in the file
+			CHECK((displaced.row(v) - sign * normal(deformed)).norm() < 1e-9);
+		}
+	}
+}
+
 TEST_CASE("Gmsh files written by polyfem keep the coordinates and the cells", "[output_files][msh]")
 {
 	const Cell cell = GENERATE(Cell::Triangle, Cell::Quad, Cell::Tet, Cell::Hex, Cell::Prism);

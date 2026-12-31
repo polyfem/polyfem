@@ -4,6 +4,7 @@
 
 #include <polyfem/io/Checkpoint.hpp>
 #include <polyfem/solver/ALSolver.hpp>
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/solver/NLHomoProblem.hpp>
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/forms/BarrierContactForm.hpp>
@@ -494,6 +495,111 @@ TEST_CASE("a time-dependent stiffness has its value at the end of the step", "[e
 	args["materials"]["E"] = 1000;
 	CHECK((run_scene(args).solution - expected).norm() > 1e-2 * expected.norm());
 	CHECK((solution - expected).norm() < 1e-10 * expected.norm());
+}
+
+TEST_CASE("a linear solver keeps the factorization only for the same matrix", "[elastic_solve]")
+{
+	/// Counts the factorizations.
+	class CountingSolver : public polysolve::linear::Solver
+	{
+	public:
+		CountingSolver(int &n_factorizations, bool &fails)
+			: n_factorizations_(n_factorizations), fails_(fails), solver_(polysolve::linear::Solver::create(json({{"solver", "Eigen::SparseLU"}}), logger())) {}
+		void analyze_pattern(const StiffnessMatrix &A, const int precond_num) override { solver_->analyze_pattern(A, precond_num); }
+		void factorize(const StiffnessMatrix &A) override
+		{
+			++n_factorizations_;
+			if (fails_)
+				throw std::runtime_error("factorization failed");
+			solver_->factorize(A);
+		}
+		void solve(const Ref<const VectorXd> b, Ref<VectorXd> x) override { solver_->solve(b, x); }
+
+	private:
+		int &n_factorizations_;
+		bool &fails_;
+		std::unique_ptr<polysolve::linear::Solver> solver_;
+	};
+
+	int count = 0;
+	bool fails = false;
+	solver::CachedLinearSolver cached(std::make_unique<CountingSolver>(count, fails));
+	const auto factorizations_of_solve = [&](const StiffnessMatrix &A) {
+		const int before = count;
+		const Eigen::VectorXd expected = Eigen::VectorXd::LinSpaced(A.rows(), 1, 2);
+		Eigen::VectorXd x(A.rows());
+		cached.analyze_pattern(A, A.rows());
+		cached.factorize(A);
+		cached.solve(A * expected, x);
+		CHECK((x - expected).norm() < 1e-12);
+		return count - before;
+	};
+
+	StiffnessMatrix A = Eigen::MatrixXd(Eigen::Vector4d(1, 2, 3, 4).asDiagonal()).sparseView();
+	A.makeCompressed();
+	CHECK(factorizations_of_solve(A) == 1);
+	CHECK(factorizations_of_solve(A) == 0);
+	CHECK(factorizations_of_solve(StiffnessMatrix(A)) == 0);
+
+	A.coeffRef(2, 2) = 5; // value
+	CHECK(factorizations_of_solve(A) == 1);
+	A.coeffRef(0, 1) = 5; // pattern
+	A.makeCompressed();
+	CHECK(factorizations_of_solve(A) == 1);
+	CHECK(factorizations_of_solve(StiffnessMatrix(A.transpose())) == 1); // same values at other places
+	CHECK(factorizations_of_solve(StiffnessMatrix(A.topLeftCorner(3, 3))) == 1);
+	CHECK(factorizations_of_solve(StiffnessMatrix(A.topLeftCorner(3, 3))) == 0);
+
+	// After a failure nothing is kept.
+	fails = true;
+	cached.analyze_pattern(A, A.rows());
+	CHECK_THROWS(cached.factorize(A));
+	fails = false;
+	CHECK(factorizations_of_solve(A) == 1);
+	CHECK(factorizations_of_solve(A) == 0);
+}
+
+TEST_CASE("the heat equation with growing order of BDF and changing boundary values", "[elastic_solve]")
+{
+	const TempDirectory directory;
+	const double dt = 0.05;
+	json args = small_scene(directory.write("mesh.msh", grid_mesh(Cell::Triangle, 3)), {{"type", "Laplacian"}, {"rho", 2}});
+	args["boundary_conditions"]["dirichlet_boundary"] = {dirichlet(1, "1+t^2"), dirichlet(3, "2*t")};
+	args["time"] = {{"dt", dt}, {"time_steps", 6}, {"integrator", {{"type", "BDF"}, {"steps", 3}}}};
+	const SceneResult result = run_scene(args);
+
+	auto &form = *result.state->variational_formulation;
+	StiffnessMatrix stiffness;
+	VarFormTestAccess::build_stiffness_mat(form, stiffness);
+	const Eigen::MatrixXd K(stiffness), M(VarFormTestAccess::mass_matrix(form));
+	const auto debug = VarFormTestAccess::debug_data(form);
+	Eigen::VectorXd x_coordinate(K.rows());
+	for (const basis::ElementBases &element : *debug.bases)
+		for (const basis::Basis &b : element.bases)
+			x_coordinate(b.global()[0].index) = b.global()[0].node(0);
+
+	const std::vector<std::vector<double>> alpha = {{1}, {4 / 3., -1 / 3.}, {18 / 11., -9 / 11., 2 / 11.}};
+	const std::vector<double> beta = {1, 2 / 3., 6 / 11.};
+	std::vector<Eigen::VectorXd> u = {Eigen::VectorXd::Zero(K.rows())};
+	for (int step = 1; step <= 6; ++step)
+	{
+		const int order = std::min(step, 3) - 1;
+		const double t = step * dt;
+		Eigen::VectorXd previous = Eigen::VectorXd::Zero(K.rows());
+		for (int i = 0; i <= order; ++i)
+			previous += alpha[order][i] * u[step - 1 - i];
+		Eigen::MatrixXd A = M + beta[order] * dt * K;
+		Eigen::VectorXd b = M * previous;
+		for (int i = 0; i < K.rows(); ++i)
+			if (x_coordinate(i) < 1e-10 || x_coordinate(i) > 1 - 1e-10)
+			{
+				A.row(i).setZero();
+				A(i, i) = 1;
+				b(i) = x_coordinate(i) < 0.5 ? 1 + t * t : 2 * t;
+			}
+		u.push_back(A.partialPivLu().solve(b));
+	}
+	CHECK((result.solution - u.back()).norm() < 1e-11 * u.back().norm());
 }
 
 TEST_CASE("Rayleigh damping reduces the energy of a free vibration", "[elastic_solve]")

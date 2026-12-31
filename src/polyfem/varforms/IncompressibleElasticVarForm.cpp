@@ -10,6 +10,7 @@
 #include <polyfem/io/Evaluator.hpp>
 #include <polyfem/mesh/mesh2D/Mesh2D.hpp>
 #include <polyfem/mesh/mesh3D/Mesh3D.hpp>
+#include <polyfem/solver/CachedLinearSolver.hpp>
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
@@ -382,7 +383,8 @@ namespace polyfem::varform
 
 	void IncompressibleElasticVarForm::solve_transient_linear(Eigen::MatrixXd &sol)
 	{
-		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
+		const std::unique_ptr<polysolve::linear::Solver> solver = std::make_unique<solver::CachedLinearSolver>(
+			polysolve::linear::Solver::create(args["solver"]["linear"], logger()));
 		logger().info("{}...", solver->name());
 
 		Eigen::MatrixXd displacement, pressure;

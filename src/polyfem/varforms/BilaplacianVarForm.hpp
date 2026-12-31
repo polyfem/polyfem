@@ -85,21 +85,18 @@ namespace polyfem::varform
 		assembler::AssemblyValsCache ass_vals_cache_;
 		assembler::AssemblyValsCache pressure_ass_vals_cache_;
 		assembler::AssemblyValsCache mass_ass_vals_cache_;
-		assembler::AssemblyValsCache pure_mass_ass_vals_cache_;
 		assembler::AssemblyValsCache auxiliary_mass_ass_vals_cache_; ///< for the matrix of the auxiliary space
 
 		std::shared_ptr<assembler::RhsAssembler> rhs_assembler_;
 		std::shared_ptr<assembler::RhsAssembler> auxiliary_rhs_assembler_;
 
 		StiffnessMatrix mass_;
-		StiffnessMatrix pure_mass_;
 
 		double avg_mass_ = 0;
 		Eigen::MatrixXd rhs_;
 
 		std::shared_ptr<assembler::Assembler> primary_assembler_ = nullptr;
 		std::shared_ptr<assembler::Mass> mass_assembler_ = nullptr;
-		std::shared_ptr<assembler::HRZMass> pure_mass_assembler_ = nullptr;
 		std::shared_ptr<assembler::MixedAssembler> mixed_assembler_ = nullptr;
 		std::shared_ptr<assembler::Assembler> pressure_assembler_ = nullptr;
 

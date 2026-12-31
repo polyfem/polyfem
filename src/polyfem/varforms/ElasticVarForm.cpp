@@ -1024,27 +1024,34 @@ namespace polyfem::varform
 				const Eigen::MatrixXd displaced_normals = displaced_output_normals(sample, solution);
 				const Eigen::MatrixXd &normals = displaced_normals.rows() == sample.normals.rows() ? displaced_normals : sample.normals;
 				Eigen::MatrixXd values = Eigen::MatrixXd::Zero(output_rows, actual_dim);
-				for (int i = 0; i < sample.local_points.rows(); ++i)
+				for (int begin = 0, end; begin < sample.local_points.rows(); begin = end)
 				{
-					const int element_id = sample.element_ids(i);
+					// Evaluate the stress once for all consecutive samples of an element.
+					const int element_id = sample.element_ids(begin);
+					end = begin + 1;
+					while (end < sample.local_points.rows() && sample.element_ids(end) == element_id)
+						++end;
 					if (element_id < 0)
 						continue;
 
+					const Eigen::MatrixXd local_points = sample.local_points.middleRows(begin, end - begin);
 					std::vector<assembler::Assembler::NamedMatrix> tensor_flat;
-					const Eigen::MatrixXd local_point = sample.local_points.row(i);
-					primary_assembler_->compute_tensor_value(output_data(element_id, local_point), tensor_flat);
+					primary_assembler_->compute_tensor_value(output_data(element_id, local_points), tensor_flat);
 
 					assert(tensor_flat[0].first == "cauchy_stress");
-					Eigen::Map<Eigen::MatrixXd> tensor(tensor_flat[0].second.data(), actual_dim, actual_dim);
-					values.row(i) = normals.row(i) * tensor;
+					for (int i = begin; i < end; ++i)
+					{
+						const Eigen::MatrixXd tensor = utils::unflatten(tensor_flat[0].second.row(i - begin), actual_dim);
+						values.row(i) = normals.row(i) * tensor;
 
-					double area;
-					const int primitive_id = sample.primitive_ids(i);
-					if (mesh_->is_volume())
-						area = mesh_->n_face_vertices(primitive_id) == 4 ? mesh_->quad_area(primitive_id) : mesh_->tri_area(primitive_id);
-					else
-						area = mesh_->edge_length(primitive_id);
-					values.row(i) *= area;
+						double area;
+						const int primitive_id = sample.primitive_ids(i);
+						if (mesh_->is_volume())
+							area = mesh_->n_face_vertices(primitive_id) == 4 ? mesh_->quad_area(primitive_id) : mesh_->tri_area(primitive_id);
+						else
+							area = mesh_->edge_length(primitive_id);
+						values.row(i) *= area;
+					}
 				}
 				fields.push_back({"traction_force", values, io::OutputField::Association::Point});
 				return;
@@ -1063,14 +1070,15 @@ namespace polyfem::varform
 			&& has_element_samples
 			&& sample.primitive_ids.size() == 0)
 		{
-			const auto invalid_elements = utils::count_invalid(
-				mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), solution);
+			std::vector<bool> is_invalid(mesh_->n_elements(), false);
+			for (const int e : utils::count_invalid(
+					 mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), solution))
+				is_invalid[e] = true;
 			Eigen::MatrixXd validity = Eigen::MatrixXd::Zero(output_rows, 1);
 			for (int i = 0; i < sample.element_ids.size(); ++i)
 			{
-				validity(i) = std::find(
-								  invalid_elements.begin(), invalid_elements.end(), sample.element_ids(i))
-							  != invalid_elements.end();
+				const int e = sample.element_ids(i);
+				validity(i) = e >= 0 && is_invalid[e];
 			}
 			fields.push_back({"validity", validity, io::OutputField::Association::Point});
 		}
@@ -1272,23 +1280,30 @@ namespace polyfem::varform
 
 		const int dim = mesh_->dimension();
 		Eigen::MatrixXd displaced_normals = sample.normals;
-		for (int i = 0; i < sample.local_points.rows(); ++i)
+		for (int begin = 0, end; begin < sample.local_points.rows(); begin = end)
 		{
-			const int element_id = sample.element_ids(i);
+			// Evaluate the bases once for all consecutive samples of an element.
+			const int element_id = sample.element_ids(begin);
+			end = begin + 1;
+			while (end < sample.local_points.rows() && sample.element_ids(end) == element_id)
+				++end;
 			if (element_id < 0)
 				continue;
 
-			Eigen::MatrixXd local_value, local_gradient;
+			Eigen::MatrixXd local_values, local_gradients;
 			io::Evaluator::interpolate_at_local_vals(
 				*mesh_, dim, space_.basis_list(), space_.geometry_basis_list(),
-				element_id, sample.local_points.row(i), solution,
-				local_value, local_gradient);
+				element_id, sample.local_points.middleRows(begin, end - begin), solution,
+				local_values, local_gradients);
 
-			Eigen::MatrixXd deformation = Eigen::MatrixXd::Identity(dim, dim);
-			for (int d = 0; d < dim; ++d)
-				deformation.row(d) += local_gradient.block(0, d * dim, 1, dim);
-			displaced_normals.row(i) = sample.normals.row(i) * deformation.inverse();
-			displaced_normals.row(i).normalize();
+			for (int i = begin; i < end; ++i)
+			{
+				Eigen::MatrixXd deformation = Eigen::MatrixXd::Identity(dim, dim);
+				for (int d = 0; d < dim; ++d)
+					deformation.row(d) += local_gradients.block(i - begin, d * dim, 1, dim);
+				displaced_normals.row(i) = sample.normals.row(i) * deformation.inverse();
+				displaced_normals.row(i).normalize();
+			}
 		}
 		return displaced_normals;
 	}

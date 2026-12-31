@@ -524,6 +524,11 @@ namespace polyfem
 			}
 
 			// Neumann
+			// Only on the degrees of freedom without a Dirichlet condition
+			std::vector<bool> is_dirichlet(rhs.rows(), false);
+			for (const int node : bounday_nodes)
+				is_dirichlet[node] = true;
+
 			Eigen::MatrixXd uv, samples, gtmp, rhs_fun, deform_mat, trafo;
 			Eigen::VectorXi global_primitive_ids;
 			Eigen::MatrixXd points, normals;
@@ -596,9 +601,7 @@ namespace polyfem
 							for (size_t g = 0; g < v.global.size(); ++g)
 							{
 								const int g_index = v.global[g].index * size_ + d;
-								const bool is_neumann = std::find(bounday_nodes.begin(), bounday_nodes.end(), g_index) == bounday_nodes.end();
-
-								if (is_neumann)
+								if (!is_dirichlet[g_index])
 								{
 									rhs(g_index) += rhs_value * v.global[g].val;
 								}
@@ -625,9 +628,7 @@ namespace polyfem
 					for (int d = 0; d < size_; ++d)
 					{
 						const int g_index = n_id * size_ + d;
-						const bool is_neumann = std::find(bounday_nodes.begin(), bounday_nodes.end(), g_index) == bounday_nodes.end();
-
-						if (is_neumann)
+						if (!is_dirichlet[g_index])
 							rhs(g_index) += tmp_val(d);
 					}
 				}

@@ -1,6 +1,8 @@
 set(SOURCES
 	ALSolver.cpp
 	ALSolver.hpp
+	CachedLinearSolver.cpp
+	CachedLinearSolver.hpp
 	FullNLProblem.cpp
 	FullNLProblem.hpp
 	NLProblem.cpp

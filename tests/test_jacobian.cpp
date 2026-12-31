@@ -2,6 +2,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 #include <polyfem/utils/Jacobian.hpp>
+#include <polyfem/utils/par_for.hpp>
 #include <polyfem/autogen/auto_p_bases.hpp>
 
 #include <iomanip>
@@ -281,6 +282,39 @@ TEST_CASE("jacobian-is-valid", "[jacobian]")
 			auto [valid, inv_id, tree] = is_valid(dim, *debug.bases, *debug.geometry_bases, u_inv);
 			REQUIRE(!valid);
 			REQUIRE(inv_id >= 0);
+		}
+	}
+}
+
+TEST_CASE("the validity check finds the first invalid element for any number of threads", "[jacobian]")
+{
+	const int n_threads = NThread::get().num_threads();
+	for (const int dim : {2, 3})
+	{
+		auto state = get_state(dim);
+		const auto debug = test::VarFormTestAccess::debug_data(*state->variational_formulation);
+
+		// Collapse some elements to a point, so that valid elements come first.
+		const int n_elements = debug.bases->size();
+		for (const int start : {n_elements / 3, n_elements / 2, n_elements - 1})
+		{
+			CAPTURE(dim, start);
+			Eigen::VectorXd u = Eigen::VectorXd::Zero(debug.n_bases * dim);
+			for (int e = start; e < n_elements; e += n_elements / 4 + 1)
+				for (const auto &b : (*debug.bases)[e].bases)
+					for (const auto &g : b.global())
+						u.segment(g.index * dim, dim) = -g.node.transpose();
+			const std::vector<int> invalid = count_invalid(dim, *debug.bases, *debug.geometry_bases, u);
+			REQUIRE(!invalid.empty());
+			for (const int threads : {1, 8})
+			{
+				NThread::get().set_num_threads(threads);
+				const auto [valid, first_invalid, tree] = is_valid(dim, *debug.bases, *debug.geometry_bases, u);
+				CHECK(!valid);
+				CHECK(first_invalid == invalid.front());
+				CHECK(std::get<0>(is_valid(dim, *debug.bases, *debug.geometry_bases, 0 * u)));
+			}
+			NThread::get().set_num_threads(n_threads);
 		}
 	}
 }

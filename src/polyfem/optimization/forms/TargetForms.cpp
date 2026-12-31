@@ -62,7 +62,7 @@ namespace polyfem::solver
 				target_varform_->primary_space().geometry_basis_list()[e_ref].eval_geom_mapping(local_pts, pts_ref);
 
 				Eigen::MatrixXd u_ref, grad_u_ref;
-				const Eigen::VectorXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
+				const Eigen::MatrixXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
 				io::Evaluator::interpolate_at_local_vals(target_varform_->get_mesh(), target_varform_->get_problem().is_scalar(), target_varform_->primary_space().basis_list(), target_varform_->primary_space().geometry_basis_list(), e_ref, local_pts, sol_ref, u_ref, grad_u_ref);
 
 				val = (u_ref + pts_ref - u - pts).rowwise().squaredNorm();
@@ -75,7 +75,7 @@ namespace polyfem::solver
 				target_varform_->primary_space().geometry_basis_list()[e_ref].eval_geom_mapping(local_pts, pts_ref);
 
 				Eigen::MatrixXd u_ref, grad_u_ref;
-				const Eigen::VectorXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
+				const Eigen::MatrixXd &sol_ref = target_diff_cache_->u(target_varform_->get_problem().is_time_dependent() ? params.step : 0);
 				io::Evaluator::interpolate_at_local_vals(target_varform_->get_mesh(), target_varform_->get_problem().is_scalar(), target_varform_->primary_space().basis_list(), target_varform_->primary_space().geometry_basis_list(), e_ref, local_pts, sol_ref, u_ref, grad_u_ref);
 
 				val = 2 * (u + pts - u_ref - pts_ref);

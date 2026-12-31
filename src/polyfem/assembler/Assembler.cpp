@@ -238,7 +238,9 @@ namespace polyfem::assembler
 			{
 				// assert(rows == cols);
 				// cache = std::make_unique<DenseMatrixCache>();
-				cache = std::make_unique<SparseMatrixCache>();
+				auto sparse_cache = std::make_unique<SparseMatrixCache>();
+				sparse_cache->disable_mapping(); // these matrices are assembled once
+				cache = std::move(sparse_cache);
 				cache->reserve(buffer_size);
 				cache->init(rows, cols);
 			}
@@ -619,7 +621,7 @@ namespace polyfem::assembler
 						long int count = 0;
 						for (int k = 0; k < cache.mat().outerSize(); ++k)
 						{
-							for (Eigen::SparseMatrix<double>::InnerIterator it(cache.mat(), k); it; ++it)
+							for (StiffnessMatrix::InnerIterator it(cache.mat(), k); it; ++it)
 							{
 								assert(count < cache.mat().nonZeros());
 								triplets[offset + count++] = Eigen::Triplet<double>(it.row(), it.col(), it.value());
@@ -1077,9 +1079,8 @@ namespace polyfem::assembler
 
 						for (int j = 0; j < local_size; ++j)
 						{
+							// Keep zeros: mat_cache reuses the pattern of the first assembly.
 							const double local_value = local_hessian(i, j);
-							if (local_value == 0)
-								continue;
 
 							const std::vector<basis::Local2Global> *global_j = nullptr;
 							int component_j = -1;

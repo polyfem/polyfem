@@ -4,6 +4,7 @@
 #include <polyfem/optimization/AdjointNLProblem.hpp>
 #include <polyfem/optimization/DiffCache.hpp>
 #include <polyfem/optimization/OptState.hpp>
+#include <polyfem/optimization/VarFormDiff.hpp>
 #include <polyfem/optimization/forms/ParametrizationForm.hpp>
 #include <polyfem/optimization/forms/TransientForm.hpp>
 #include <polyfem/optimization/parametrization/Parametrizations.hpp>
@@ -17,6 +18,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -1101,4 +1103,89 @@ TEST_CASE("prescribed displacement of the vertices of quadratic elements", "[obj
 	OptScene scene({state}, R"([{"type": "dirichlet-nodes", "state": 0, "composition": []}])"_json, R"([{"type": "stress_norm", "state": 0, "power": 2}])"_json);
 	REQUIRE(scene.x.size() == 6);
 	check_gradient(scene, scene.x, 1e-4, 1e-6);
+}
+
+// Without active contacts the matrix of the adjoint is the same in all steps, except in the first ones where the order of BDF grows.
+TEST_CASE("gradient of transient linear elasticity with inactive contact", "[objectives]")
+{
+	const json integrator = GENERATE(json("ImplicitEuler"), json({{"type", "BDF"}, {"steps", 2}}));
+	CAPTURE(integrator.dump());
+
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(Cell::Triangle, 2)), R"({"type": "LinearElasticity", "E": 10, "nu": 0.3, "rho": 1})"_json);
+	state["boundary_conditions"] = R"({"rhs": [0, 1], "dirichlet_boundary": [{"id": 1, "value": [0, 0]}]})"_json;
+	state["time"] = R"({"time_steps": 4, "dt": 0.1})"_json;
+	state["time"]["integrator"] = integrator;
+	state["contact"] = R"({"enabled": true, "use_convergent_formulation": true, "dhat": 1e-3})"_json;
+	state["solver"]["contact"] = R"({"barrier_stiffness": 1})"_json;
+
+	OptScene scene({state}, elastic_variable, json::array({transient("uniform", R"({"type": "position", "state": 0, "dim": 1})"_json)}));
+	check_gradient(scene, scene.x, 1e-4, 1e-6);
+}
+
+TEST_CASE("the adjoint is solved only for the simulations that the variables change", "[objectives]")
+{
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(Cell::Triangle, 2)), R"({"type": "NeoHookean", "E": 10, "nu": 0.3})"_json);
+	state["boundary_conditions"] = R"({"rhs": [0, 1], "dirichlet_boundary": [{"id": 1, "value": [0, 0]}]})"_json;
+	json fixed = state;
+	fixed["boundary_conditions"]["rhs"] = {0.5, 0};
+
+	// The objective (J_0 + 1)^2 / (J_1 + 2) depends on both simulations.
+	const json functional = R"([{"type": "divide", "objective": [
+		{"type": "power", "power": 2, "objective": {"type": "plus-const", "value": 1, "objective": {"type": "position", "state": 0, "dim": 1}}},
+		{"type": "plus-const", "value": 2, "objective": {"type": "position", "state": 1, "dim": 0}}]}])"_json;
+	OptScene scene({state, fixed}, elastic_variable, functional);
+	check_gradient(scene, scene.x, 1e-4, 1e-6);
+	scene.gradient(scene.x); // the simulations of the comparison have removed the adjoints
+	CHECK(scene.opt.diff_caches[0]->adjoint_mat().size() > 0);
+	CHECK(scene.opt.diff_caches[1]->adjoint_mat().size() == 0);
+}
+
+TEST_CASE("the nodes of a surface are listed once", "[objectives]")
+{
+	const Cell cell = GENERATE(Cell::Triangle, Cell::Tet);
+	CAPTURE(int(cell));
+	const bool is_volume = cell == Cell::Tet;
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(cell, 2)), R"({"type": "LinearElasticity", "E": 10, "nu": 0.3})"_json);
+	state["boundary_conditions"]["dirichlet_boundary"] = {{{"id", 1}, {"value", is_volume ? json({0, 0, 0}) : json({0, 0})}}};
+	OptScene scene({state}, elastic_variable, R"([{"type": "position", "state": 0, "dim": 1}])"_json);
+
+	const auto check_ids = [&](std::vector<int> ids, const int expected_size) {
+		CHECK(int(ids.size()) == expected_size);
+		std::sort(ids.begin(), ids.end());
+		CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+	};
+	std::vector<int> ids;
+	compute_surface_node_ids(*scene.opt.varforms[0], 1, ids);
+	check_ids(ids, is_volume ? 9 : 3);
+	compute_total_surface_node_ids(*scene.opt.varforms[0], ids);
+	check_ids(ids, is_volume ? 26 : 8);
+}
+
+TEST_CASE("the solutions of the steps are read without copies", "[objectives]")
+{
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(Cell::Triangle, 1)), R"({"type": "NeoHookean", "E": 100, "nu": 0.3, "rho": 1})"_json);
+	state["boundary_conditions"] = R"({"rhs": [0, 1]})"_json;
+	state["time"] = R"({"time_steps": 2, "dt": 0.1})"_json;
+	OptScene scene({state}, shape_variable, json::array({transient("uniform", R"({"type": "position", "state": 0, "dim": 1})"_json)}));
+	scene.value(scene.x);
+
+	// Free fall with the implicit Euler method: rhs = -force
+	const DiffCache &cache = *scene.opt.diff_caches[0];
+	REQUIRE(cache.size() == 3);
+	const Eigen::Vector3d position(0, -0.01, -0.03), velocity(0, -0.1, -0.2), acceleration(0, -1, -1);
+	for (int step = 0; step < 3; ++step)
+	{
+		REQUIRE(cache.u(step).size() == 8);
+		CHECK(cache.u(step)(1) == Catch::Approx(position(step)).margin(1e-9));
+		CHECK(cache.v(step)(1) == Catch::Approx(velocity(step)).margin(1e-8));
+		if (step > 0)
+			CHECK(cache.acc(step)(1) == Catch::Approx(acceleration(step)).margin(1e-7));
+		CHECK(&cache.u(step) == &cache.u(step - 3));
+		CHECK(&cache.v(step) == &cache.v(step - 3));
+		CHECK(&cache.acc(step) == &cache.acc(step - 3));
+	}
 }

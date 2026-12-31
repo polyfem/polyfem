@@ -6,7 +6,11 @@
 #include <polyfem/Common.hpp>
 #include <polyfem/utils/ElasticityUtils.hpp>
 
+#include <SimpleBVH/BVH.hpp>
+
+#include <array>
 #include <string_view>
+#include <vector>
 
 namespace polyfem::solver
 {
@@ -633,31 +637,32 @@ namespace polyfem::solver
 		else
 			mesh.face_barycenters(barycenters);
 
-		RowVectorNd min, max;
-		mesh.bounding_box(min, max);
-		// TODO: more efficient way
+		std::vector<std::array<Eigen::Vector3d, 2>> points(barycenters.rows());
 		for (int i = 0; i < barycenters.rows(); i++)
 		{
-			auto center_i = barycenters.row(i);
-			for (int j = 0; j <= i; j++)
+			Eigen::Vector3d center = Eigen::Vector3d::Zero();
+			center.head(barycenters.cols()) = barycenters.row(i);
+			points[i] = {{center, center}};
+		}
+		SimpleBVH::BVH bvh;
+		bvh.init(points);
+
+		std::vector<unsigned int> neighbors;
+		for (int i = 0; i < barycenters.rows(); i++)
+		{
+			const Eigen::Vector3d &center = points[i][0];
+			bvh.intersect_box(center.array() - radius, center.array() + radius, neighbors);
+			for (const unsigned int j : neighbors)
 			{
-				auto center_j = barycenters.row(j);
-				double dist = 0;
-				dist = (center_i - center_j).norm();
+				const double dist = (barycenters.row(i) - barycenters.row(j)).norm();
 				if (dist < radius)
-				{
 					tt_adjacency_list.emplace_back(i, j, radius - dist);
-					if (i != j)
-						tt_adjacency_list.emplace_back(j, i, radius - dist);
-				}
 			}
 		}
 		tt_radius_adjacency.resize(barycenters.rows(), barycenters.rows());
 		tt_radius_adjacency.setFromTriplets(tt_adjacency_list.begin(), tt_adjacency_list.end());
 
-		tt_radius_adjacency_row_sum.setZero(tt_radius_adjacency.rows());
-		for (int i = 0; i < tt_radius_adjacency.rows(); i++)
-			tt_radius_adjacency_row_sum(i) = tt_radius_adjacency.row(i).sum();
+		tt_radius_adjacency_row_sum = tt_radius_adjacency * Eigen::VectorXd::Ones(tt_radius_adjacency.cols());
 	}
 
 	int LinearFilter::inverse_size(int y_size) const
