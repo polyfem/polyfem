@@ -2,7 +2,7 @@
     {
         "pointer": "/",
         "type": "string",
-        "doc": "Value as an expression of $x,y,z,t$, or a file with one value per element (for materials) or per time (with `time_reference`). Besides the usual functions and constants (sin, exp, sqrt, abs, pi, ...), expressions can use min(a, b), max(a, b), sign(a), if(c, a, b) (a if c >= 0, else b), compare(a, b) (1 if a < b, else 0), smoothstep(a) (from 0 at 0 to 1 at 1), half_smoothstep(a) (from -1 at -1 to 1 at 1), smooth_abs(a, k) (a tanh(k a)), deg2rad(a), rotate_2D_x(x, y, theta) and rotate_2D_y(x, y, theta) (components of the point rotated by theta radians)."
+        "doc": "Value as an expression of $x,y,z,t$, or a file with one value per element of the body (for materials) or per time (with `time_reference`). Besides the usual functions and constants (sin, exp, sqrt, abs, pi, ...), expressions can use min(a, b), max(a, b), sign(a), if(c, a, b) (a if c >= 0, else b), compare(a, b) (1 if a < b, else 0), smoothstep(a) (from 0 at 0 to 1 at 1), half_smoothstep(a) (from -1 at -1 to 1 at 1), smooth_abs(a, k) (a tanh(k a)), deg2rad(a), rotate_2D_x(x, y, theta) and rotate_2D_y(x, y, theta) (components of the point rotated by theta radians). A sign before a power belongs to the whole power, -x^2 is -(x^2)."
     },
     {
         "pointer": "/",
@@ -35,7 +35,7 @@
     {
         "pointer": "/value",
         "type": "string",
-        "doc": "The value as an expression with the same functions as without a unit, or a file with one value per element (for materials) or per time (with `time_reference`)"
+        "doc": "The value as an expression with the same functions as without a unit, or a file with one value per element of the body (for materials) or per time (with `time_reference`)"
     },
     {
         "pointer": "/file_name",

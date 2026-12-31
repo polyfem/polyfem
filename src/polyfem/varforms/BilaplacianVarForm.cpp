@@ -505,7 +505,7 @@ namespace polyfem::varform
 		igl::Timer timer;
 		timer.start();
 		logger().info("Assembling mass mat...");
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density()), mass_, true);
 		avg_mass_ = 0;
 		for (int k = 0; k < mass_.outerSize(); ++k)
 			for (StiffnessMatrix::InnerIterator it(mass_, k); it; ++it)

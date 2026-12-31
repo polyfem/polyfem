@@ -9,6 +9,8 @@
 
 #include <tinyexpr.h>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #ifdef POLYFEM_WITH_PYTHON
@@ -246,6 +248,48 @@ namespace polyfem
 		static double argument_z() { return arguments.z; }
 		static double argument_t() { return arguments.t; }
 
+		/// tinyexpr applies a sign before the power, -x^2 is (-x)^2. Here the signs become factors, which are applied after it.
+		static std::string signs_after_powers(const std::string &expr)
+		{
+			if (expr.find('^') == std::string::npos)
+				return expr;
+
+			std::string result;
+			char previous = '('; // the last operator, or 0 after a number or a name
+			for (size_t i = 0; i < expr.size();)
+			{
+				const char c = expr[i];
+				size_t length = 1;
+				if (std::isdigit((unsigned char)c) || c == '.')
+				{
+					char *end;
+					std::strtod(expr.c_str() + i, &end); // its exponent can have a sign
+					length = std::max<size_t>(1, end - (expr.c_str() + i));
+					previous = 0;
+				}
+				else if (std::isalpha((unsigned char)c))
+				{
+					while (i + length < expr.size() && (std::isalnum((unsigned char)expr[i + length]) || expr[i + length] == '_'))
+						++length;
+					previous = 0;
+				}
+				else if ((c == '-' || c == '+') && previous != 0 && std::string("(,+-*/%").find(previous) != std::string::npos)
+				{
+					// A remainder does not depend on the sign of the divisor.
+					if (c == '-' && previous != '%')
+						result += previous == '/' ? "-1/" : "-1*";
+					++i;
+					continue;
+				}
+				else if (!std::isspace((unsigned char)c) && !(previous == '^' && (c == '-' || c == '+')))
+					previous = c;
+
+				result.append(expr, i, length);
+				i += length;
+			}
+			return result;
+		}
+
 		ExpressionValue::ExpressionValue()
 		{
 			clear();
@@ -259,8 +303,11 @@ namespace polyfem
 			sfunc_ = nullptr;
 			tfunc_ = nullptr;
 			value_ = 0;
+			t_index_.clear();
+			t_tolerance_ = 0;
 			index_ = -1;
 			compiled_expr_ = nullptr;
+			unit_ = units::precise_unit();
 		}
 
 		void ExpressionValue::init(const double val)
@@ -302,7 +349,7 @@ namespace polyfem
 					file_error = e.what();
 			}
 
-			expr_ = expr;
+			expr_ = signs_after_powers(expr);
 
 			const std::vector<te_variable> vars = {
 				{"x", (const void *)argument_x, TE_FUNCTION0},
@@ -323,7 +370,7 @@ namespace polyfem
 			};
 
 			int err;
-			compiled_expr_.reset(te_compile(expr.c_str(), vars.data(), vars.size(), &err), te_free);
+			compiled_expr_.reset(te_compile(expr_.c_str(), vars.data(), vars.size(), &err), te_free);
 			if (!compiled_expr_ && !file_error.empty())
 				log_and_throw_error("Unable to read a matrix from the file '{}': {}", expr, file_error);
 			if (!compiled_expr_)
@@ -337,7 +384,6 @@ namespace polyfem
 		void ExpressionValue::init(const json &vals, const io::ResourceIO &resources)
 		{
 			clear();
-			unit_ = units::precise_unit();
 
 			if (vals.is_number())
 			{
@@ -531,15 +577,23 @@ namespace polyfem
 				result = te_eval(compiled_expr_.get());
 			}
 
-			if (!unit_.base_units().empty())
-			{
-				if (!unit_.is_convertible(unit_type_))
-					log_and_throw_error(fmt::format("Cannot convert {} to {}", units::to_string(unit_), units::to_string(unit_type_)));
+			return to_unit_type(result);
+		}
 
-				result = units::convert(result, unit_, unit_type_);
-			}
+		double ExpressionValue::to_unit_type(const double value) const
+		{
+			if (unit_.base_units().empty())
+				return value;
+			if (!unit_.is_convertible(unit_type_))
+				log_and_throw_error(fmt::format("Cannot convert {} to {}", units::to_string(unit_), units::to_string(unit_type_)));
 
-			return result;
+			return units::convert(value, unit_, unit_type_);
+		}
+
+		Eigen::MatrixXd ExpressionValue::get_mat() const
+		{
+			assert(is_mat());
+			return mat_->unaryExpr([this](const double value) { return to_unit_type(value); });
 		}
 	} // namespace utils
 } // namespace polyfem

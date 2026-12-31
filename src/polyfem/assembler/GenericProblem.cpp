@@ -652,7 +652,7 @@ namespace polyfem
 		{
 			const int size = pts.cols();
 			val.setZero(pts.rows(), pts.cols() * size);
-			if (!has_exact_grad_)
+			if (n_exact_grad_ == 0)
 				return;
 
 			const bool planar = size == 2;
@@ -840,7 +840,7 @@ namespace polyfem
 			if (is_param_valid(params, "reference") && is_param_valid(params["reference"], "solution"))
 			{
 				auto ex = params["reference"]["solution"];
-				has_exact_ = ex.size() > 0;
+				n_exact_ = ex.size();
 				if (ex.is_array())
 				{
 					if (ex.size() > exact_.size())
@@ -857,7 +857,7 @@ namespace polyfem
 			if (is_param_valid(params, "reference") && is_param_valid(params["reference"], "gradient"))
 			{
 				auto ex = params["reference"]["gradient"];
-				has_exact_grad_ = ex.size() > 0;
+				n_exact_grad_ = ex.size();
 				if (ex.is_array())
 				{
 					if (ex.size() > exact_grad_.size())
@@ -872,7 +872,7 @@ namespace polyfem
 			}
 
 			if (is_param_valid(params, "reference"))
-				warn_missing_gradient(has_exact_, has_exact_grad_);
+				warn_missing_gradient(n_exact_ > 0, n_exact_grad_ > 0);
 
 			if (is_param_valid(params, "dirichlet_boundary"))
 			{
@@ -1273,10 +1273,18 @@ namespace polyfem
 			}
 		}
 
+		void GenericTensorProblem::check_reference(const int dim) const
+		{
+			if (n_exact_ > 0 && n_exact_ < dim)
+				log_and_throw_error("The reference solution has {} components, but the solution has {}.", n_exact_, dim);
+			if (n_exact_grad_ > 0 && n_exact_grad_ != dim * dim)
+				log_and_throw_error("The gradient of the reference solution has {} components; it needs {}, one row per component of the solution.", n_exact_grad_, dim * dim);
+		}
+
 		void GenericTensorProblem::clear()
 		{
-			has_exact_ = false;
-			has_exact_grad_ = false;
+			n_exact_ = 0;
+			n_exact_grad_ = 0;
 			is_time_dept_ = false;
 
 			boundary_ids_.clear();
@@ -1517,7 +1525,7 @@ namespace polyfem
 		void GenericScalarProblem::exact_grad(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
 		{
 			val.setZero(pts.rows(), pts.cols());
-			if (!has_exact_grad_)
+			if (n_exact_grad_ == 0)
 				return;
 
 			const bool planar = pts.cols() == 2;
@@ -1544,6 +1552,24 @@ namespace polyfem
 				value.init(Eigen::MatrixXd(Eigen::MatrixXd::Constant(times.size(), 1, constant)));
 				value.set_t(times);
 			}
+
+			/// Change one number of a list, or the value for all times if it is not a list.
+			void update_value(const int id, const int time_step, const double new_value, utils::ExpressionValue &value)
+			{
+				if (value.is_mat())
+				{
+					Eigen::MatrixXd values = value.get_mat();
+					if (time_step < 0 || time_step >= values.size())
+						log_and_throw_error("Invalid time step {} for the update of the {} values of boundary {}.", time_step, values.size(), id);
+					assert(values.cols() == 1);
+					values(time_step) = new_value;
+					value.set_mat(values);
+				}
+				else if (value.is_list())
+					log_and_throw_error("The value of boundary {} is a list of expressions. A single time step can only be changed in a list of numbers.", id);
+				else
+					value.init(new_value);
+			}
 		} // namespace
 
 		void GenericTensorProblem::update_pressure_boundary(const int id, const int time_step, const double val, const std::vector<double> &times)
@@ -1564,19 +1590,7 @@ namespace polyfem
 
 			if (!times.empty())
 				expand_over_time_steps(id, times, pressures_[index].value);
-			if (pressures_[index].value.is_mat())
-			{
-				Eigen::MatrixXd curr_val = pressures_[index].value.get_mat();
-				if (time_step < 0 || time_step >= curr_val.size())
-					log_and_throw_error("Invalid time step {} for the update of {} pressures.", time_step, curr_val.size());
-				assert(curr_val.cols() == 1);
-				curr_val(time_step) = val;
-				pressures_[index].value.set_mat(curr_val);
-			}
-			else
-			{
-				pressures_[index].value.init(val);
-			}
+			update_value(id, time_step, val, pressures_[index].value);
 		}
 
 		void GenericTensorProblem::update_dirichlet_boundary(const int id, const int time_step, const Eigen::VectorXd &val, const std::vector<double> &times)
@@ -1599,19 +1613,7 @@ namespace polyfem
 			{
 				if (!times.empty())
 					expand_over_time_steps(id, times, displacements_[index].value[i]);
-				if (displacements_[index].value[i].is_mat())
-				{
-					Eigen::MatrixXd curr_val = displacements_[index].value[i].get_mat();
-					if (time_step < 0 || time_step >= curr_val.size())
-						log_and_throw_error("Invalid time step {} for the update of {} Dirichlet values.", time_step, curr_val.size());
-					assert(curr_val.cols() == 1);
-					curr_val(time_step) = val(i);
-					displacements_[index].value[i].set_mat(curr_val);
-				}
-				else
-				{
-					displacements_[index].value[i].init(val(i));
-				}
+				update_value(id, time_step, val(i), displacements_[index].value[i]);
 			}
 		}
 
@@ -1767,7 +1769,7 @@ namespace polyfem
 			if (is_param_valid(params, "reference") && is_param_valid(params["reference"], "gradient"))
 			{
 				auto ex = params["reference"]["gradient"];
-				has_exact_grad_ = ex.size() > 0;
+				n_exact_grad_ = ex.size();
 				if (ex.is_array())
 				{
 					if (ex.size() > exact_grad_.size())
@@ -1782,7 +1784,7 @@ namespace polyfem
 			}
 
 			if (is_param_valid(params, "reference"))
-				warn_missing_gradient(has_exact_, has_exact_grad_);
+				warn_missing_gradient(has_exact_, n_exact_grad_ > 0);
 
 			if (is_param_valid(params, "dirichlet_boundary"))
 			{
@@ -1939,6 +1941,12 @@ namespace polyfem
 				check("the initial solution", entry.value, entry.fe_space_id);
 		}
 
+		void GenericScalarProblem::check_reference(const int dim) const
+		{
+			if (n_exact_grad_ > 0 && n_exact_grad_ < dim)
+				log_and_throw_error("The gradient of the reference solution has {} components; it needs {}.", n_exact_grad_, dim);
+		}
+
 		void GenericScalarProblem::clear()
 		{
 			boundary_ids_.clear();
@@ -1946,6 +1954,7 @@ namespace polyfem
 
 			neumann_.clear();
 			dirichlet_.clear();
+			initial_solution_.clear();
 
 			nodal_neumann_.clear();
 			nodal_dirichlet_mat_.clear();
@@ -1958,7 +1967,7 @@ namespace polyfem
 				exact_grad_[i].clear();
 			is_all_ = false;
 			has_exact_ = false;
-			has_exact_grad_ = false;
+			n_exact_grad_ = 0;
 			is_time_dept_ = false;
 		}
 	} // namespace assembler

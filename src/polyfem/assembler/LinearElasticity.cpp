@@ -140,8 +140,7 @@ namespace polyfem
 			Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1> res(size());
 
 			double lambda, mu;
-			// TODO!
-			params_.lambda_mu(0, 0, 0, pt(0).getValue(), pt(1).getValue(), size() == 2 ? 0. : pt(2).getValue(), 0, 0, lambda, mu);
+			params_.uniform(name(), lambda, mu);
 
 			if (size() == 2)
 				autogen::linear_elasticity_2d_function(pt, lambda, mu, res);

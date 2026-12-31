@@ -36,6 +36,8 @@ namespace polyfem::varform
 		const io::CheckpointReader &reader,
 		Eigen::MatrixXd &solution)
 	{
+		if (args["space"]["advanced"]["use_particle_advection"])
+			log_and_throw_error("A simulation with space.advanced.use_particle_advection cannot continue from a checkpoint, the particles are not stored in it.");
 		VarForm::deserialize_checkpoint(reader, solution);
 		validate_checkpoint_solution(solution, stacked_ndof());
 		for (const std::string &path : {
@@ -507,6 +509,8 @@ namespace polyfem::varform
 			log_and_throw_error("Operator splitting supports only space.basis_type Lagrange.");
 		if (args["space"]["advanced"]["use_particle_advection"] && space_.disc_orders.maxCoeff() > 1)
 			log_and_throw_error("space.advanced.use_particle_advection supports only discr_order 1 for the velocity.");
+		if (args["space"]["advanced"]["use_particle_advection"] && !args["output"]["checkpoint"]["path"].get<std::string>().empty())
+			logger().warn("The checkpoints do not contain the particles of space.advanced.use_particle_advection, the simulation cannot continue from them.");
 
 		const int n_vertices = space_.geometry_basis_list().front().bases.size();
 		for (int e = 0; e < mesh.n_elements(); ++e)
@@ -863,13 +867,15 @@ namespace polyfem::varform
 		logger().info("Matrices assembly...");
 		StiffnessMatrix stiffness_viscosity, mixed_stiffness, pressure_stiffness;
 
-		// The components of the velocity are decoupled in the diffusion
-		primary_assembler_->set_size(1);
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, ass_vals_cache_, 0, stiffness_viscosity);
-		primary_assembler_->set_size(mesh_->dimension());
-		const bool has_viscosity = stiffness_viscosity.norm() > 0;
+		const auto assemble_viscosity = [&](const double t) {
+			// The components of the velocity are decoupled in the diffusion
+			primary_assembler_->set_size(1);
+			primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, ass_vals_cache_, t, stiffness_viscosity);
+			primary_assembler_->set_size(mesh_->dimension());
+		};
+		assemble_viscosity(t0 + dt);
 		mass_assembler_->set_size(1);
-		mass_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, mass_ass_vals_cache_, mass_time(mass_assembler_->density()), mass_, true);
 
 		assembler::Laplacian lapl_assembler;
 		lapl_assembler.set_size(1);
@@ -891,6 +897,12 @@ namespace polyfem::varform
 			const double time = t0 + t * dt;
 			logger().info("{}/{} steps, t={}s", t, time_steps, time);
 
+			if (t > 1 && primary_assembler_->is_time_dependent())
+			{
+				assemble_viscosity(time);
+				solver.set_diffusion(mass_, stiffness_viscosity, bnd_nodes, dt, args["solver"]["linear"]);
+			}
+
 			logger().info("Advection...");
 			if (args["space"]["advanced"]["use_particle_advection"])
 				solver.advection_FLIP(*mesh_, gbases, space_.basis_list(), velocity, dt, local_pts);
@@ -905,7 +917,7 @@ namespace polyfem::varform
 				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, velocity, Eigen::MatrixXd(), time);
 
 			logger().info("Solving diffusion...");
-			if (has_viscosity)
+			if (stiffness_viscosity.norm() > 0)
 				solver.solve_diffusion_1st(mass_, bnd_nodes, velocity);
 			logger().info("Diffusion solved!");
 

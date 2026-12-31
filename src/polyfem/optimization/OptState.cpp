@@ -20,6 +20,8 @@
 
 #include <polysolve/nonlinear/Solver.hpp>
 
+#include <ipc/utils/logger.hpp>
+
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/ostream_sink.h>
@@ -453,6 +455,7 @@ namespace polyfem
 		while (true)
 		{
 			remeshing_requested_ = false;
+			append_to_log_ = remesh_count > 0;
 
 			// Each remeshing round use a unique output directory.
 			json round_args = input_args;
@@ -554,7 +557,7 @@ namespace polyfem
 
 		if (!log_file.empty())
 		{
-			file_sink_ = std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_file, /*truncate=*/true);
+			file_sink_ = std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_file, /*truncate=*/!append_to_log_);
 			// Set the file sink separately from the console so it can save all messages
 			file_sink_->set_level(file_log_level);
 			sinks.push_back(file_sink_);
@@ -581,20 +584,28 @@ namespace polyfem
 		const spdlog::level::level_enum log_level)
 	{
 		set_adjoint_logger(std::make_shared<spdlog::logger>("adjoint-polyfem", sinks.begin(), sinks.end()));
+		// The simulations write to the same log.
+		set_logger(std::make_shared<spdlog::logger>("polyfem", sinks.begin(), sinks.end()));
+		ipc::set_logger(std::make_shared<spdlog::logger>("ipctk", sinks.begin(), sinks.end()));
 
-		// Set the logger at the lowest level, so all messages are passed to the sinks
-		adjoint_logger().set_level(spdlog::level::trace);
-		// An error often ends the program: write it to the log file right away.
-		adjoint_logger().flush_on(spdlog::level::err);
+		for (spdlog::logger *l : {&adjoint_logger(), &logger(), &ipc::logger()})
+		{
+			// Set the logger at the lowest level, so all messages are passed to the sinks
+			l->set_level(spdlog::level::trace);
+			// An error often ends the program: write it to the log file right away.
+			l->flush_on(spdlog::level::err);
+		}
 		set_log_level(log_level);
 	}
 
 	void OptState::set_log_level(const spdlog::level::level_enum log_level)
 	{
+		spdlog::set_level(log_level);
 		if (console_sink_)
 			console_sink_->set_level(log_level);
 		else if (!file_sink_) // the file has its own level
-			adjoint_logger().set_level(log_level);
+			for (spdlog::logger *l : {&adjoint_logger(), &logger(), &ipc::logger()})
+				l->set_level(log_level);
 	}
 
 	void OptState::init(const json &p_args_in, const bool strict_validation)
@@ -661,8 +672,6 @@ namespace polyfem
 		for (int i = 0; i < state_args.size(); ++i)
 		{
 			json cur_args = state_args[i];
-			if (!args["output"]["log"].empty())
-				cur_args["output"]["log"].merge_patch(args["output"]["log"]);
 			// The simulations fall back to an available linear solver if the optimization does.
 			if (args["solver"]["linear"]["enable_overwrite_solver"].get<bool>())
 				cur_args["/solver/linear/enable_overwrite_solver"_json_pointer] = true;
@@ -749,6 +758,12 @@ namespace polyfem
 			{
 				log_and_throw_adjoint_error(
 					"varform::DifferentiableVarForm {}: constraints/hard and constraints/zero_mean are not supported in optimization. Use boundary conditions or constraints/soft.", i);
+			}
+
+			if (needs_adjoint && varform.has_periodic_boundary() && !varform.is_homogenization())
+			{
+				log_and_throw_adjoint_error(
+					"varform::DifferentiableVarForm {}: boundary_conditions/periodic is supported in optimization only with constraints/macro_displacement_gradient.", i);
 			}
 
 			// The Rayleigh damping depends on the previous solution.
@@ -1055,7 +1070,6 @@ namespace polyfem
 			args["solver"]["linear"],
 			args["solver"]["advanced"]["characteristic_length"],
 			strict_validation_);
-		nl_problem->normalize_forms();
 		nl_solver->minimize(*nl_problem, x);
 		return nl_solver->status();
 	}

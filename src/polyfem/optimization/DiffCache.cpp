@@ -182,9 +182,16 @@ namespace polyfem
 		}
 	} // namespace
 
-	void DiffCache::init(const int dimension, const int ndof, const int n_time_steps)
+	void DiffCache::clear()
 	{
 		cur_size_ = 0;
+		revision_.reset();
+		adjoint_mat_.resize(0, 0);
+	}
+
+	void DiffCache::init(const int dimension, const int ndof, const int n_time_steps)
+	{
+		clear();
 		n_time_steps_ = n_time_steps;
 
 		u_.assign(n_time_steps + 1, Eigen::MatrixXd::Zero(ndof, 1));
@@ -348,20 +355,16 @@ namespace polyfem
 				Eigen::MatrixXd vel, acc;
 				if (step == 0)
 				{
-					if (dynamic_cast<time_integrator::BDF *>(solve_data->time_integrator.get()))
-					{
-						const auto bdf_integrator = dynamic_cast<time_integrator::BDF *>(solve_data->time_integrator.get());
-						vel = bdf_integrator->weighted_sum_v_prevs();
-					}
-					else if (dynamic_cast<time_integrator::ImplicitEuler *>(solve_data->time_integrator.get()))
-					{
-						const auto euler_integrator = dynamic_cast<time_integrator::ImplicitEuler *>(solve_data->time_integrator.get());
-						vel = euler_integrator->v_prev();
-					}
-					else
+					const auto &integrator = solve_data->time_integrator;
+					if (!dynamic_cast<time_integrator::BDF *>(integrator.get()) && !dynamic_cast<time_integrator::ImplicitEuler *>(integrator.get()))
 						log_and_throw_error("Differentiable code doesn't support this time integrator!");
 
-					acc.setZero(varform.primary_space().ndof(), 1);
+					vel = integrator->v_prev();
+					initial_velocities_.resize(vel.rows(), integrator->steps());
+					for (int i = 0; i < integrator->steps(); ++i)
+						initial_velocities_.col(i) = integrator->v_prevs()[i];
+
+					acc = integrator->a_prev();
 				}
 				else
 				{

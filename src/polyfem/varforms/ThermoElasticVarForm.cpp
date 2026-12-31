@@ -582,9 +582,9 @@ namespace polyfem::varform
 		timer.start();
 		logger().info("Assembling mass mat...");
 
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density(), has_inertia()), mass_, true);
 		pure_mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
-		temperature_mass_assembler_->assemble(mesh.is_volume(), temperature_space_.n_bases, temperature_space_.basis_list(), temperature_space_.geometry_basis_list(), temperature_mass_ass_vals_cache_, 0, temperature_mass_, true);
+		temperature_mass_assembler_->assemble(mesh.is_volume(), temperature_space_.n_bases, temperature_space_.basis_list(), temperature_space_.geometry_basis_list(), temperature_mass_ass_vals_cache_, mass_time(temperature_mass_assembler_->density()), temperature_mass_, true);
 		temperature_pure_mass_assembler_->assemble(mesh.is_volume(), temperature_space_.n_bases, temperature_space_.basis_list(), temperature_space_.geometry_basis_list(), temperature_pure_mass_ass_vals_cache_, 0, temperature_pure_mass_, true);
 
 		assert(mass_.size() > 0);
@@ -979,6 +979,26 @@ namespace polyfem::varform
 		return stats;
 	}
 
+	ElasticVarForm::FreeStretch ThermoElasticVarForm::free_stretch(const Eigen::MatrixXd &solution, const double time) const
+	{
+		Eigen::MatrixXd displacement, temperature;
+		split_solution(solution, displacement, temperature);
+		if (!thermoelastic_assembler_ || temperature.size() <= 0)
+			return {};
+		const auto parameters = thermoelastic_assembler_->parameters();
+		return [this, temperature, alpha = parameters.at("alpha"), T0 = parameters.at("T0"), time](const int element_id, const Eigen::MatrixXd &local_points) {
+			Eigen::MatrixXd values, gradients, points;
+			io::Evaluator::interpolate_at_local_vals(
+				*mesh_, 1, temperature_space_.basis_list(), temperature_space_.geometry_basis_list(),
+				element_id, local_points, temperature, values, gradients);
+			space_.geometry_basis_list()[element_id].eval_geom_mapping(local_points, points);
+			Eigen::VectorXd stretch(local_points.rows());
+			for (int p = 0; p < stretch.size(); ++p)
+				stretch(p) = std::exp(alpha(local_points.row(p), points.row(p), time, element_id) * (values(p) - T0(local_points.row(p), points.row(p), time, element_id)));
+			return stretch;
+		};
+	}
+
 	std::vector<io::OutputField> ThermoElasticVarForm::output_fields(
 		const io::OutputSample &sample,
 		const Eigen::MatrixXd &solution,
@@ -988,14 +1008,16 @@ namespace polyfem::varform
 		split_solution(solution, displacement, temperature);
 
 		std::vector<io::OutputField> fields =
-			NonlinearElasticVarForm::output_fields(sample, displacement, options);
-		fields.erase(
-			std::remove_if(
-				fields.begin(), fields.end(),
-				[](const io::OutputField &field) {
-					return field.name == "solution" || field.name == "solution_gradient";
-				}),
-			fields.end());
+			NonlinearElasticVarForm::output_fields(sample, displacement, options, free_stretch(solution, sample.time));
+		// The solution has two unknowns with their own names, the displacement is called so only on request.
+		if (options.fields.empty())
+			fields.erase(
+				std::remove_if(
+					fields.begin(), fields.end(),
+					[](const io::OutputField &field) {
+						return field.name == "solution" || field.name == "solution_gradient";
+					}),
+				fields.end());
 
 		if (!mesh_ || temperature.size() <= 0)
 			return fields;

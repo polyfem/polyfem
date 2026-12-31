@@ -78,6 +78,10 @@ namespace polyfem::varform
 		void get_elements(Eigen::MatrixXi &elements) const;
 		QuadratureOrders n_boundary_samples() const;
 
+		/// Number that every change of the mesh, the parameters or the settings increases,
+		/// except changes that are made through the references of get_args() and get_problem().
+		int revision() const { return revision_; }
+
 		void set_vertex_positions(const Eigen::MatrixXd &vertices);
 		virtual void replace_mesh(const std::string &path);
 		/// @brief Let an entry of "geometry" read a mesh that was written from the vertices of this problem.
@@ -95,5 +99,7 @@ namespace polyfem::varform
 		virtual void invalidate_after_geometry_update() = 0;
 		virtual void invalidate_after_parameter_update() = 0;
 		virtual QuadratureOrders boundary_samples(int discr_order, int discr_orderq, int geometry_discr_order) const = 0;
+
+		int revision_ = 0;
 	};
 } // namespace polyfem::varform

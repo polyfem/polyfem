@@ -151,14 +151,7 @@ namespace polyfem::solver
 
 		logger().info("Prefactorization begins...");
 
-		mat_diffusion = mass + dt * stiffness_viscosity;
-
-		solver_diffusion = polysolve::linear::Solver::create(params, logger());
-		// if (solver_type == "Pardiso" || solver_type == "Eigen::SimplicialLDLT" || solver_type == "Eigen::SparseLU")
-		{
-			StiffnessMatrix mat1 = mat_diffusion;
-			prefactorize(*solver_diffusion, mat1, bnd_nodes, mat1.rows(), "");
-		}
+		set_diffusion(mass, stiffness_viscosity, bnd_nodes, dt, params);
 
 		if (pressure_boundary_nodes.size() == 0)
 			mat_projection.resize(stiffness_velocity.rows() + 1, stiffness_velocity.cols() + 1);
@@ -196,6 +189,22 @@ namespace polyfem::solver
 			prefactorize(*solver_projection, mat2, pressure_boundary_nodes, mat2.rows(), "");
 		}
 		logger().info("Prefactorization ends!");
+	}
+
+	void OperatorSplittingSolver::set_diffusion(const StiffnessMatrix &mass,
+												const StiffnessMatrix &stiffness_viscosity,
+												const std::vector<int> &bnd_nodes,
+												const double dt,
+												const json &params)
+	{
+		mat_diffusion = mass + dt * stiffness_viscosity;
+
+		solver_diffusion = polysolve::linear::Solver::create(params, logger());
+		// if (solver_type == "Pardiso" || solver_type == "Eigen::SimplicialLDLT" || solver_type == "Eigen::SparseLU")
+		{
+			StiffnessMatrix mat1 = mat_diffusion;
+			prefactorize(*solver_diffusion, mat1, bnd_nodes, mat1.rows(), "");
+		}
 	}
 
 	int OperatorSplittingSolver::handle_boundary_advection(RowVectorNd &pos)

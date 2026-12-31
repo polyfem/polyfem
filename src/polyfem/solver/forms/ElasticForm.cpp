@@ -235,8 +235,6 @@ namespace polyfem::solver
 
 	void ElasticForm::finish()
 	{
-		for (auto &t : quadrature_hierarchy_)
-			t = Tree();
 		pending_refinement_.reset();
 	}
 

@@ -35,6 +35,7 @@
 #include <limits>
 #include <numeric>
 #include <set>
+#include <unordered_map>
 #include <spdlog/fmt/fmt.h>
 #include <paraviewo/VTMWriter.hpp>
 
@@ -263,6 +264,7 @@ namespace polyfem::varform
 	void VarForm::set_mesh(std::unique_ptr<mesh::Mesh> mesh, const double loading_mesh_time)
 	{
 		flush_output();
+		clear_solve_data();
 		set_obstacle(mesh::Obstacle());
 		mesh_ = std::move(mesh);
 		timings.loading_mesh_time = loading_mesh_time;
@@ -277,6 +279,7 @@ namespace polyfem::varform
 	void VarForm::set_geometry(mesh::LoadedGeometry geometry, const double loading_mesh_time)
 	{
 		flush_output();
+		clear_solve_data();
 		set_obstacle(std::move(geometry.obstacle));
 		mesh_ = std::move(geometry.fem);
 		timings.loading_mesh_time = loading_mesh_time;
@@ -1326,38 +1329,62 @@ namespace polyfem::varform
 		return std::filesystem::weakly_canonical(std::filesystem::path(output_path) / path).string();
 	}
 
+	double VarForm::mass_time(const assembler::Density &density, const bool has_inertia) const
+	{
+		if (!problem->is_time_dependent() || !args.contains("/time/t0"_json_pointer))
+			return 1;
+
+		const double t0 = args["time"]["t0"];
+		if (!has_inertia || !density.is_time_dependent())
+			return t0;
+
+		const auto check = [&](const int element, const double t) {
+			for (int i = 0; i < mesh_->n_cell_vertices(element); ++i)
+			{
+				const RowVectorNd point = mesh_->point(mesh_->element_vertex(element, i));
+				const double initial = density(point, point, t0, element);
+				if (std::abs(density(point, point, t, element) - initial) > 1e-12 * std::abs(initial))
+					log_and_throw_error(
+						"The density or the heat capacity of the body {} changes with time, but the inertia is only implemented for values that are constant in time.",
+						mesh_->get_body_id(element));
+			}
+		};
+
+		const double dt = args["time"]["dt"];
+		const int time_steps = args["time"]["time_steps"];
+		std::set<int> bodies;
+		for (int e = 0; e < mesh_->n_elements(); ++e)
+		{
+			if (bodies.insert(mesh_->get_body_id(e)).second)
+				for (int step = 1; step < time_steps; ++step)
+					check(e, t0 + step * dt);
+			check(e, t0 + time_steps * dt);
+		}
+		return t0;
+	}
+
 	void VarForm::rebuild_node_positions(
 		const std::vector<basis::ElementBases> &bases,
 		const std::vector<int> &node_ids,
 		std::vector<RowVectorNd> &positions)
 	{
-		positions.resize(node_ids.size());
+		positions.assign(node_ids.size(), RowVectorNd());
+
+		std::unordered_map<int, std::vector<int>> entries; // of every node in node_ids
 		for (int n = 0; n < int(node_ids.size()); ++n)
-		{
-			const int node_id = node_ids[n];
-			bool found = false;
-			for (const auto &bs : bases)
-			{
-				for (const auto &b : bs.bases)
+			entries[node_ids[n]].push_back(n);
+
+		for (const auto &bs : bases)
+			for (const auto &b : bs.bases)
+				for (const auto &lg : b.global())
 				{
-					for (const auto &lg : b.global())
-					{
-						if (lg.index == node_id)
-						{
-							positions[n] = lg.node;
-							found = true;
-							break;
-						}
-					}
-
-					if (found)
-						break;
+					const auto it = entries.find(lg.index);
+					if (it == entries.end())
+						continue;
+					for (const int n : it->second)
+						positions[n] = lg.node;
+					entries.erase(it);
 				}
-
-				if (found)
-					break;
-			}
-			assert(found);
-		}
+		assert(entries.empty());
 	}
 } // namespace polyfem::varform

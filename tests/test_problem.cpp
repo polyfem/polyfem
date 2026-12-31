@@ -973,6 +973,65 @@ TEST_CASE("loads and boundary values are converted to the units of the simulatio
 	}
 }
 
+TEST_CASE("updates of boundary values are in the units of the simulation", "[problem][units]")
+{
+	Units units;
+	units.init({{"length", "m"}, {"mass", "kg"}, {"time", "s"}, {"temperature", "K"}, {"characteristic_length", 1}});
+	const auto mesh = tagged_triangle_mesh();
+	Eigen::MatrixXi side(1, 1);
+	side << 0;
+	const Eigen::MatrixXd pts = Eigen::MatrixXd::Constant(1, 2, 0.5);
+	Eigen::MatrixXd normals(1, 2);
+	normals << 0, 1;
+	const std::vector<double> times = {0, 0.1, 0.2};
+
+	const auto values = [&](GenericTensorProblem &problem, const double t) {
+		Eigen::MatrixXd displacement, pressure;
+		problem.dirichlet_bc(*mesh, side, Eigen::MatrixXd(), pts, t, displacement);
+		problem.pressure_bc(*mesh, side, Eigen::MatrixXd(), pts, normals, t, pressure);
+		return Eigen::RowVector3d(displacement(0), displacement(1), pressure(0));
+	};
+	const auto make = [&](const json &x, const json &y, const json &pressure, const bool table) {
+		json dirichlet = bc(1, {x, y}), load = {{"id", 1}, {"value", pressure}};
+		if (table)
+			dirichlet["time_reference"] = load["time_reference"] = times;
+		GenericTensorProblem problem("tensor");
+		problem.set_parameters({{"dirichlet_boundary", json::array({dirichlet})}, {"pressure_boundary", json::array({load})}}, test_resources());
+		problem.set_units(*AssemblerUtils::make_assembler("LinearElasticity"), units);
+		return problem;
+	};
+	const auto check_updates = [&](GenericTensorProblem problem) {
+		const Eigen::RowVector3d initial(1e-3, 0.5, 2e3);
+		for (const double t : times)
+			CHECK((values(problem, t) - initial).norm() < 1e-9);
+		problem.update_dirichlet_boundary(1, 1, Eigen::Vector2d(0.25, 0.75), times);
+		problem.update_pressure_boundary(1, 1, 5, times);
+		CHECK((values(problem, 0) - initial).norm() < 1e-9);
+		CHECK((values(problem, 0.1) - Eigen::RowVector3d(0.25, 0.75, 5)).norm() < 1e-12);
+		CHECK((values(problem, 0.2) - initial).norm() < 1e-9);
+	};
+
+	SECTION("constants")
+	{
+		check_updates(make(with_unit(1, "mm"), 0.5, with_unit(2, "kPa"), false));
+	}
+	SECTION("a formula without variables")
+	{
+		check_updates(make({{"value", "2-1"}, {"unit", "mm"}}, 0.5, {{"value", "4/2"}, {"unit", "kPa"}}, false));
+	}
+	SECTION("one value per time step")
+	{
+		check_updates(make({{"value", {1, 1, 1}}, {"unit", "mm"}}, {0.5, 0.5, 0.5}, {{"value", {2, 2, 2}}, {"unit", "kPa"}}, true));
+	}
+	SECTION("without times")
+	{
+		GenericTensorProblem problem = make(with_unit(1, "mm"), 0.5, with_unit(2, "kPa"), false);
+		problem.update_dirichlet_boundary(1, 0, Eigen::Vector2d(0.25, 0.75));
+		problem.update_pressure_boundary(1, 0, 5);
+		CHECK((values(problem, 0) - Eigen::RowVector3d(0.25, 0.75, 5)).norm() < 1e-12);
+	}
+}
+
 TEST_CASE("temperatures are converted to the units of the simulation", "[problem][units]")
 {
 	Units units;
@@ -1075,6 +1134,48 @@ TEST_CASE("updates of unknown boundaries and time steps throw an exception", "[p
 	CHECK_THROWS_AS(problem.update_pressure_boundary(1, 2, 5), std::exception);
 }
 
+TEST_CASE("the update of one time step keeps the values of the other steps", "[problem]")
+{
+	const auto mesh = tagged_triangle_mesh();
+	const auto times = json::array({0, 0.1, 0.2});
+	const auto setup = [&](GenericTensorProblem &problem, const json &x, const json &y, const json &pressure) {
+		json displacement = bc(1, json::array({x, y})), load = {{"id", 1}, {"value", pressure}};
+		displacement["time_reference"] = load["time_reference"] = times;
+		problem.set_parameters({{"is_time_dependent", true}, {"dirichlet_boundary", json::array({displacement})}, {"pressure_boundary", json::array({load})}}, test_resources());
+	};
+	// The displacement and the pressure at the three times
+	const auto values = [&](const GenericTensorProblem &problem) {
+		Eigen::MatrixXi ids = Eigen::MatrixXi::Zero(1, 1);
+		while (mesh->get_boundary_id(ids(0)) != 1)
+			++ids(0);
+		const Eigen::MatrixXd point = Eigen::MatrixXd::Zero(1, 2);
+		Eigen::MatrixXd result(3, 3), value;
+		for (int i = 0; i < 3; ++i)
+		{
+			problem.dirichlet_bc(*mesh, ids, Eigen::MatrixXd(), point, times[i], value);
+			result.row(i).head(2) = value;
+			problem.pressure_bc(*mesh, ids, Eigen::MatrixXd(), point, point, times[i], value);
+			result(i, 2) = value(0);
+		}
+		return result;
+	};
+
+	GenericTensorProblem numbers("numbers");
+	setup(numbers, {1, 2, 3}, {4, 5, 6}, {7, 8, 9});
+	numbers.update_dirichlet_boundary(1, 1, Eigen::Vector2d(-2, -5));
+	numbers.update_pressure_boundary(1, 2, -9);
+	Eigen::MatrixXd expected(3, 3);
+	expected << 1, 4, 7, -2, -5, 8, 3, 6, -9;
+	CHECK(values(numbers).isApprox(expected));
+
+	GenericTensorProblem expressions("expressions");
+	setup(expressions, {"t", "2*t", "3*t"}, {"1+t", "2+t", "3+t"}, {"1", "10*t", "20*t"});
+	CHECK_THROWS_AS(expressions.update_dirichlet_boundary(1, 1, Eigen::Vector2d(-2, -5)), std::exception);
+	CHECK_THROWS_AS(expressions.update_pressure_boundary(1, 2, -9), std::exception);
+	expected << 0, 1, 1, 0.2, 2.1, 1, 0.6, 3.2, 4;
+	CHECK(values(expressions).isApprox(expected));
+}
+
 TEST_CASE("nodal values follow the last reordering and update", "[problem]")
 {
 	const auto mesh = tagged_triangle_mesh();
@@ -1108,6 +1209,43 @@ TEST_CASE("nodal values follow the last reordering and update", "[problem]")
 	CHECK(value(2) == Eigen::RowVector2d(7, 8));
 	CHECK(problem.all_dimensions_dirichlet(-1));
 	std::filesystem::remove(path);
+}
+
+TEMPLATE_TEST_CASE("a cleared problem is empty", "[problem]", GenericTensorProblem, GenericScalarProblem)
+{
+	const auto mesh = tagged_triangle_mesh();
+	const bool is_scalar = std::is_same_v<TestType, GenericScalarProblem>;
+	const json value = is_scalar ? json(5) : json{5, 5};
+	TestType problem("problem");
+	json params = {
+		{"is_time_dependent", true},
+		{"rhs", value},
+		{"reference", {{"solution", value}, {"gradient", is_scalar ? json{0, 0} : json{0, 0, 0, 0}}}},
+		{"dirichlet_boundary", json::array({bc(1, value)})},
+		{"neumann_boundary", json::array({bc(2, value)})}};
+	for (const std::string key : {"solution", "velocity", "acceleration"})
+		params[key] = json::array({bc(mesh->get_body_id(0), value)});
+	problem.set_parameters(params, test_resources());
+
+	const Eigen::MatrixXi element = Eigen::MatrixXi::Zero(1, 1);
+	const Eigen::MatrixXd pt = Eigen::MatrixXd::Constant(1, 2, 0.25);
+	Eigen::MatrixXd values;
+	problem.initial_solution(*mesh, element, pt, values);
+	REQUIRE(values.minCoeff() == 5);
+
+	problem.clear();
+	problem.initial_solution(*mesh, element, pt, values);
+	CHECK(values.norm() == 0);
+	problem.initial_velocity(*mesh, element, pt, values);
+	CHECK(values.norm() == 0);
+	problem.initial_acceleration(*mesh, element, pt, values);
+	CHECK(values.norm() == 0);
+	CHECK(problem.is_rhs_zero());
+	CHECK_FALSE(problem.has_exact_sol());
+	CHECK_FALSE(problem.is_time_dependent());
+	Eigen::MatrixXd gradient = Eigen::MatrixXd::Ones(1, is_scalar ? 2 : 4);
+	problem.exact_grad(pt, 0, gradient);
+	CHECK(gradient.norm() == 0);
 }
 
 TEST_CASE("a reference solution without a gradient gives defined gradients", "[problem]")
@@ -1266,6 +1404,7 @@ TEST_CASE("the kernel problem reads its parameters", "[problem]")
 	// The values that the input file gets if only the type is set.
 	const json defaults = {{"type", "Kernel"}, {"n_kernels", 0}, {"kernel_distance", 0}, {"kernel_weights", ""}};
 	KernelProblem problem("Kernel", assembler);
+	DiffScalarBase::setVariableCount(9); // as an assembly on the same thread does
 	problem.exact(pts, 1, values);
 	const double expected = values(0);
 	REQUIRE_NOTHROW(problem.set_parameters(defaults, test_resources()));

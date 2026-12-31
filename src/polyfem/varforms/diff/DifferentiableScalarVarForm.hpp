@@ -39,6 +39,7 @@ namespace polyfem::varform
 
 	protected:
 		mesh::Mesh &mutable_mesh() override;
+		void clear_solve_data() override;
 		void invalidate_after_geometry_update() override;
 		void invalidate_after_parameter_update() override;
 		QuadratureOrders boundary_samples(int discr_order, int discr_orderq, int geometry_discr_order) const override;

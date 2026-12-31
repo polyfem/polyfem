@@ -741,7 +741,7 @@ namespace polyfem::varform
 		timer.start();
 		logger().info("Assembling mass mat...");
 
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density(), has_inertia()), mass_, true);
 		pure_mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
 		growth_mass_assembler_->assemble(mesh.is_volume(), growth_space_.n_bases, growth_space_.basis_list(), growth_space_.geometry_basis_list(), growth_mass_ass_vals_cache_, 0, growth_mass_, true);
 
@@ -1801,7 +1801,7 @@ namespace polyfem::varform
 	}
 
 	void GrowthElasticVarForm::grown_stress_at(
-		const int e, const Eigen::MatrixXd &local_pts, const double t,
+		const int e, const Eigen::MatrixXd &local_points, const double t,
 		const Eigen::MatrixXd &displacement, const Eigen::MatrixXd &growth,
 		Eigen::MatrixXd &cauchy, Eigen::MatrixXd &pk1, Eigen::MatrixXd &pk2,
 		Eigen::MatrixXd &von_mises, Eigen::MatrixXd &energy) const
@@ -1813,6 +1813,7 @@ namespace polyfem::varform
 		const int dim = mesh_->dimension();
 		const basis::ElementBases &bs = space_.basis_list()[e];
 		const basis::ElementBases &gbs = space_.geometry_basis_list()[e];
+		const Eigen::MatrixXd local_pts = internal::gradient_points(*mesh_, e, local_points);
 		assembler::ElementAssemblyValues vals;
 		vals.compute(e, mesh_->is_volume(), local_pts, bs, gbs);
 

@@ -40,6 +40,12 @@ namespace polyfem
 				(void)element_id;
 				rhs(assembler, pts, t, val, fe_space_id);
 			}
+			/// Applies the density of the material to values of rhs. A load is a force per mass; the terms of an
+			/// exact solution that do not come from the inertia are forces per volume.
+			virtual void apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
+			{
+				val.array().colwise() *= density.array();
+			}
 			virtual bool is_rhs_zero(const int fe_space_id = -1) const = 0;
 			/// Whether volume loads may depend on time; unknown providers default to true.
 			/// Entries may differ by body/FE space; the mesh partition must stay fixed.
@@ -78,6 +84,9 @@ namespace polyfem
 
 			// Fails if a value for this FE space has fewer components than its solution.
 			virtual void check_components(const int size, const int fe_space_id) const {}
+
+			// Fails if the reference solution or its gradient has too few components for a mesh of this dimension.
+			virtual void check_reference(const int dim) const {}
 
 			virtual bool might_have_no_dirichlet() { return false; }
 			virtual bool is_dimension_dirichet(const int tag, const int dim, const int fe_space_id = -1) const { return true; }

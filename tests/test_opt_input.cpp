@@ -14,6 +14,7 @@
 #include <polyfem/optimization/parametrization/Parametrization.hpp>
 #include <polyfem/optimization/var2sims/VariableToSimulation.hpp>
 #include <polyfem/utils/Logger.hpp>
+#include <polyfem/varforms/NonlinearElasticVarForm.hpp>
 #include <polyfem/varforms/diff/DifferentiableVarForm.hpp>
 
 #include <polysolve/nonlinear/Solver.hpp>
@@ -27,8 +28,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -450,6 +453,17 @@ TEST_CASE("states can use the solution of another state as initial guess", "[opt
 		CHECK(value({2, -1, 1}, false) == Catch::Approx(expected));
 		CHECK_THROWS_WITH(value({2, -1, 1}, true), Catch::Matchers::ContainsSubstring("solve_in_parallel"));
 	}
+	SECTION("loads that depend on the start")
+	{
+		json state = problem.states[0];
+		state["boundary_conditions"]["normal_aligned_neumann_boundary"] = {{{"id", 4}, {"value", 1}}};
+		std::ofstream(args["states"][0]["path"].get<std::string>()) << state;
+		CHECK_NOTHROW(value({-1, 0, 1}, false));
+		CHECK_THROWS_WITH(value({2, -1, 1}, false), Catch::Matchers::ContainsSubstring("normal_aligned_neumann_boundary"));
+		add_contact(problem.states[0], {{"friction_coefficient", 0.1}});
+		std::ofstream(args["states"][0]["path"].get<std::string>()) << problem.states[0];
+		CHECK_THROWS_WITH(value({2, -1, 1}, false), Catch::Matchers::ContainsSubstring("friction"));
+	}
 	SECTION("self edge")
 	{
 		CHECK_THROWS_WITH(value({0, -1, -1}, false), Catch::Matchers::ContainsSubstring("depends on itself"));
@@ -480,6 +494,30 @@ TEST_CASE("the kinetic energy of a moving body is half of the mass times the squ
 	Eigen::VectorXd x;
 	problem.opt.initial_guess(x);
 	CHECK(problem.value(x) == Catch::Approx(0.5 * 7 * 25));
+}
+
+TEST_CASE("the derivative with respect to boundary values counts each node once", "[opt_input]")
+{
+	SmallOptimization problem;
+	json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 3)));
+	const int time_steps = 4;
+	state["time"] = {{"dt", 0.05}, {"time_steps", time_steps}};
+	// The sides 1 and 2 have a common corner.
+	state["boundary_conditions"]["dirichlet_boundary"] = {zero_dirichlet(1, 0.05, time_steps), zero_dirichlet(2, 0.05, time_steps)};
+	problem.states = {state};
+	problem.args["variable_to_simulation"] = json::array({variable("dirichlet-boundary")});
+	problem.args["functionals"] = json::array({{{"type", "transient_integral"}, {"state", 0}, {"integral_type", "uniform"}, {"static_objective", {{"type", "stress_norm"}, {"state", 0}}}}});
+
+	SECTION("one side")
+	{
+		problem.args["variable_to_simulation"][0]["active_boundary_ids"] = {GENERATE(1, 2)};
+	}
+	SECTION("two sides with a common corner") {}
+
+	problem.create();
+	Eigen::VectorXd x = 0.01 * SmallOptimization::direction(problem.opt.ndof).reverse();
+	const auto [derivative, fd] = problem.derivatives(x, 1e-5, SmallOptimization::direction(x.size()));
+	CHECK(derivative == Catch::Approx(fd).epsilon(1e-5).margin(1e-5));
 }
 
 TEST_CASE("the derivative with respect to boundary values includes the points with the same id", "[opt_input]")
@@ -533,6 +571,300 @@ TEST_CASE("the shape derivative of a pressure includes the fixed vertices", "[op
 	CHECK(derivative == Catch::Approx(fd).epsilon(1e-6));
 }
 
+TEST_CASE("a functional has the same weight in the value and in the gradient", "[opt_input]")
+{
+	SmallOptimization problem;
+	problem.states = {elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)))};
+	problem.args["variable_to_simulation"] = json::array({variable("shape")});
+	const json stress = {{"type", "stress_norm"}, {"state", 0}, {"weight", 1}}, position = {{"type", "position"}, {"state", 0}, {"dim", 0}, {"weight", 1}};
+	problem.args["functionals"] = json::array({stress, position});
+	problem.create();
+	OptState &opt = problem.opt;
+	std::vector<std::reference_wrapper<const io::ResourceIO>> resources;
+	for (const auto &resource : opt.state_resources)
+		resources.emplace_back(*resource);
+	json functionals = opt.args["functionals"]; // with all default values
+
+	Eigen::VectorXd x;
+	opt.initial_guess(x);
+	const auto value = [&](const json &functional) {
+		opt.nl_problem = std::make_unique<solver::AdjointNLProblem>(
+			from_json::build_form(functional, opt.variable_to_simulations, opt.varforms, opt.diff_caches, resources),
+			opt.variable_to_simulations, opt.varforms, opt.diff_caches, opt.args);
+		// A nonlinear solver may scale the forms of a problem.
+		opt.nl_problem->normalize_forms();
+		const auto [derivative, fd] = problem.derivatives(x, 1e-5, SmallOptimization::direction(x.size()));
+		CHECK(derivative == Catch::Approx(fd).epsilon(1e-6));
+		return problem.value(x);
+	};
+
+	const double stress_value = value(functionals[0]), position_value = value(functionals[1]);
+	SECTION("one functional")
+	{
+		functionals[0]["weight"] = 3;
+		CHECK(value(functionals[0]) == Catch::Approx(3 * stress_value));
+	}
+	SECTION("sum")
+	{
+		functionals[0]["weight"] = 3;
+		functionals[1]["weight"] = 0.5;
+		CHECK(value(functionals) == Catch::Approx(3 * stress_value + 0.5 * position_value));
+	}
+	SECTION("sum of sums")
+	{
+		functionals[0]["weight"] = 3;
+		functionals[1]["weight"] = 0.5;
+		CHECK(value(json::array({functionals, functionals[0]})) == Catch::Approx(6 * stress_value + 0.5 * position_value));
+	}
+}
+
+TEST_CASE("a new simulation removes the adjoint of the previous one", "[opt_input]")
+{
+	SmallOptimization problem;
+	problem.states = {elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)))};
+	problem.args["variable_to_simulation"] = json::array({variable("elastic")});
+	problem.args["functionals"] = json::array({{{"type", "position"}, {"state", 0}, {"dim", 0}}});
+	problem.create();
+	Eigen::VectorXd x, grad;
+	problem.opt.initial_guess(x);
+	problem.value(x);
+	problem.opt.nl_problem->gradient(x, grad);
+	CHECK(problem.opt.diff_caches[0]->adjoint_mat().norm() > 0);
+	problem.value(1.1 * x);
+	CHECK(problem.opt.diff_caches[0]->adjoint_mat().size() == 0);
+	CHECK(problem.opt.diff_caches[0]->size() == 1);
+}
+
+TEST_CASE("a simulation without variables is solved again after a change", "[opt_input]")
+{
+	const bool parallel = GENERATE(false, true);
+	CAPTURE(parallel);
+	const auto setup = [&](SmallOptimization &problem, const double scale) {
+		problem.states = {
+			elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2))),
+			elastic_state(problem.dir.write("scaled.msh", grid_mesh(Cell::Triangle, 2, [scale](const Eigen::Vector3d &p) -> Eigen::Vector3d { return scale * p; })))};
+		problem.args["variable_to_simulation"] = json::array({variable("elastic")});
+		problem.args["functionals"] = json::array({{{"type", "position"}, {"state", 1}, {"dim", 0}}});
+		problem.args["solver"]["advanced"]["solve_in_parallel"] = parallel;
+		problem.create();
+	};
+	SmallOptimization problem, scaled;
+	setup(problem, 1);
+	setup(scaled, 1.2);
+	Eigen::VectorXd x;
+	problem.opt.initial_guess(x);
+	const double before = problem.value(x);
+
+	// Without a change the solution is used again.
+	const Eigen::VectorXd solution = problem.opt.diff_caches[1]->u(0);
+	CHECK(problem.value(1.1 * x) == before);
+	CHECK(problem.opt.diff_caches[1]->u(0) == solution);
+
+	Eigen::MatrixXd vertices;
+	problem.opt.varforms[1]->get_vertices(vertices);
+	problem.opt.varforms[1]->set_vertex_positions(1.2 * vertices);
+	const double after = problem.value(x);
+	CHECK(std::abs(after - before) > 0.1 * std::abs(before));
+	CHECK(after == Catch::Approx(scaled.value(x)).epsilon(1e-9));
+}
+
+TEST_CASE("a simulation that ended with an error is not used", "[opt_input]")
+{
+	const bool parallel = GENERATE(false, true);
+	CAPTURE(parallel);
+	SmallOptimization problem;
+	const std::string mesh = problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2));
+	problem.states = {elastic_state(mesh), elastic_state(mesh)};
+	// The displacement of the second step turns the elements inside out.
+	json &state = problem.states[1];
+	state["time"] = {{"dt", 0.1}, {"time_steps", 2}, {"quasistatic", false}};
+	state["boundary_conditions"]["dirichlet_boundary"].push_back({{"id", 3}, {"value", {"if(t - 0.15, -1.5, 0)", 0}}});
+	state["solver"]["augmented_lagrangian"] = {{"initial_weight", 1e4}, {"max_weight", 1e4}};
+	problem.args["variable_to_simulation"] = json::array({variable("elastic")});
+	problem.args["functionals"] = json::array({{{"type", "position"}, {"state", 0}, {"dim", 0}}});
+	problem.args["solver"]["advanced"]["solve_in_parallel"] = parallel;
+	problem.create();
+	Eigen::VectorXd x;
+	problem.opt.initial_guess(x);
+	for (int i = 0; i < 2; ++i)
+	{
+		CAPTURE(i);
+		CHECK_THROWS(problem.value(x));
+		// The first step was solved.
+		CHECK(problem.opt.diff_caches[1]->size() > 0);
+	}
+}
+
+TEST_CASE("the convergence norm of a linear material follows the shape", "[opt_input]")
+{
+	const std::string material = GENERATE("LinearElasticity", "NeoHookean");
+	CAPTURE(material);
+	SmallOptimization problem;
+	json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)), material);
+	add_contact(state, json::object()); // linear materials need the nonlinear solver
+	problem.states = {state};
+	problem.args["variable_to_simulation"] = json::array({variable("shape")});
+	problem.args["functionals"] = json::array({{{"type", "position"}, {"state", 0}, {"dim", 0}}});
+	problem.create();
+	Eigen::VectorXd x;
+	problem.opt.initial_guess(x);
+	const auto &form = dynamic_cast<const varform::NonlinearElasticVarForm &>(*problem.opt.varforms[0]);
+	// The area, once per component
+	problem.value(x);
+	CHECK(form.embedding_norm_matrix().sum() == Catch::Approx(2));
+	problem.value(1.2 * x);
+	CHECK(form.embedding_norm_matrix().sum() == Catch::Approx(2 * 1.2 * 1.2));
+}
+
+TEST_CASE("the first step of the stored simulation is the given initial state", "[opt_input]")
+{
+	const int order = GENERATE(1, 2);
+	CAPTURE(order);
+	SmallOptimization problem;
+	json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)));
+	state["time"] = {{"dt", 0.01}, {"time_steps", 1}, {"integrator", {{"type", "BDF"}, {"steps", order}}}};
+	problem.states = {state};
+	problem.args["variable_to_simulation"] = json::array({variable("elastic")});
+	problem.args["functionals"] = json::array({{{"type", "transient_integral"}, {"state", 0}, {"integral_type", "final"}, {"static_objective", {{"type", "position"}, {"state", 0}, {"dim", 0}}}}});
+	problem.create();
+	const int ndof = problem.opt.varforms[0]->primary_space().ndof();
+	// The newest values are in the first column.
+	varform::InitialConditionOverride history{Eigen::MatrixXd::Constant(ndof, order, 0.001), Eigen::MatrixXd::Constant(ndof, order, 0.03), Eigen::MatrixXd::Constant(ndof, order, 0.2)};
+	if (order == 2)
+	{
+		history.solution.col(1).setConstant(0.0007);
+		history.velocity.col(1).setConstant(0.01);
+		history.acceleration.col(1).setConstant(0.1);
+	}
+	problem.opt.diff_caches[0]->initial_condition_override = history;
+	Eigen::VectorXd x;
+	problem.opt.initial_guess(x);
+	problem.value(x);
+	const DiffCache &cache = *problem.opt.diff_caches[0];
+	CHECK((cache.u(0) - history.solution.col(0)).norm() < 1e-14);
+	CHECK((cache.v(0) - history.velocity.col(0)).norm() < 1e-14);
+	CHECK((cache.acc(0) - history.acceleration.col(0)).norm() < 1e-14);
+}
+
+namespace
+{
+	/// A square ring with a gas in the hole, whose boundary has the id 2. The unit of the pressure is 1e6 Pa.
+	json gas_in_ring(const TempDirectory &dir)
+	{
+		const int n = 3;
+		GridMesh ring = grid_mesh(Cell::Triangle, n);
+		std::vector<std::vector<int>> cells;
+		for (const auto &cell : ring.cells)
+			if (!std::all_of(cell.begin(), cell.end(), [&](const int v) { return v / (n + 1) >= 1 && v / (n + 1) <= 2 && v % (n + 1) >= 1 && v % (n + 1) <= 2; }))
+				cells.push_back(cell);
+		ring.cells = cells;
+		ring.bodies.resize(cells.size());
+
+		json state = elastic_state(dir.write("ring.msh", ring));
+		state["units"] = {{"length", "m"}, {"mass", "kg"}, {"time", "ms"}};
+		state["materials"]["E"] = 1;
+		state["geometry"]["surface_selection"] = json::array(
+			{{{"id", 1}, {"axis", "-x"}, {"position", 1e-3}, {"relative", true}}, {{"id", 2}, {"box", {{0.3, 0.3}, {0.7, 0.7}}}, {"relative", true}}});
+		state["boundary_conditions"]["neumann_boundary"] = json::array();
+		state["boundary_conditions"]["pressure_cavity"] = json::array({{{"id", 2}, {"value", -0.05}}});
+		return state;
+	}
+} // namespace
+
+TEST_CASE("the derivative with respect to boundary values includes the gas in a cavity", "[opt_input]")
+{
+	SmallOptimization problem;
+	json state = gas_in_ring(problem.dir);
+	const json stress = {{"type", "stress_norm"}, {"state", 0}};
+
+	SECTION("nodes of the cavity")
+	{
+		// The left side and two corners of the hole
+		const std::string nodes = (problem.dir.path() / "nodes.txt").string();
+		std::ofstream(nodes) << "0 0 0\n4 0 0\n8 0 0\n12 0 0\n5 0.01 0.005\n10 -0.01 0.02\n";
+		state["boundary_conditions"]["dirichlet_boundary"] = json::array({nodes});
+		problem.args["variable_to_simulation"] = json::array({variable("dirichlet-nodes")});
+		problem.args["functionals"] = json::array({stress});
+	}
+	SECTION("side that is not in the cavity")
+	{
+		state["time"] = {{"dt", 0.5}, {"time_steps", 3}};
+		state["boundary_conditions"]["dirichlet_boundary"] = json::array({zero_dirichlet(1, 0.5, 3)});
+		problem.args["variable_to_simulation"] = json::array({variable("dirichlet-boundary")});
+		problem.args["functionals"] = json::array({{{"type", "transient_integral"}, {"state", 0}, {"integral_type", "uniform"}, {"static_objective", stress}}});
+	}
+	problem.states = {state};
+	problem.create();
+	Eigen::VectorXd x;
+	problem.opt.initial_guess(x);
+	const auto [derivative, fd] = problem.derivatives(x, 1e-5, 0.1 * SmallOptimization::direction(x.size()));
+	CHECK(derivative == Catch::Approx(fd).epsilon(1e-5));
+}
+
+TEST_CASE("transient gradients are correct for every order of BDF", "[opt_input]")
+{
+	const int order = GENERATE(1, 2, 3, 6);
+	const bool history = GENERATE(false, true);
+	const auto [type, dt] = GENERATE(table<std::string, double>({{"elastic", 1e-2}, {"shape", 1e-5}, {"pressure", 1e-4}, {"dirichlet-boundary", 1e-5}}));
+	CAPTURE(order, history, type);
+
+	const int time_steps = 8;
+	SmallOptimization problem;
+	json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)));
+	state["time"] = {{"dt", 0.025}, {"time_steps", time_steps}, {"integrator", {{"type", "BDF"}, {"steps", order}}}};
+	state["boundary_conditions"]["dirichlet_boundary"] = json::array({zero_dirichlet(1, 0.025, time_steps)});
+	// The pressure acts on a side that has a common corner with the fixed side.
+	state["boundary_conditions"]["pressure_boundary"] = json::array({{{"id", 4}, {"value", 2}}});
+	problem.states = {state};
+	problem.args["variable_to_simulation"] = json::array({variable(type)});
+	problem.args["functionals"] = json::array({{{"type", "transient_integral"}, {"state", 0}, {"integral_type", "uniform"}, {"static_objective", {{"type", "position"}, {"state", 0}, {"dim", 0}}}}});
+	if (type != "elastic") // the stress has no derivative with respect to the material
+		problem.args["functionals"].push_back({{"type", "transient_integral"}, {"state", 0}, {"integral_type", "final"}, {"static_objective", {{"type", "stress_norm"}, {"state", 0}}}});
+	problem.create();
+	if (history)
+	{
+		// All previous steps that the integrator needs are given.
+		const auto values = [&](const double scale, const double shift) -> Eigen::MatrixXd {
+			return Eigen::MatrixXd::NullaryExpr(problem.opt.varforms[0]->primary_space().ndof(), order, [=](const Eigen::Index i, const Eigen::Index k) { return scale * std::sin(1.7 * i + 0.3 * k + shift); });
+		};
+		problem.opt.diff_caches[0]->initial_condition_override = varform::InitialConditionOverride{values(1e-2, 0), values(0.1, 1), values(0, 0)};
+	}
+
+	Eigen::VectorXd x;
+	problem.opt.initial_guess(x);
+	if (type == "dirichlet-boundary")
+		x = 0.01 * SmallOptimization::direction(x.size()).reverse();
+	const auto [derivative, fd] = problem.derivatives(x, dt, SmallOptimization::direction(x.size()));
+	CHECK(derivative == Catch::Approx(fd).epsilon(1e-5));
+	for (int step = 1; step <= time_steps; ++step)
+		CHECK(problem.opt.diff_caches[0]->bdf_order(step) == std::min(order, history ? order : step));
+}
+
+TEST_CASE("the name of the time integrator does not change the gradient", "[opt_input]")
+{
+	const auto gradient = [](const json &integrator) {
+		SmallOptimization problem;
+		json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)));
+		state["time"] = {{"dt", 0.05}, {"time_steps", 4}, {"integrator", integrator}};
+		problem.states = {state};
+		problem.args["variable_to_simulation"] = json::array({variable("elastic")});
+		problem.args["functionals"] = json::array({{{"type", "transient_integral"}, {"state", 0}, {"integral_type", "final"}, {"static_objective", {{"type", "position"}, {"state", 0}, {"dim", 0}}}}});
+		problem.create();
+		Eigen::VectorXd x, grad;
+		problem.opt.initial_guess(x);
+		problem.value(x);
+		problem.opt.nl_problem->gradient(x, grad);
+		return grad;
+	};
+
+	const int order = GENERATE(1, 2, 3);
+	CAPTURE(order);
+	const Eigen::VectorXd expected = gradient({{"type", "BDF"}, {"steps", order}});
+	CHECK((gradient("BDF" + std::to_string(order)) - expected).norm() <= 1e-10 * expected.norm());
+	if (order == 1)
+		CHECK((gradient("ImplicitEuler") - expected).norm() <= 1e-10 * expected.norm());
+}
+
 TEST_CASE("the derivative with friction uses the velocity of the time integrator", "[opt_input]")
 {
 	SmallOptimization problem;
@@ -567,6 +899,65 @@ TEST_CASE("the derivative with friction uses the velocity of the time integrator
 	problem.opt.initial_guess(x);
 	const auto [derivative, fd] = problem.derivatives(x, dt, SmallOptimization::direction(x.size()));
 	CHECK(derivative == Catch::Approx(fd).epsilon(tolerance));
+}
+
+TEST_CASE("constant boundary values are the initial values of all time steps", "[opt_input]")
+{
+	SmallOptimization problem;
+	json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)));
+	const int time_steps = 3;
+	state["time"] = {{"dt", 0.05}, {"time_steps", time_steps}};
+	state["boundary_conditions"]["dirichlet_boundary"][0]["value"] = {0.1, -0.05};
+	state["boundary_conditions"]["pressure_boundary"] = json::array({{{"id", 4}, {"value", 0.1}}});
+	problem.states = {state};
+	const json stress = {{"type", "stress_norm"}, {"state", 0}};
+	problem.args["functionals"] = json::array({{{"type", "transient_integral"}, {"state", 0}, {"integral_type", "uniform"}, {"static_objective", stress}}});
+
+	const auto check = [&](const Eigen::VectorXd &expected) {
+		problem.create();
+		Eigen::VectorXd x;
+		problem.opt.initial_guess(x);
+		REQUIRE(x.size() == expected.size());
+		CHECK((x - expected).norm() < 1e-14);
+		// Each time step can be changed on its own.
+		const auto [derivative, fd] = problem.derivatives(x, 1e-5, SmallOptimization::direction(x.size()));
+		CHECK(derivative == Catch::Approx(fd).epsilon(1e-5));
+	};
+
+	SECTION("dirichlet-boundary")
+	{
+		problem.args["variable_to_simulation"] = json::array({variable("dirichlet-boundary")});
+		check(Eigen::Vector2d(0.1, -0.05).replicate(time_steps, 1));
+	}
+	SECTION("pressure")
+	{
+		problem.args["variable_to_simulation"] = json::array({variable("pressure")});
+		check(Eigen::VectorXd::Constant(time_steps, 0.1));
+	}
+}
+
+TEST_CASE("nodal boundary values are the initial values of dirichlet-nodes", "[opt_input]")
+{
+	SmallOptimization problem;
+	json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)));
+	const std::string nodes = (problem.dir.path() / "nodes.txt").string();
+	// The left and the right side are fixed, a pressure acts on the side between them. Static problems are solved at t = 1.
+	std::ofstream(nodes) << "0 0.01 0.02\n3 0.03 -0.04\n6 0.05 0.06\n2 -0.01 0.03\n5 0.02 0\n8 0.04 -0.01\n";
+	state["boundary_conditions"]["dirichlet_boundary"] = json::array({nodes});
+	state["boundary_conditions"]["neumann_boundary"] = json::array();
+	state["boundary_conditions"]["pressure_boundary"] = json::array({{{"id", 4}, {"value", "3*t"}}});
+	problem.states = {state};
+	problem.args["variable_to_simulation"] = json::array({variable("dirichlet-nodes")});
+	problem.args["functionals"] = json::array({{{"type", "stress_norm"}, {"state", 0}}});
+	problem.create();
+	Eigen::VectorXd x, expected(12);
+	// The values are sorted by the number of the node.
+	expected << 0.01, 0.02, -0.01, 0.03, 0.03, -0.04, 0.02, 0, 0.05, 0.06, 0.04, -0.01;
+	problem.opt.initial_guess(x);
+	REQUIRE(x.size() == expected.size());
+	CHECK((x - expected).norm() < 1e-14);
+	const auto [derivative, fd] = problem.derivatives(x, 1e-6, SmallOptimization::direction(x.size()));
+	CHECK(derivative == Catch::Approx(fd).epsilon(1e-5));
 }
 
 TEST_CASE("boundary values that cannot be changed in each time step are reported", "[opt_input]")
@@ -796,8 +1187,16 @@ TEST_CASE("remeshing keeps the domain and the values of the other variables", "[
 	SmallOptimization problem;
 	shape_and_material(problem);
 	problem.args["remeshing"] = {{"max_restarts", 1}, {"trigger", {{"periodic", {{"period", 8}}}}}};
+	const std::string log_path = (problem.dir.path() / "log.txt").string();
+	problem.args["output"]["log"] = {{"level", "error"}, {"quiet", true}, {"path", log_path}, {"file_level", "info"}};
 
 	REQUIRE(problem.opt.run(problem.input(), /*strict_validation=*/true) == EXIT_SUCCESS);
+	problem.opt.init_logger("", spdlog::level::err, spdlog::level::err, /*is_quiet=*/true); // closes the file
+	std::ifstream log_file(log_path);
+	const std::string log((std::istreambuf_iterator<char>(log_file)), std::istreambuf_iterator<char>());
+	for (const std::string round : {"remesh_round_0", "remesh_round_1"})
+		CHECK_THAT(log, Catch::Matchers::ContainsSubstring("Saving adjoint output to " + (problem.dir.path() / "out" / round).lexically_normal().string()));
+
 	REQUIRE(std::filesystem::exists(problem.dir.path() / "out" / "remesh_round_1"));
 
 	Eigen::MatrixXd expected(2, 2);
@@ -1072,6 +1471,7 @@ TEST_CASE("simulations without a complete adjoint are rejected", "[opt_input]")
 	check("use_esp_formulation", [](json &state, const SmallOptimization &) { add_contact(state, {{"use_esp_formulation", true}}); });
 
 	check("zero_mean", [](json &state, const SmallOptimization &) { state["constraints"]["zero_mean"] = true; });
+	check("boundary_conditions/periodic", [](json &state, const SmallOptimization &) { state["boundary_conditions"]["periodic"] = json::array({{{"boundary_ids", {2, 4}}}}); });
 	const auto constraint = [](const SmallOptimization &problem) {
 		const std::string path = (problem.dir.path() / "constraint.hdf5").string();
 		h5pp::File file(path, h5pp::FileAccess::REPLACE);
@@ -1224,6 +1624,80 @@ TEST_CASE("optimizations accept Dirichlet conditions with a list of ids", "[opt_
 	CHECK((x - Eigen::Vector2d(0.1, -0.05).replicate(n_ids * time_steps, 1)).norm() < 1e-14);
 	const auto [derivative, fd] = problem.derivatives(x, 1e-5, SmallOptimization::direction(x.size()));
 	CHECK(derivative == Catch::Approx(fd).epsilon(1e-5));
+}
+
+TEST_CASE("a reference that no variable changes can use options without an adjoint", "[opt_input]")
+{
+	SmallOptimization problem;
+	json state = elastic_state(problem.dir.write("square.msh", grid_mesh(Cell::Triangle, 2)));
+	json reference = state;
+	reference["boundary_conditions"]["neumann_boundary"][0]["value"] = {3, 7};
+	const json time = {{"dt", 0.1}, {"time_steps", 2}};
+	std::string option;
+	SECTION("quasistatic")
+	{
+		state["time"] = reference["time"] = time;
+		reference["time"]["quasistatic"] = true;
+		option = "quasistatic";
+	}
+	SECTION("Rayleigh damping")
+	{
+		state["time"] = reference["time"] = time;
+		reference["solver"]["rayleigh_damping"] = json::array({{{"form", "elasticity"}, {"stiffness_ratio", 0.1}}});
+		option = "rayleigh_damping";
+	}
+	SECTION("GCP contact with friction")
+	{
+		add_contact(reference, {{"use_gcp_formulation", true}, {"friction_coefficient", 0.2}});
+		option = "friction_coefficient";
+	}
+	SECTION("ESP contact")
+	{
+		add_contact(reference, {{"use_esp_formulation", true}});
+		option = "use_esp_formulation";
+	}
+	SECTION("periodic boundary")
+	{
+		reference["boundary_conditions"]["periodic"] = json::array({{{"boundary_ids", {2, 4}}}});
+		option = "boundary_conditions/periodic";
+	}
+	SECTION("zero mean")
+	{
+		reference["constraints"]["zero_mean"] = true;
+		reference["boundary_conditions"].erase("dirichlet_boundary");
+		reference["boundary_conditions"]["neumann_boundary"] = {{{"id", 1}, {"value", {-3, 0}}}, {{"id", 3}, {"value", {3, 0}}}};
+		option = "zero_mean";
+	}
+	SECTION("hard constraint")
+	{
+		const std::string path = (problem.dir.path() / "constraint.hdf5").string();
+		h5pp::File file(path, h5pp::FileAccess::REPLACE);
+		Eigen::MatrixXd A = Eigen::MatrixXd::Zero(1, 9), b(1, 2);
+		A(0, 8) = 1;
+		b << 0.1, -0.02;
+		file.writeDataset(A, "A");
+		file.writeDataset(b, "b");
+		reference["constraints"]["hard"] = json::array({path});
+		option = "constraints/hard";
+	}
+	problem.states = {state, reference};
+	problem.args["variable_to_simulation"] = json::array({variable("elastic")});
+	const json objective = {{"type", "target"}, {"state", 0}, {"target_state", 1}, {"surface_selection", {3}}};
+	problem.args["functionals"] = json::array({state.contains("time") ? json{{"type", "transient_integral"}, {"state", 0}, {"integral_type", "uniform"}, {"static_objective", objective}} : objective});
+	problem.create();
+	Eigen::VectorXd x;
+	problem.opt.initial_guess(x);
+	const auto [derivative, fd] = problem.derivatives(x, 1e-2, SmallOptimization::direction(x.size()));
+	CHECK(std::abs(fd) > 1e-10);
+	CHECK(derivative == Catch::Approx(fd).epsilon(1e-5));
+
+	// The adjoint of the second simulation is needed if a variable changes it, or its initial guess.
+	json args = problem.input();
+	args["states"][1]["initial_guess"] = 0;
+	problem.opt.init(args, problem.strict);
+	CHECK_THROWS_WITH(problem.opt.create_varforms(1), Catch::Matchers::ContainsSubstring(option));
+	problem.args["variable_to_simulation"][0]["state"] = {0, 1};
+	CHECK_THROWS_WITH(problem.create(), Catch::Matchers::ContainsSubstring(option));
 }
 
 TEST_CASE("generated meshes are loaded without a warning", "[opt_input]")

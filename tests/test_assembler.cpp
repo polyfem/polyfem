@@ -28,6 +28,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <iostream>
 #include <algorithm>
@@ -45,6 +46,7 @@ using namespace polyfem::utils;
 
 namespace
 {
+
 	template <typename Assembler, typename... Args>
 	Eigen::MatrixXd assemble_local_hessian(const Assembler &assembler, const Args &...args)
 	{
@@ -2241,12 +2243,14 @@ TEST_CASE("assembler material dispatch", "[assembler]")
 	const json materials = json::array({{{"id", json::array({7, 9})}, {"value", 70}},
 										{{"id", 8}, {"value", 80}}});
 	const io::FileSystemIO material_resources("/materials");
-	assembler.set_materials({7, 8, 9, 10}, materials, units, material_resources);
+	assembler.set_materials({7, 8, 9}, materials, units, material_resources);
 	REQUIRE(assembler.indices == std::vector<int>{0, 1, 2});
 	REQUIRE(assembler.materials[0]["value"] == 70);
 	REQUIRE(assembler.materials[1]["value"] == 80);
 	REQUIRE(assembler.materials[2]["value"] == 70);
 	REQUIRE(assembler.resource_roots == std::vector<std::string>(3, material_resources.describe("")));
+
+	REQUIRE_THROWS_WITH(assembler.set_materials({7, 11, 8, 10, 11}, materials, units, material_resources), Catch::Matchers::ContainsSubstring("10, 11"));
 }
 
 TEST_CASE("per-body material arrays use body-local element indices", "[assembler]")

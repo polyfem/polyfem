@@ -166,30 +166,22 @@ namespace polyfem::varform
 		return *mesh_;
 	}
 
+	void DifferentiableNonlinearElasticVarForm::clear_solve_data()
+	{
+		NonlinearElasticVarForm::clear_solve_data();
+		++revision_;
+	}
+
 	void DifferentiableNonlinearElasticVarForm::invalidate_after_geometry_update()
 	{
-		forms.clear();
-		solve_data_ = solver::SolveData();
-		macro_strain_constraint_ = assembler::MacroStrainValue();
-		displacement_gradient_.resize(0, 0);
-		elasticity_pressure_assembler = nullptr;
-		damping_assembler_ = nullptr;
-		damping_prev_assembler_ = nullptr;
-		rhs_assembler_ = nullptr;
+		clear_solve_data();
 		prepared_ = false;
 		output_sampler_initialized_ = false;
 	}
 
 	void DifferentiableNonlinearElasticVarForm::invalidate_after_parameter_update()
 	{
-		forms.clear();
-		solve_data_ = solver::SolveData();
-		macro_strain_constraint_ = assembler::MacroStrainValue();
-		displacement_gradient_.resize(0, 0);
-		elasticity_pressure_assembler = nullptr;
-		damping_assembler_ = nullptr;
-		damping_prev_assembler_ = nullptr;
-		rhs_assembler_ = nullptr;
+		clear_solve_data();
 		prepared_ = false;
 	}
 
@@ -281,7 +273,7 @@ namespace polyfem::varform
 			args["contact"]["adhesion"]["epsa"],
 			args["solver"]["contact"]["tangential_adhesion_iterations"],
 			macro_strain_constraint_,
-			args["contact"]["periodic"], periodic_collision_mesh_to_basis_,
+			args["contact"]["periodic"], periodic_collision_mesh_to_basis_, periodic_collision_mesh_cells_,
 			args["contact"]["friction_coefficient"],
 			args["contact"]["epsv"],
 			args["solver"]["contact"]["friction_iterations"],

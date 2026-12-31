@@ -123,6 +123,7 @@ namespace polyfem::solver
 			Eigen::VectorXd &one_form);
 		void dJ_dirichlet_transient_adjoint_term(
 			const varform::DifferentiableVarForm &varform,
+			const DiffCache &diff_cache,
 			const Eigen::MatrixXd &adjoint_nu,
 			const Eigen::MatrixXd &adjoint_p,
 			Eigen::VectorXd &one_form);

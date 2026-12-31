@@ -118,15 +118,19 @@ namespace polyfem::assembler
 			lambda_mu<Eigen::MatrixXd, Eigen::MatrixXd>(param, p, t, el_id, lambda, mu);
 		}
 		bool is_time_dependent() const;
+		/// The values if they are the same everywhere, throws an error mentioning name otherwise.
+		void uniform(const std::string &name, double &lambda, double &mu) const;
 
 		Eigen::MatrixXd lambda_mat_, mu_mat_;
 
 	private:
+		void set_default();
 		void set_e_nu(const int index, const json &E, const json &nu, const std::string &stress_unit, const io::ResourceIO &resources);
 
 		int size_;
 		std::vector<utils::ExpressionValue> lambda_or_E_, mu_or_nu_;
 		std::vector<bool> is_lambda_mu_; ///< per entry, whether it holds lambda, mu or E, nu
+		bool is_uniform_ = true;         ///< the entries are constant and equal
 	};
 
 	class Density
@@ -142,6 +146,9 @@ namespace polyfem::assembler
 
 		virtual void add_multimaterial(const int index, const json &params, const std::string &density_unit, const io::ResourceIO &resources);
 
+		/// The density if it is the same everywhere, throws an error mentioning name otherwise.
+		double uniform(const std::string &name) const;
+
 		virtual double operator()(double px, double py, double pz, double x, double y, double z, double t, int el_id) const;
 		virtual double operator()(const Eigen::MatrixXd &param, const Eigen::MatrixXd &p, double t, int el_id) const
 		{
@@ -153,11 +160,12 @@ namespace polyfem::assembler
 		}
 
 	private:
-		void set_rho(const json &rho);
+		void set_default();
 
 		std::vector<utils::ExpressionValue> rho_;
 		std::size_t nonconstant_count_ = 0;
 		std::size_t time_dependent_count_ = 0;
+		bool has_different_constants_ = false;
 	};
 
 	class NoDensity : public Density
@@ -209,7 +217,8 @@ namespace polyfem::assembler
 
 		void resize(const int size);
 
-		void add_multimaterial(const int index, const json &params, const std::string &unit, const io::ResourceIO &resources);
+		/// index_in_body is used by values per element, the elements are counted in every body
+		void add_multimaterial(const int index, const json &params, const std::string &unit, const io::ResourceIO &resources, const int index_in_body = -1);
 
 		Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 1, 3, 3> operator()(double px, double py, double pz, double x, double y, double z, double t, int el_id) const;
 

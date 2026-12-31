@@ -18,10 +18,12 @@ namespace polyfem::solver
 
 	public:
 		/// @brief Construct a new Contact Form object
-		/// @param periodic_collision_mesh 3x3 tiling of a periodic mesh
+		/// @param periodic_collision_mesh Tiling of a periodic mesh with two cells in each direction
 		/// @param tiled_to_single Index mapping from the tiled mesh to the original periodic mesh
+		/// @param vertex_cells For each tiled vertex, the index of its cell in each direction (0, 1, or 2 at the end of the tiling)
 		PeriodicContactForm(const ipc::CollisionMesh &periodic_collision_mesh,
 							const Eigen::VectorXi &tiled_to_single,
+							const Eigen::MatrixXi &vertex_cells,
 							const double dhat,
 							const double avg_mass,
 							const bool use_area_weighting,
@@ -94,10 +96,14 @@ namespace polyfem::solver
 	protected:
 		Eigen::VectorXd surface_grad_to_dof(const Eigen::VectorXd &grad) const override;
 
+		/// Keep one of the periodic copies of each collision, so that the energy is the one of a single cell.
+		void remove_copies(ipc::NormalCollisions &collisions) const override;
+
 	private:
 		void update_projection() const;
 
 		const Eigen::VectorXi tiled_to_single_;
+		const Eigen::MatrixXi vertex_cells_;
 		const int n_single_dof_;
 		mutable StiffnessMatrix proj;
 	};

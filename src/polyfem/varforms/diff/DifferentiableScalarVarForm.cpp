@@ -102,20 +102,22 @@ namespace polyfem::varform
 		return *mesh_;
 	}
 
+	void DifferentiableScalarVarForm::clear_solve_data()
+	{
+		ScalarVarForm::clear_solve_data();
+		++revision_;
+	}
+
 	void DifferentiableScalarVarForm::invalidate_after_geometry_update()
 	{
-		time_integrator = nullptr;
-		rhs_assembler_ = nullptr;
-		solve_data_ = solver::SolveData();
+		clear_solve_data();
 		prepared_ = false;
 		output_sampler_initialized_ = false;
 	}
 
 	void DifferentiableScalarVarForm::invalidate_after_parameter_update()
 	{
-		time_integrator = nullptr;
-		rhs_assembler_ = nullptr;
-		solve_data_ = solver::SolveData();
+		clear_solve_data();
 		prepared_ = false;
 	}
 

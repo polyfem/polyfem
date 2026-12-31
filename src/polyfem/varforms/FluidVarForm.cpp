@@ -546,7 +546,7 @@ namespace polyfem::varform
 		logger().info("Assembling mass mat...");
 
 		StiffnessMatrix velocity_mass;
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, velocity_mass, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density()), velocity_mass, true);
 		if (!primary_assembler_->is_linear())
 			pure_mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
 
@@ -624,16 +624,16 @@ namespace polyfem::varform
 		}
 	}
 
-	void FluidVarForm::build_stiffness_mat(StiffnessMatrix &stiffness)
+	void FluidVarForm::build_stiffness_mat(StiffnessMatrix &stiffness, const double t)
 	{
 		igl::Timer timer;
 		timer.start();
 		logger().info("Assembling stiffness mat...");
 
 		StiffnessMatrix velocity_stiffness, mixed_stiffness, pressure_stiffness;
-		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, velocity_stiffness);
-		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, ass_vals_cache_, 0, mixed_stiffness);
-		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, 0, pressure_stiffness);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, t, velocity_stiffness);
+		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, ass_vals_cache_, t, mixed_stiffness);
+		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, t, pressure_stiffness);
 
 		assembler::AssemblerUtils::merge_mixed_matrices(
 			space_.n_bases, pressure_space_.n_bases, mesh_->dimension(), use_avg_pressure,
@@ -868,7 +868,7 @@ namespace polyfem::varform
 			boundary_.local_neumann_boundary, rhs);
 
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
+		build_stiffness_mat(A, /*t=*/1);
 		Eigen::VectorXd b = rhs;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
 	}
@@ -898,7 +898,7 @@ namespace polyfem::varform
 
 		Eigen::MatrixXd current_rhs = rhs_;
 		StiffnessMatrix stiffness, expanded_mass;
-		build_stiffness_mat(stiffness);
+		build_stiffness_mat(stiffness, t0 + dt);
 		expand_primary_matrix(stacked_ndof(), mass_, expanded_mass);
 		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
@@ -906,6 +906,8 @@ namespace polyfem::varform
 		for (int t = 1; t <= time_steps; ++t)
 		{
 			const double time = t0 + t * dt;
+			if (t > 1 && primary_assembler_->is_time_dependent())
+				build_stiffness_mat(stiffness, time);
 			rhs_assembler_->compute_energy_grad(
 				boundary_.local_boundary, boundary_.boundary_nodes, mass_assembler_->density(), boundary_samples, boundary_.local_neumann_boundary, rhs_, time,
 				current_rhs);

@@ -8,6 +8,7 @@
 #include <polyfem/utils/par_for.hpp>
 
 #ifdef POLYFEM_WITH_OPTIMIZATION
+#include <polyfem/optimization/AdjointNLProblem.hpp>
 #include <polyfem/optimization/OptState.hpp>
 #endif
 
@@ -226,6 +227,7 @@ TEST_CASE("log levels from the input", "[startup][log]")
 	OptState opt_state;
 	opt_state.init(opt_args, true);
 	CHECK(adjoint_logger().level() == expected);
+	CHECK(logger().level() == expected);
 	opt_state.set_log_level(old_level);
 #endif
 }
@@ -280,6 +282,55 @@ TEST_CASE("log file", "[startup][log]")
 		CHECK(read_file(file).find("error message") == std::string::npos);
 	}
 }
+
+#ifdef POLYFEM_WITH_OPTIMIZATION
+TEST_CASE("an optimization and its simulations write to one log", "[startup][log]")
+{
+	RestoreLogger restore;
+	TempDirectory directory;
+	const bool absolute_path = GENERATE(false, true);
+	CAPTURE(absolute_path);
+	const auto file = directory.path() / "optimization" / "log.txt";
+	const auto simulation = directory.path() / "simulation";
+
+	json state = elastic_scene(directory);
+	state["output"] = {{"directory", simulation.string()}, {"log", {{"level", "trace"}, {"path", "simulation.txt"}}}};
+	write_file(directory.path() / "state.json", state.dump());
+	json args;
+	args["parameters"] = "auto";
+	args["states"] = {{{"path", (directory.path() / "state.json").string()}}};
+	args["variable_to_simulation"] = {{{"type", "elastic"}, {"state", 0}, {"composition", json::array()}}};
+	args["functionals"] = {{{"type", "position"}, {"state", 0}, {"dim", 0}}};
+	args["output"] = {
+		{"directory", file.parent_path().string()},
+		{"log", {{"path", absolute_path ? file.string() : "log.txt"}, {"file_level", "info"}, {"level", "off"}, {"quiet", true}}}};
+
+	OptState optimization;
+	optimization.init(args, true);
+	optimization.create_varforms(/*max_threads=*/1);
+	optimization.init_variables();
+	optimization.create_problem();
+	Eigen::VectorXd x;
+	optimization.initial_guess(x);
+	optimization.nl_problem->solution_changed(x);
+	CHECK_THROWS(log_and_throw_adjoint_error("an error with the value {}", 3));
+	CHECK_THROWS(log_and_throw_adjoint_error("an error without a value"));
+
+	const std::string content = read_file(file);
+	CHECK_THAT(content, ContainsSubstring("[adjoint-polyfem] [info] Saving adjoint output"));
+	CHECK_THAT(content, ContainsSubstring("[polyfem] [info] Loading mesh"));
+	CHECK_THAT(content, ContainsSubstring("[adjoint-polyfem] [info] Run simulations"));
+	CHECK_THAT(content, ContainsSubstring("[polyfem] [info] Solving"));
+	CHECK_THAT(content, ContainsSubstring("[adjoint-polyfem] [error] an error with the value 3"));
+	CHECK_THAT(content, ContainsSubstring("[adjoint-polyfem] [error] an error without a value"));
+	CHECK_THAT(content, !ContainsSubstring("[debug]"));
+	// No simulation has a log of its own.
+	int log_files = 0;
+	for (const auto &entry : std::filesystem::recursive_directory_iterator(directory.path()))
+		log_files += entry.path().extension() == ".txt";
+	CHECK(log_files == 1);
+}
+#endif
 
 TEST_CASE("values from files", "[startup][expression]")
 {

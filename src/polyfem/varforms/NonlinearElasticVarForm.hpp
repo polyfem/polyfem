@@ -63,11 +63,18 @@ namespace polyfem::varform
 			ipc::CollisionMesh &collision_mesh);
 
 	protected:
+		std::vector<io::OutputField> output_fields(
+			const io::OutputSample &sample,
+			const Eigen::MatrixXd &displacement,
+			const io::OutputFieldOptions &options,
+			const FreeStretch &free_stretch) const;
+
 		io::OutputFieldFunction snapshot_output_fields(
 			const Eigen::MatrixXd &solution, const io::OutGeometryData::ExportOptions &opts,
 			const io::OutputSpace &space, double time, double dt) const override;
 
 		void reset() override;
+		void clear_solve_data() override;
 		void set_obstacle(mesh::Obstacle &&obstacle) override;
 		void load_mesh(const mesh::Mesh &mesh, const json &args) override;
 		void build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args) override;
@@ -112,6 +119,7 @@ namespace polyfem::varform
 		ipc::CollisionMesh collision_mesh_;
 		ipc::CollisionMesh periodic_collision_mesh_;
 		Eigen::VectorXi periodic_collision_mesh_to_basis_;
+		Eigen::MatrixXi periodic_collision_mesh_cells_; ///< index of the cell of each vertex in each periodic direction
 		std::shared_ptr<assembler::PressureAssembler> elasticity_pressure_assembler = nullptr;
 		std::shared_ptr<assembler::ViscousDamping> damping_assembler_ = nullptr;
 		std::shared_ptr<assembler::ViscousDampingPrev> damping_prev_assembler_ = nullptr;
@@ -130,6 +138,9 @@ namespace polyfem::varform
 		json configured_dhat_;
 
 		int n_obstacle_vertices() const override { return obstacle.n_vertices(); }
+
+		/// The forces of the periodic contact and of the macro strain act on the periodic fluctuation.
+		Eigen::VectorXd form_gradient(const solver::Form &form, const Eigen::MatrixXd &solution) const override;
 	};
 
 	class NonlinearElasticTransientVarForm : public NonlinearElasticVarForm

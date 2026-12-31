@@ -254,7 +254,17 @@ namespace polyfem::solver
 		// A changed initial guess can select a different equilibrium branch even if the target's parameters are unchanged.
 		for (const int index : solve_in_order)
 			if (initial_guess_sources_[index] >= 0 && active_varform_mask[initial_guess_sources_[index]])
+			{
 				active_varform_mask[index] = true;
+				// The equilibrium itself depends on the start with friction and with the normals of the previous solution.
+				const json &state = all_varforms_[index]->get_args();
+				const json &contact = state["contact"];
+				const bool has_friction = contact["enabled"].get<bool>() && contact["friction_coefficient"] != 0;
+				if (has_friction || !state["boundary_conditions"]["normal_aligned_neumann_boundary"].empty())
+					log_and_throw_adjoint_error(
+						"The \"initial_guess\" of state {} depends on the variables. This is not supported with {}.",
+						index, has_friction ? "friction (contact/friction_coefficient)" : "boundary_conditions/normal_aligned_neumann_boundary");
+			}
 	}
 
 	AdjointNLProblem::AdjointNLProblem(
@@ -473,6 +483,8 @@ namespace polyfem::solver
 
 	void AdjointNLProblem::solve_pde()
 	{
+		cur_grad.resize(0);
+
 		if (solve_in_parallel)
 		{
 			adjoint_logger().info("Run simulations in parallel...");
@@ -482,14 +494,16 @@ namespace polyfem::solver
 				{
 					auto &varform = all_varforms_[i];
 					auto &diff_cache = all_diff_caches_[i];
-					if (active_varform_mask[i] || diff_cache->size() == 0)
+					if (active_varform_mask[i] || !diff_cache->is_current(*varform))
 					{
+						diff_cache->clear();
 						const auto *initial_conditions = diff_cache->initial_condition_override ? &*diff_cache->initial_condition_override : nullptr;
 						const varform::ForwardStepCallback post_step = [varform, diff_cache](const int step, const Eigen::MatrixXd &solution) {
 							diff_cache->cache_transient(step, *varform, solution, nullptr);
 						};
 						Eigen::MatrixXd solution;
 						varform->solve(solution, initial_conditions, post_step, true);
+						diff_cache->set_complete(*varform);
 					}
 				}
 			});
@@ -498,15 +512,18 @@ namespace polyfem::solver
 		{
 			adjoint_logger().info("Run simulations in serial...");
 
+			std::vector<bool> is_solved(all_varforms_.size(), false);
 			for (int i : solve_in_order)
 			{
 				auto &varform = all_varforms_[i];
 				auto &diff_cache = all_diff_caches_[i];
-				if (active_varform_mask[i] || diff_cache->size() == 0)
+				const int source = initial_guess_sources_[i];
+				if (active_varform_mask[i] || !diff_cache->is_current(*varform) || (source >= 0 && is_solved[source]))
 				{
+					diff_cache->clear();
+					is_solved[i] = true;
 					const auto *initial_conditions = diff_cache->initial_condition_override ? &*diff_cache->initial_condition_override : nullptr;
 					varform::InitialConditionOverride continuation;
-					const int source = initial_guess_sources_[i];
 					if (source >= 0)
 					{
 						Eigen::MatrixXd target_vertices;
@@ -533,11 +550,10 @@ namespace polyfem::solver
 					};
 					Eigen::MatrixXd solution;
 					varform->solve(solution, initial_conditions, post_step, true);
+					diff_cache->set_complete(*varform);
 				}
 			}
 		}
-
-		cur_grad.resize(0);
 	}
 
 	bool AdjointNLProblem::stop(const TVector &x)

@@ -19,11 +19,16 @@ namespace polyfem::assembler
 	void SumModel::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
 	{
 		assert(size() == 2 || size() == 3);
-		if (params.count("models") == 0)
-			return;
+		const json models = params.value("models", json::array());
+		if (!models.is_array() || models.empty())
+			log_and_throw_error("MaterialSum needs a list with at least one material in \"models\"");
+		for (const json &model : models)
+			for (const std::string bernstein : {"JensenAMIPS", "JensenIsometric"})
+				if (model.at("type") == bernstein)
+					log_and_throw_error("{} cannot be one of the models of a MaterialSum (its bound replaces the elastic energy on every element)", bernstein);
 
-		auto models = params["models"];
-
+		if (index == 0)
+			assemblers_.clear();
 		// add_multimaterial may be invoked once per mesh element (see Assembler::set_materials),
 		// so the child assemblers must be created once and then reused across calls, not appended every time.
 		if (assemblers_.empty())

@@ -176,7 +176,7 @@
         "pointer": "/output/log",
         "spec_file": "log.json",
         "type": "include",
-        "doc": "Setting for the output log."
+        "doc": "Setting for the output log. The simulations write to the same log, their own settings are not used."
     },
     {
         "pointer": "/output/solution",

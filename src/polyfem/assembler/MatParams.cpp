@@ -69,6 +69,13 @@ namespace polyfem::assembler
 		{
 			return E / (2.0 * (1.0 + nu));
 		}
+
+		[[noreturn]] void throw_not_uniform(const std::string &material, const std::string &parameter)
+		{
+			log_and_throw_error(
+				"The strong form of {} needs a constant {}, the same for all elements. It is used for the right-hand side of a given solution and for polygons with /space/advanced/integral_constraints 2, where 1 works for all materials.",
+				material, parameter);
+		}
 	} // namespace
 
 	GenericMatParam::GenericMatParam(const std::string &param_name)
@@ -88,6 +95,13 @@ namespace polyfem::assembler
 
 	void GenericMatParam::add_multimaterial(const int index, const json &params, const std::string &unit_type, const io::ResourceIO &resources)
 	{
+		if (index == 0)
+		{
+			param_.clear();
+			nonconstant_count_ = 0;
+			time_dependent_count_ = 0;
+		}
+
 		for (int i = param_.size(); i <= index; ++i)
 		{
 			param_.emplace_back();
@@ -116,7 +130,7 @@ namespace polyfem::assembler
 	double GenericMatParam::uniform(const std::string &name) const
 	{
 		if (!is_constant() || has_different_constants_)
-			log_and_throw_error("The right-hand side of {} for a given solution needs a constant {}", name, param_name_);
+			throw_not_uniform(name, param_name_);
 		return param_[0](0, 0, 0, 0);
 	}
 
@@ -145,6 +159,8 @@ namespace polyfem::assembler
 
 	void GenericMatParams::add_multimaterial(const int index, const json &params, const std::string &unit_type, const io::ResourceIO &resources)
 	{
+		if (index == 0)
+			params_.clear();
 		if (!params.contains(param_name_))
 			return;
 
@@ -449,13 +465,18 @@ namespace polyfem::assembler
 
 	LameParameters::LameParameters()
 	{
-		lambda_or_E_.emplace_back();
-		lambda_or_E_.back().init(1.0);
-
-		mu_or_nu_.emplace_back();
-		mu_or_nu_.back().init(1.0);
 		size_ = -1;
-		is_lambda_mu_.push_back(true);
+		set_default();
+	}
+
+	void LameParameters::set_default()
+	{
+		lambda_or_E_.assign(1, utils::ExpressionValue());
+		lambda_or_E_[0].init(1.0);
+		mu_or_nu_.assign(1, utils::ExpressionValue());
+		mu_or_nu_[0].init(1.0);
+		is_lambda_mu_.assign(1, true);
+		is_uniform_ = true;
 	}
 
 	bool LameParameters::is_constant(const int index) const
@@ -512,6 +533,8 @@ namespace polyfem::assembler
 		assert(size_ == -1 || size == size_);
 		size_ = size;
 
+		if (index == 0)
+			set_default();
 		for (int i = lambda_or_E_.size(); i <= index; ++i)
 		{
 			lambda_or_E_.emplace_back();
@@ -544,6 +567,23 @@ namespace polyfem::assembler
 			lambda_or_E_[index].set_index(params[MATERIAL_ELEMENT_INDEX]);
 			mu_or_nu_[index].set_index(params[MATERIAL_ELEMENT_INDEX]);
 		}
+
+		is_uniform_ = is_uniform_ && is_constant(index);
+		if (is_uniform_ && index > 0)
+		{
+			double lambda, mu, first_lambda, first_mu;
+			lambda_mu(0, 0, 0, 0, 0, 0, 0, index, lambda, mu);
+			lambda_mu(0, 0, 0, 0, 0, 0, 0, 0, first_lambda, first_mu);
+			is_uniform_ = lambda == first_lambda && mu == first_mu;
+		}
+	}
+
+	void LameParameters::uniform(const std::string &name, double &lambda, double &mu) const
+	{
+		const auto all_equal = [](const Eigen::MatrixXd &values) { return values.size() == 0 || (values.array() == values(0)).all(); };
+		if (!is_uniform_ || !all_equal(lambda_mat_) || !all_equal(mu_mat_))
+			throw_not_uniform(name, "lambda and mu");
+		lambda_mu(0, 0, 0, 0, 0, 0, 0, 0, lambda, mu);
 	}
 
 	void LameParameters::set_e_nu(const int index, const json &E, const json &nu, const std::string &stress_unit, const io::ResourceIO &resources)
@@ -560,8 +600,16 @@ namespace polyfem::assembler
 
 	Density::Density()
 	{
-		rho_.emplace_back();
-		rho_.back().init(1.0);
+		set_default();
+	}
+
+	void Density::set_default()
+	{
+		rho_.assign(1, utils::ExpressionValue());
+		rho_[0].init(1.0);
+		nonconstant_count_ = 0;
+		time_dependent_count_ = 0;
+		has_different_constants_ = false;
 	}
 
 	bool Density::is_constant() const
@@ -587,9 +635,12 @@ namespace polyfem::assembler
 
 	void Density::add_multimaterial(const int index, const json &params, const std::string &density_unit, const io::ResourceIO &resources)
 	{
+		if (index == 0)
+			set_default();
 		for (int i = rho_.size(); i <= index; ++i)
 		{
 			rho_.emplace_back();
+			rho_.back().init(1.0);
 		}
 
 		const bool was_constant = rho_[index].is_constant();
@@ -610,6 +661,15 @@ namespace polyfem::assembler
 		nonconstant_count_ += !rho_[index].is_constant();
 		time_dependent_count_ -= was_time_dependent;
 		time_dependent_count_ += rho_[index].is_time_dependent();
+		if (rho_[0].is_constant() && rho_[index].is_constant())
+			has_different_constants_ |= rho_[0](0, 0, 0, 0) != rho_[index](0, 0, 0, 0);
+	}
+
+	double Density::uniform(const std::string &name) const
+	{
+		if (nonconstant_count_ > 0 || has_different_constants_)
+			throw_not_uniform(name, "density");
+		return rho_[0](0, 0, 0, 0);
 	}
 
 	ThermalMassDensity::ThermalMassDensity()
@@ -749,8 +809,13 @@ namespace polyfem::assembler
 		return res;
 	}
 
-	void FiberDirection::add_multimaterial(const int index, const json &dir, const std::string &unit, const io::ResourceIO &resources)
+	void FiberDirection::add_multimaterial(const int index, const json &dir, const std::string &unit, const io::ResourceIO &resources, const int index_in_body)
 	{
+		if (index == 0)
+		{
+			entries_.clear();
+			files_.clear();
+		}
 		if (entries_.size() <= index)
 			entries_.resize(index + 1);
 		Entry &e = entries_[index];
@@ -848,6 +913,10 @@ namespace polyfem::assembler
 		{
 			log_and_throw_error("Fiber direction must be a 3x3 or 2x2 matrix");
 		}
+
+		if (index_in_body >= 0)
+			for (int i = 0; i < e.dir.size(); ++i)
+				e.dir(i).set_index(index_in_body);
 	}
 
 	void ElasticityTensorField::resize(const int size)
@@ -860,6 +929,14 @@ namespace polyfem::assembler
 	{
 		assert(size_ == 2 || size_ == 3);
 
+		if (index == 0)
+		{
+			entries_.clear();
+			constant_index_.clear();
+			constant_tensors_.clear();
+			constant_ids_.clear();
+			n_variable_ = 0;
+		}
 		if (entries_.size() <= index)
 		{
 			entries_.resize(index + 1);
@@ -895,7 +972,7 @@ namespace polyfem::assembler
 			entries_[index] = entries;
 		}
 
-		fiber_direction_.add_multimaterial(index, params.value("fiber_direction", json::array()), units.length(), resources);
+		fiber_direction_.add_multimaterial(index, params.value("fiber_direction", json::array()), units.length(), resources, params.value(MATERIAL_ELEMENT_INDEX, -1));
 		if (fiber_direction_.is_vector(index))
 			log_and_throw_error("fiber_direction of {} must be a {}x{} matrix with the material axes as columns, not a vector or a file", params.value("type", "an elasticity tensor"), size_, size_);
 		is_constant = is_constant && fiber_direction_.is_constant(index);
@@ -969,7 +1046,7 @@ namespace polyfem::assembler
 	const ElasticityTensor &ElasticityTensorField::uniform(const std::string &name) const
 	{
 		if (n_variable_ > 0 || constant_tensors_.size() != 1)
-			log_and_throw_error("The right-hand side of an exact solution needs one constant elasticity tensor for all elements of {}", name);
+			throw_not_uniform(name, "elasticity tensor");
 
 		return constant_tensors_[0];
 	}

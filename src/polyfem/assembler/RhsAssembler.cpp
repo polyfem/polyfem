@@ -29,6 +29,14 @@ namespace polyfem
 					val = 0;
 				}
 			};
+
+			/// The density at the quadrature points of an element.
+			void density_at_points(const Density &density, const ElementAssemblyValues &vals, const double t, Eigen::VectorXd &rho)
+			{
+				rho.resize(vals.quadrature.weights.size());
+				for (int q = 0; q < rho.size(); ++q)
+					rho(q) = density(vals.quadrature.points.row(q), vals.val.row(q), t, vals.element_id);
+			}
 		} // namespace
 
 		RhsAssembler::RhsAssembler(const Assembler &assembler, const Mesh &mesh, const MeshNodes *mesh_nodes, const Obstacle *obstacle,
@@ -62,6 +70,7 @@ namespace polyfem
 		{
 			assert(!ass_vals_cache_.is_initialized() || ass_vals_cache_.is_mass());
 			problem_.check_components(size_, fe_space_id_);
+			problem_.check_reference(mesh_.dimension());
 		}
 
 		void RhsAssembler::assemble(const Density &density, Eigen::MatrixXd &rhs, const double t) const
@@ -71,6 +80,7 @@ namespace polyfem
 			if (!problem_.is_rhs_zero(fe_space_id_))
 			{
 				Eigen::MatrixXd rhs_fun;
+				Eigen::VectorXd rho;
 
 				const int n_elements = int(bases_.size());
 				ElementAssemblyValues scratch;
@@ -82,18 +92,11 @@ namespace polyfem
 
 					// compute rhs values in physical space
 					problem_.rhs(assembler_, mesh_, vals.element_id, vals.val, t, rhs_fun, fe_space_id_);
+					density_at_points(density, vals, t, rho);
+					problem_.apply_density(rho, vals.val, t, rhs_fun);
 
-					for (int d = 0; d < size_; ++d)
-					{
-						// rhs_fun.col(d) = rhs_fun.col(d).array() * vals.det.array() * quadrature.weights.array();
-						for (int q = 0; q < quadrature.weights.size(); ++q)
-						{
-							// const double rho = problem_.is_time_dependent() ? density(vals.quadrature.points.row(q), vals.val.row(q), vals.element_id) : 1;
-							const double rho = density(vals.quadrature.points.row(q), vals.val.row(q), t, vals.element_id);
-							// prepare for integration by weighing rhs by determinant and quadrature weights
-							rhs_fun(q, d) *= vals.det(q) * quadrature.weights(q) * rho;
-						}
-					}
+					// prepare for integration by weighing rhs by determinant and quadrature weights
+					rhs_fun.array().colwise() *= vals.det.array() * quadrature.weights.array();
 
 					const int n_loc_bases_ = int(vals.basis_values.size());
 					for (int i = 0; i < n_loc_bases_; ++i)
@@ -717,6 +720,7 @@ namespace polyfem
 					LocalThreadScalarStorage &local_storage = get_local_thread_storage(storage, thread_id);
 					VectorNd local_displacement(size_);
 					Eigen::MatrixXd forces;
+					Eigen::VectorXd rho;
 
 					for (int e = start; e < end; ++e)
 					{
@@ -728,6 +732,8 @@ namespace polyfem
 						problem_.rhs(assembler_, mesh_, vals.element_id, vals.val, t, forces, fe_space_id_);
 						assert(forces.rows() == da.size());
 						assert(forces.cols() >= size_);
+						density_at_points(density, vals, t, rho);
+						problem_.apply_density(rho, vals.val, t, forces);
 
 						for (long p = 0; p < da.size(); ++p)
 						{
@@ -747,12 +753,10 @@ namespace polyfem
 									}
 								}
 							}
-							// const double rho = problem_.is_time_dependent() ? density(vals.quadrature.points.row(p), vals.val.row(p), vals.element_id) : 1;
-							const double rho = density(vals.quadrature.points.row(p), vals.val.row(p), t, vals.element_id);
 
 							for (int d = 0; d < size_; ++d)
 							{
-								local_storage.val += forces(p, d) * local_displacement(d) * da(p) * rho;
+								local_storage.val += forces(p, d) * local_displacement(d) * da(p);
 								// res += forces(p, d) * local_displacement(d) * da(p);
 							}
 						}

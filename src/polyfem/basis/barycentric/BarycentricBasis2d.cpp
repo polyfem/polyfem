@@ -130,7 +130,7 @@ namespace polyfem
 					if (!found)
 						local_to_global[i] = -1;
 
-					if (mesh.is_boundary_edge(index.edge) || mesh.get_boundary_id(index.edge) > 0)
+					if (mesh.is_boundary_edge(index.edge) || mesh.get_boundary_id(index.edge) >= 0)
 						lb.add_boundary_primitive(index.edge, i);
 
 					index = mesh.next_around_face(index);

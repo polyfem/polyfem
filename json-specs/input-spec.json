@@ -979,7 +979,7 @@
         "pointer": "/space/advanced/integral_constraints",
         "default": 2,
         "type": "int",
-        "doc": "Number of constraints for non-conforming polygonal basis;  0, 1, or 2; see 'PolySpline..' paper for details. In 3D the constraints of order 2 are for the Laplacian, also with other materials."
+        "doc": "Number of constraints for non-conforming polygonal basis;  0, 1, or 2; see 'PolySpline..' paper for details. In 2D the constraints of order 2 need the same constant material in all elements. In 3D the constraints of order 2 are for the Laplacian, also with other materials."
     },
     {
         "pointer": "/space/advanced/n_harmonic_samples",

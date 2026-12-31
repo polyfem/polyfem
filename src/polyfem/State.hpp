@@ -38,6 +38,7 @@ namespace polyfem
 		/// initialize the polyfem solver with a json settings
 		/// @param[in] args input arguments
 		/// @param[in] strict_validation strict validation of input
+		/// @param[in] is_adjoint_optimization create a differentiable formulation and keep the current loggers
 		void init(
 			const json &args,
 			bool strict_validation,
@@ -60,10 +61,10 @@ namespace polyfem
 		/// @param[in] max_threads max number of threads
 		void set_max_threads(const int max_threads = std::numeric_limits<int>::max());
 
-		/// main input arguments containing all defaults
+		/// main input arguments containing all defaults, changes are used by the next load_mesh() or set_mesh()
 		json args;
 
-		/// active variational formulation
+		/// active variational formulation, load_mesh() and set_mesh() create a new one if args have changed
 		std::shared_ptr<varform::VarForm> variational_formulation;
 
 		/// Optional UI progress callback.
@@ -122,6 +123,17 @@ namespace polyfem
 		void set_mesh(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, bool non_conforming = false);
 
 	private:
+		/// creates the variational formulation of the current arguments
+		void init_formulation();
+		/// the arguments without the contact options that have no effect
+		json args_for_formulation() const;
+
+		json formulation_args_; ///< arguments of the current variational formulation
+		std::vector<std::string> computed_time_keys_;
+		std::string output_dir_;
+		bool contact_dhat_was_explicit_ = false;
+		bool is_adjoint_optimization_ = false;
+
 		std::unique_ptr<const io::ResourceIO> resources_;
 		std::optional<std::reference_wrapper<const io::CheckpointReader>> checkpoint_;
 	};

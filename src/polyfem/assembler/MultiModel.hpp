@@ -28,7 +28,6 @@ namespace polyfem::assembler
 		// inialize material parameter
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 
-		bool needs_all_materials() const override { return true; }
 		void set_use_robust_jacobian() override;
 
 		std::string name() const override { return "MultiModels"; }

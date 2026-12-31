@@ -66,20 +66,6 @@ namespace polyfem::solver
 {
 	namespace
 	{
-
-		int get_bdf_order(const polyfem::varform::DifferentiableVarForm &varform)
-		{
-			if (varform.get_args()["time"]["integrator"].is_string())
-				return 1;
-			if (varform.get_args()["time"]["integrator"]["type"] == "ImplicitEuler")
-				return 1;
-			if (varform.get_args()["time"]["integrator"]["type"] == "BDF")
-				return varform.get_args()["time"]["integrator"]["steps"].get<int>();
-
-			polyfem::log_and_throw_adjoint_error("Integrator type not supported for differentiability.");
-			return -1;
-		}
-
 		double dot(const Eigen::MatrixXd &A, const Eigen::MatrixXd &B) { return (A.array() * B.array()).sum(); }
 
 		class LocalThreadScalarStorage
@@ -671,7 +657,6 @@ namespace polyfem::solver
 		const double t0 = varform.get_args()["time"]["t0"];
 		const double dt = varform.get_args()["time"]["dt"];
 		const int time_steps = varform.get_args()["time"]["time_steps"];
-		const int bdf_order = get_bdf_order(varform);
 
 		Eigen::VectorXd elasticity_term, rhs_term, pressure_term, damping_term, mass_term, contact_term, friction_term, adhesion_term, tangential_adhesion_term;
 		one_form.setZero(varform.primary_space().geometry->n_bases * varform.get_mesh().dimension());
@@ -679,7 +664,7 @@ namespace polyfem::solver
 		Eigen::VectorXd cur_p, cur_nu;
 		for (int i = time_steps; i > 0; --i)
 		{
-			const int real_order = std::min(bdf_order, i);
+			const int real_order = diff_cache.bdf_order(i);
 			double beta = time_integrator::BDF::betas(real_order - 1);
 			double beta_dt = beta * dt;
 			const double t = i * dt + t0;
@@ -751,21 +736,17 @@ namespace polyfem::solver
 			one_form += beta_dt * (elasticity_term + rhs_term + pressure_term + damping_term + contact_term + friction_term + mass_term + adhesion_term + tangential_adhesion_term);
 		}
 
-		// time step 0
-		Eigen::VectorXd sum_alpha_p;
+		// time step 0 and the earlier steps of a given history
+		for (int k = 0; k < diff_cache.initial_velocities().cols(); ++k)
 		{
-			sum_alpha_p.setZero(adjoint_p.rows());
-			int num = std::min(bdf_order, time_steps);
-			for (int j = 0; j < num; ++j)
-			{
-				int order = std::min(bdf_order - 1, j);
-				sum_alpha_p -= time_integrator::BDF::alphas(order)[j] * adjoint_p.col(j + 1);
-			}
-		}
-		sum_alpha_p(varform.boundary_state().boundary_nodes).setZero();
-		InertiaForceDerivative::force_shape_derivative(*varform.solve_data()->inertia_form, varform.get_mesh().is_volume(), varform.primary_space().geometry->n_bases, t0, varform.primary_space().basis_list(), varform.primary_space().geometry_basis_list(), varform.mass_assembler(), varform.mass_assembly_cache(), diff_cache.v(0), sum_alpha_p, mass_term);
+			Eigen::VectorXd sum_alpha_p = Eigen::VectorXd::Zero(adjoint_p.rows());
+			for (int i = 1; i <= time_steps && i + k <= diff_cache.bdf_order(i); ++i)
+				sum_alpha_p -= time_integrator::BDF::alphas(diff_cache.bdf_order(i) - 1)[i + k - 1] * adjoint_p.col(i);
+			sum_alpha_p(varform.boundary_state().boundary_nodes).setZero();
+			InertiaForceDerivative::force_shape_derivative(*varform.solve_data()->inertia_form, varform.get_mesh().is_volume(), varform.primary_space().geometry->n_bases, t0, varform.primary_space().basis_list(), varform.primary_space().geometry_basis_list(), varform.mass_assembler(), varform.mass_assembly_cache(), diff_cache.initial_velocities().col(k), sum_alpha_p, mass_term);
 
-		one_form += mass_term;
+			one_form += mass_term;
+		}
 
 		one_form = utils::flatten(utils::unflatten(one_form, varform.get_mesh().dimension())(varform.primitive_to_node(), Eigen::all));
 	}
@@ -791,7 +772,6 @@ namespace polyfem::solver
 		const double t0 = varform.get_args()["time"]["t0"];
 		const double dt = varform.get_args()["time"]["dt"];
 		const int time_steps = varform.get_args()["time"]["time_steps"];
-		const int bdf_order = get_bdf_order(varform);
 
 		one_form.setZero(varform.primary_space().basis_list().size() * 2);
 
@@ -803,7 +783,7 @@ namespace polyfem::solver
 			for (int i_aux = start; i_aux < end; ++i_aux)
 			{
 				const int i = time_steps - i_aux;
-				const int real_order = std::min(bdf_order, i);
+				const int real_order = diff_cache.bdf_order(i);
 				double beta_dt = time_integrator::BDF::betas(real_order - 1) * dt;
 
 				Eigen::VectorXd cur_p = adjoint_p.col(i);
@@ -831,34 +811,17 @@ namespace polyfem::solver
 		const double dt = varform.get_args()["time"]["dt"];
 		const int time_steps = varform.get_args()["time"]["time_steps"];
 		const int dim = varform.get_mesh().dimension();
-		const int bdf_order = get_bdf_order(varform);
 
 		one_form.setZero(1);
 
-		std::shared_ptr<time_integrator::ImplicitTimeIntegrator> time_integrator =
-			time_integrator::ImplicitTimeIntegrator::construct_time_integrator(varform.get_args()["time"]["integrator"]);
-		{
-			Eigen::MatrixXd solution, velocity, acceleration;
-
-			const varform::InitialConditionOverride *ic_override =
-				diff_cache.initial_condition_override ? &*diff_cache.initial_condition_override : nullptr;
-
-			solution = diff_cache.u(0);
-			varform.initial_velocity(velocity, ic_override);
-			varform.initial_acceleration(acceleration, ic_override);
-			const double dt = varform.get_args()["time"]["dt"];
-			time_integrator->init(solution, velocity, acceleration, dt);
-		}
-
 		for (int t = 1; t <= time_steps; ++t)
 		{
-			const int real_order = std::min(bdf_order, t);
+			const int real_order = diff_cache.bdf_order(t);
 			double beta = time_integrator::BDF::betas(real_order - 1);
 
 			const Eigen::MatrixXd surface_solution_prev = varform.collision_mesh().map_displacements(utils::unflatten(diff_cache.u(t - 1), dim));
 
-			const Eigen::MatrixXd surface_velocities = varform.collision_mesh().map_displacements(utils::unflatten(time_integrator->compute_velocity(diff_cache.u(t)), varform.collision_mesh().dim()));
-			time_integrator->update_quantities(diff_cache.u(t));
+			const Eigen::MatrixXd surface_velocities = varform.collision_mesh().map_displacements(utils::unflatten(diff_cache.v(t), varform.collision_mesh().dim()));
 
 			if (const auto barrier_contact = dynamic_cast<const BarrierContactForm *>(varform.solve_data()->contact_form.get()))
 			{
@@ -893,7 +856,6 @@ namespace polyfem::solver
 		const double t0 = varform.get_args()["time"]["t0"];
 		const double dt = varform.get_args()["time"]["dt"];
 		const int time_steps = varform.get_args()["time"]["time_steps"];
-		const int bdf_order = get_bdf_order(varform);
 
 		one_form.setZero(2);
 
@@ -905,7 +867,7 @@ namespace polyfem::solver
 			for (int t_aux = start; t_aux < end; ++t_aux)
 			{
 				const int t = time_steps - t_aux;
-				const int real_order = std::min(bdf_order, t);
+				const int real_order = diff_cache.bdf_order(t);
 				const double beta = time_integrator::BDF::betas(real_order - 1);
 
 				Eigen::VectorXd cur_p = adjoint_p.col(t);
@@ -953,6 +915,13 @@ namespace polyfem::solver
 		Eigen::VectorXd node_term = Eigen::VectorXd::Zero(varform.primary_space().ndof());
 		node_term(varform.boundary_state().boundary_nodes) -= adjoint(varform.boundary_state().boundary_nodes, 0);
 		node_term(varform.boundary_state().boundary_nodes) -= (gradd_h.transpose() * adjoint.col(0))(varform.boundary_state().boundary_nodes);
+		if (const auto &pressure_form = varform.solve_data()->pressure_form)
+		{
+			// The Hessian of the pressure form has no columns for the prescribed values.
+			Eigen::VectorXd pressure_term;
+			PressureForceDerivative::force_dirichlet_derivative(*pressure_form, varform.primary_space().geometry->n_bases, varform.solution_time(0), diff_cache.u(0), adjoint.col(0), pressure_term);
+			node_term(varform.boundary_state().boundary_nodes) -= pressure_term(varform.boundary_state().boundary_nodes);
+		}
 
 		// Order of the input vertices, like in DifferentiableVarForm::set_dirichlet_nodes.
 		const int dim = varform.get_mesh().dimension();
@@ -963,13 +932,13 @@ namespace polyfem::solver
 
 	void AdjointTools::dJ_dirichlet_transient_adjoint_term(
 		const varform::DifferentiableVarForm &varform,
+		const DiffCache &diff_cache,
 		const Eigen::MatrixXd &adjoint_nu,
 		const Eigen::MatrixXd &adjoint_p,
 		Eigen::VectorXd &one_form)
 	{
 		const double dt = varform.get_args()["time"]["dt"];
 		const int time_steps = varform.get_args()["time"]["time_steps"];
-		const int bdf_order = get_bdf_order(varform);
 		const int n_dirichlet_dof = varform.boundary_state().boundary_nodes.size();
 
 		// Map dirichlet gradient on each node to dirichlet gradient on boundary ids
@@ -977,7 +946,7 @@ namespace polyfem::solver
 		one_form.setZero(time_steps * n_dirichlet_dof);
 		for (int i = 1; i <= time_steps; ++i)
 		{
-			const int real_order = std::min(bdf_order, i);
+			const int real_order = diff_cache.bdf_order(i);
 			const double beta_dt = time_integrator::BDF::betas(real_order - 1) * dt;
 
 			one_form.segment((i - 1) * n_dirichlet_dof, n_dirichlet_dof) = -(1. / beta_dt) * adjoint_p(varform.boundary_state().boundary_nodes, i);
@@ -1019,7 +988,6 @@ namespace polyfem::solver
 		const double t0 = varform.get_args()["time"]["t0"];
 		const double dt = varform.get_args()["time"]["dt"];
 		const int time_steps = varform.get_args()["time"]["time_steps"];
-		const int bdf_order = get_bdf_order(varform);
 
 		const int n_pressure_dof = boundary_ids.size();
 
@@ -1027,7 +995,7 @@ namespace polyfem::solver
 		Eigen::VectorXd cur_p, cur_nu;
 		for (int i = time_steps; i > 0; --i)
 		{
-			const int real_order = std::min(bdf_order, i);
+			const int real_order = diff_cache.bdf_order(i);
 			double beta = time_integrator::BDF::betas(real_order - 1);
 			double beta_dt = beta * dt;
 			const double t = i * dt + t0;

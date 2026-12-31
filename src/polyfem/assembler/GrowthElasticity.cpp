@@ -15,6 +15,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -236,7 +237,21 @@ namespace polyfem::assembler
 						"GrowthElasticity requires elastic_material of type 'MaterialSum', got '{}'.",
 						em.value("type", ""));
 
-				for (const json &child_in : em.at("models"))
+				if (index == 0)
+				{
+					iso_.clear();
+					fiber_.clear();
+					vol_.clear();
+					normals_.clear();
+					normal_growths_.clear();
+					normal_files_.clear();
+					growth_files_.clear();
+				}
+
+				if (!em.contains("models") || !em["models"].is_array() || em["models"].empty())
+					log_and_throw_error("GrowthElasticity needs a list with at least one material in the \"models\" of elastic_material.");
+				std::set<std::string> types;
+				for (const json &child_in : em["models"])
 				{
 					json child = child_in;
 					// forward parent identifiers, exactly as ThermoElasticity does
@@ -246,6 +261,8 @@ namespace polyfem::assembler
 						child[MATERIAL_ELEMENT_INDEX] = params[MATERIAL_ELEMENT_INDEX];
 
 					const std::string type = child.value("type", "");
+					if (!types.insert(type).second)
+						log_and_throw_error("GrowthElasticity elastic_material has more than one {}, every type can be used once.", type);
 					if (type == "IsochoricNeoHookean")
 						add_child(iso_, index, child, units, resources);
 					else if (type == "HGODispersion")
@@ -258,6 +275,11 @@ namespace polyfem::assembler
 							"HGODispersion, VolumePenalty; got '{}'.",
 							type);
 				}
+				// The models are shared by all bodies.
+				if (index == 0)
+					types_ = types;
+				else if (types != types_)
+					log_and_throw_error("All bodies with GrowthElasticity must have the same types of models in elastic_material, but {} differs from the previous ones.", em["models"].dump());
 
 				// ---- reference wall normal n0 (required): per-element data or constant
 				if (!params.contains("normal_direction"))
@@ -527,6 +549,7 @@ namespace polyfem::assembler
 			std::vector<std::unique_ptr<IsochoricNeoHookean>> iso_;
 			std::vector<std::unique_ptr<HGODispersion>> fiber_;
 			std::vector<std::unique_ptr<VolumePenalty>> vol_;
+			std::set<std::string> types_; ///< types of the models above
 
 			using CellArray = std::shared_ptr<const Eigen::MatrixXd>;
 			using CellArrayFiles = std::map<std::pair<std::string, std::string>, CellArray>;

@@ -151,7 +151,7 @@ namespace polyfem::solver
 			Eigen::MatrixXd adjoint_nu = get_adjoint_mat(*varform, *diff_cache, 1);
 
 			Eigen::VectorXd node_term;
-			AdjointTools::dJ_dirichlet_transient_adjoint_term(*varform, adjoint_nu, adjoint_p, node_term);
+			AdjointTools::dJ_dirichlet_transient_adjoint_term(*varform, *diff_cache, adjoint_nu, adjoint_p, node_term);
 
 			int boundary_node_num = varform->boundary_state().boundary_nodes.size();
 			assert(node_term.size() == time_steps_ * boundary_node_num);

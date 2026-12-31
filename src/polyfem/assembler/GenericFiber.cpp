@@ -15,7 +15,7 @@ namespace polyfem::assembler
 	void GenericFiber<FiberModel>::add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources)
 	{
 		if (params.contains("fiber_direction"))
-			fiber_direction_.add_multimaterial(index, params["fiber_direction"], units.length(), resources);
+			fiber_direction_.add_multimaterial(index, params["fiber_direction"], units.length(), resources, params.value(MATERIAL_ELEMENT_INDEX, -1));
 	}
 
 	template <typename FiberModel>

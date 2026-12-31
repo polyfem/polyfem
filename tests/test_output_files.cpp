@@ -21,6 +21,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -184,6 +185,12 @@ namespace
 		}
 		args["boundary_conditions"]["dirichlet_boundary"] = list(condition);
 		return args;
+	}
+
+	/// A neo-Hookean solid that expands with its temperature, which is the second space.
+	json heated_solid(const double lambda, const double mu, const double T0, const json &alpha)
+	{
+		return {{"type", "ThermoElasticity"}, {"T0", T0}, {"alpha", alpha}, {"displacement_space_id", 0}, {"temperature_space_id", 1}, {"elastic_material", {{"type", "NeoHookean"}, {"lambda", lambda}, {"mu", mu}}}, {"rho", 1}};
 	}
 
 	/// The unit cube split into the six pyramids over its faces.
@@ -650,7 +657,7 @@ TEST_CASE("Gmsh files written by polyfem keep the coordinates and the cells", "[
 
 	const TempDirectory directory;
 	const std::string path = (directory.path() / "mesh.msh").string();
-	const auto check_file = [&]() {
+	const auto check_file = [&](const std::vector<int> &bodies) {
 		Eigen::MatrixXd read_vertices;
 		Eigen::MatrixXi read_cells;
 		std::vector<std::vector<int>> elements;
@@ -665,13 +672,21 @@ TEST_CASE("Gmsh files written by polyfem keep the coordinates and the cells", "[
 		REQUIRE(read_cells.cols() == cells.cols());
 		for (int c = 0; c < cells.rows(); ++c)
 			CHECK(edges(read_cells.row(c)) == edges(cells.row(c)));
+		CHECK(read_bodies == (bodies.empty() ? std::vector<int>(cells.rows(), 0) : bodies));
 	};
 
 	io::MshWriter::write(path, vertices, cells, {}, is_volume, binary);
-	check_file();
+	check_file({});
 
 	io::MshWriter::write(path, *mesh::Mesh::create(mesh::MeshData(vertices, cells)), binary);
-	check_file();
+	check_file({});
+
+	// Ids that are not sorted, with gaps and with the default 0.
+	std::vector<int> bodies(cells.rows());
+	for (int c = 0; c < cells.rows(); ++c)
+		bodies[c] = std::array<int, 3>{{7, 0, 3}}[c % 3];
+	io::MshWriter::write(path, vertices, cells, bodies, is_volume, binary);
+	check_file(bodies);
 }
 
 TEST_CASE("a transient simulation with an obstacle continues from a checkpoint", "[output_files][checkpoint]")
@@ -933,6 +948,130 @@ TEST_CASE("the output on a grid covers a bar that is thinner than the spacing", 
 	}
 }
 
+TEST_CASE("the output on a grid contains the displacement of a heated body", "[output_files][data]")
+{
+	const TempDirectory directory;
+	json args = small_scene(directory.write("mesh.msh", grid_mesh(Cell::Triangle, 3)), heated_solid(3, 2, 300, 1e-4));
+	// A constant strain at the reference temperature.
+	args["boundary_conditions"]["dirichlet_boundary"] = json::array({{{"id", "all"}, {"fe_space", 0}, {"value", {"0.1*x+0.2*y", "0.05*y"}}},
+																	 {{"id", "all"}, {"fe_space", 1}, {"value", 300}}});
+	args["output"]["directory"] = directory.path().string();
+	args["output"]["paraview"]["file_name"] = "result.vtu";
+	args["output"]["advanced"]["sol_on_grid"] = 0.25;
+	const SceneResult result = run_scene(args);
+	result.state->variational_formulation->export_data(result.solution);
+
+	const Eigen::MatrixXd points = read_table(directory.path() / "result.vtu_grid.txt");
+	const Eigen::MatrixXd values = read_table(directory.path() / "result.vtu_sol.txt"), gradients = read_table(directory.path() / "result.vtu_grad.txt");
+	REQUIRE(points.rows() == 25);
+	REQUIRE(values.rows() == 25);
+	REQUIRE(values.cols() == 2);
+	REQUIRE(gradients.rows() == 25);
+	for (int i = 0; i < points.rows(); ++i)
+	{
+		CAPTURE(i, points.row(i));
+		CHECK(values(i, 0) == Catch::Approx(0.1 * points(i, 0) + 0.2 * points(i, 1)).margin(1e-8));
+		CHECK(values(i, 1) == Catch::Approx(0.05 * points(i, 1)).margin(1e-8));
+		CHECK((gradients.row(i) - Eigen::RowVector4d(0.1, 0.2, 0, 0.05)).norm() < 1e-7);
+	}
+	// The displacement has its own name in the other files.
+	const VtuFile file = read_vtu(directory.path() / "result.vtu");
+	CHECK(file.has("displacement"));
+	CHECK_FALSE(file.has("solution"));
+}
+
+TEST_CASE("the stress of a heated body belongs to the elastic part of the deformation", "[output_files][paraview]")
+{
+	const Cell cell = GENERATE(Cell::Triangle, Cell::Tet);
+	const std::string state = GENERATE("free expansion", "uniform temperature", "variable temperature");
+	CAPTURE(int(cell), state);
+	const bool is_volume = cell == Cell::Tet, is_uniform = state != "variable temperature";
+	const int dim = is_volume ? 3 : 2;
+	const double lambda = 3, mu = 2;
+
+	// All nodes are on the boundary, so that the displacement and the temperature are prescribed.
+	const TempDirectory directory;
+	const double free_strain = std::exp(0.1) - 1;
+	Eigen::MatrixXd gradient = free_strain * Eigen::MatrixXd::Identity(dim, dim);
+	if (state != "free expansion")
+	{
+		gradient.diagonal().setConstant(0.05);
+		gradient(0, 0) = 0.1;
+		gradient(0, 1) = 0.2;
+	}
+	json displacement;
+	for (int d = 0; d < dim; ++d)
+		displacement.push_back(fmt::format("{:.17g}*x+{:.17g}*y+{:.17g}*z", gradient(d, 0), gradient(d, 1), is_volume ? gradient(d, 2) : 0.));
+	json args = small_scene(directory.write("mesh.msh", grid_mesh(cell, 1)), heated_solid(lambda, mu, 300, is_uniform ? json(0.01) : json("0.01*(1+y)")));
+	args["boundary_conditions"]["dirichlet_boundary"] = json::array({{{"id", "all"}, {"fe_space", 0}, {"value", displacement}},
+																	 {{"id", 1}, {"fe_space", 1}, {"value", is_uniform ? 310 : 300}},
+																	 {{"id", 3}, {"fe_space", 1}, {"value", is_uniform ? 310 : 320}}});
+	args["output"]["directory"] = directory.path().string();
+	args["output"]["paraview"] = {{"file_name", "result.vtu"}, {"options", {{"tensor_values", true}, {"scalar_values", true}}}};
+	args["output"]["data"] = {{"stress_mat", "stress.txt"}, {"mises", "mises.txt"}};
+	const SceneResult result = run_scene(args);
+	result.state->variational_formulation->export_data(result.solution);
+
+	struct Expected
+	{
+		double energy, von_mises;
+		Eigen::MatrixXd cauchy, pk1, pk2;
+	};
+	const Eigen::MatrixXd F = Eigen::MatrixXd::Identity(dim, dim) + gradient;
+	// W(F / theta) per unit of the reference volume and its derivatives.
+	const auto expected_at = [&](const Eigen::RowVectorXd &x) {
+		const double theta = std::exp(is_uniform ? 0.1 : 0.01 * (1 + x(1)) * 20 * x(0));
+		const Eigen::MatrixXd Fe = F / theta, inverse = Fe.inverse().transpose();
+		const double log_J = std::log(Fe.determinant());
+		Expected res;
+		res.energy = mu / 2 * (Fe.squaredNorm() - dim - 2 * log_J) + lambda / 2 * log_J * log_J;
+		res.pk1 = (mu * (Fe - inverse) + lambda * log_J * inverse) / theta;
+		res.cauchy = res.pk1 * F.transpose() / F.determinant();
+		res.pk2 = F.inverse() * res.pk1;
+		Eigen::Matrix3d stress = Eigen::Matrix3d::Zero();
+		stress.topLeftCorner(dim, dim) = res.cauchy;
+		res.von_mises = std::sqrt(1.5) * (stress - stress.trace() / 3 * Eigen::Matrix3d::Identity()).norm();
+		return res;
+	};
+
+	const VtuFile file = read_vtu(directory.path() / "result.vtu");
+	const int n_points = file.points.rows();
+	for (const std::string suffix : {"", "_avg"})
+	{
+		if (!is_uniform && !suffix.empty())
+			continue;
+		for (int i = 0; i < n_points; ++i)
+		{
+			CAPTURE(suffix, file.points.row(i));
+			const Expected expected = expected_at(file.points.row(i));
+			CHECK(file.field("energy" + suffix)(i) == Catch::Approx(expected.energy).margin(1e-8));
+			CHECK(file.field("von_mises" + suffix)(i) == Catch::Approx(expected.von_mises).margin(1e-7));
+			for (int d = 0; d < dim; ++d)
+			{
+				const std::string column = suffix + "_" + std::to_string(d + 1);
+				CHECK((file.field("cauchy_stress" + column).row(i).head(dim) - expected.cauchy.col(d).transpose()).norm() < 1e-7);
+				CHECK((file.field("pk1_stress" + column).row(i).head(dim) - expected.pk1.col(d).transpose()).norm() < 1e-7);
+				CHECK((file.field("pk2_stress" + column).row(i).head(dim) - expected.pk2.col(d).transpose()).norm() < 1e-7);
+				CHECK((file.field("F" + column).row(i).head(dim) - F.col(d).transpose()).norm() < 1e-7);
+			}
+		}
+	}
+
+	// The files with the values at the quadrature points.
+	const Eigen::MatrixXd stress = read_table(directory.path() / "stress.txt"), mises = read_table(directory.path() / "mises.txt");
+	REQUIRE(stress.rows() > 0);
+	REQUIRE(mises.rows() == stress.rows());
+	if (is_uniform)
+	{
+		const Expected expected = expected_at(Eigen::RowVectorXd::Zero(dim));
+		for (int i = 0; i < stress.rows(); ++i)
+		{
+			CHECK(mises(i) == Catch::Approx(expected.von_mises).margin(1e-7));
+			CHECK(stress.row(i).head(dim).sum() == Catch::Approx(expected.cauchy.trace()).margin(1e-7));
+		}
+	}
+}
+
 TEST_CASE("the surface output leaves out the faces of polyhedra", "[output_files][paraview]")
 {
 	const std::string polyhedra = GENERATE("none", "corner", "all", "no faces");
@@ -1021,7 +1160,7 @@ TEST_CASE("the averaged fields are zero at the obstacle", "[output_files][paravi
 		}
 }
 
-TEST_CASE("the averaged stress of a constant strain is constant on pyramids", "[output_files][paraview]")
+TEST_CASE("the stress of a constant strain is constant on pyramids", "[output_files][paraview]")
 {
 	const int order = GENERATE(1, 2, 3);
 	CAPTURE(order);
@@ -1041,14 +1180,25 @@ TEST_CASE("the averaged stress of a constant strain is constant on pyramids", "[
 	const Eigen::RowVector3d stress = (lambda * strain.sum() + 2 * mu * strain.array()).matrix();
 	const Eigen::RowVector3d deviator = stress.array() - stress.mean();
 	const VtuFile file = read_vtu(directory.path() / "result.vtu");
-	const Eigen::MatrixXd &von_mises = file.field("von_mises_avg");
-	REQUIRE(von_mises.rows() == file.points.rows());
-	for (int i = 0; i < von_mises.rows(); ++i)
+	const double energy = strain.dot(stress) / 2;
+	const double tolerance = 1e-5; // the gradients lose digits close to the apex
+	for (const std::string suffix : {"", "_avg"})
 	{
-		CAPTURE(i, file.points.row(i));
-		CHECK(von_mises(i) == Catch::Approx(std::sqrt(1.5) * deviator.norm()).epsilon(1e-6));
-		for (int d = 0; d < 3; ++d)
-			CHECK((file.field("cauchy_stress_avg_" + std::to_string(d + 1)).row(i) - stress(d) * Eigen::RowVector3d::Unit(d)).norm() < 1e-6 * stress.norm());
+		CAPTURE(suffix);
+		const Eigen::MatrixXd &von_mises = file.field("von_mises" + suffix);
+		REQUIRE(von_mises.rows() == file.points.rows());
+		for (int i = 0; i < von_mises.rows(); ++i)
+		{
+			CAPTURE(i, file.points.row(i));
+			CHECK(von_mises(i) == Catch::Approx(std::sqrt(1.5) * deviator.norm()).epsilon(tolerance));
+			CHECK(file.field("energy" + suffix)(i) == Catch::Approx(energy).epsilon(tolerance));
+			for (int d = 0; d < 3; ++d)
+			{
+				const std::string column = suffix + "_" + std::to_string(d + 1);
+				CHECK((file.field("cauchy_stress" + column).row(i) - stress(d) * Eigen::RowVector3d::Unit(d)).norm() < tolerance * stress.norm());
+				CHECK((file.field("F" + column).row(i) - (1 + strain(d)) * Eigen::RowVector3d::Unit(d)).norm() < 1e-6);
+			}
+		}
 	}
 }
 
@@ -1088,8 +1238,7 @@ TEST_CASE("the solver statistics are written or a warning is given", "[output_fi
 		args["time"] = {{"dt", 0.01}, {"time_steps", 2}};
 	args["output"]["directory"] = directory.path().string();
 	args["output"]["stats"] = true;
-	// Without the console the first level also limits the file.
-	args["output"]["log"] = {{"path", "log.txt"}, {"level", "warning"}, {"file_level", "warning"}, {"quiet", true}};
+	args["output"]["log"] = {{"path", "log.txt"}, {"level", "error"}, {"file_level", "warning"}, {"quiet", true}};
 	run_scene(args);
 	logger().flush();
 
@@ -1168,7 +1317,7 @@ TEST_CASE("the files of the nonlinear solves have the time and are not overwritt
 	json args = small_scene(directory.write("mesh.msh", grid_mesh(Cell::Triangle, 2)), {{"type", "NeoHookean"}, {"E", 1e4}, {"nu", 0.3}, {"rho", "1000*t"}});
 	args["boundary_conditions"]["dirichlet_boundary"] = list({{"id", 2}, {"value", {0, 0}}});
 	args["boundary_conditions"]["rhs"] = {0, 9.81};
-	args["time"] = {{"t0", t0}, {"dt", dt}, {"time_steps", 2}};
+	args["time"] = {{"t0", t0}, {"dt", dt}, {"time_steps", 2}, {"quasistatic", true}}; // the density changes with time
 	args["output"]["directory"] = directory.path().string();
 	args["output"]["advanced"]["save_solve_sequence_debug"] = true;
 	args["output"]["paraview"]["options"]["material"] = true;

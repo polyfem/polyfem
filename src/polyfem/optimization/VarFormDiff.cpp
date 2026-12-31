@@ -24,6 +24,7 @@
 #include <polyfem/assembler/ViscousDamping.hpp>
 
 #include <polyfem/optimization/DiffCache.hpp>
+#include <polyfem/optimization/force_derivatives/PressureForceDerivative.hpp>
 
 #include <ipc/ipc.hpp>
 #include <ipc/potentials/friction_potential.hpp>
@@ -262,15 +263,8 @@ namespace polyfem
 			const double dt = varform.get_args()["time"]["dt"];
 			const int time_steps = varform.get_args()["time"]["time_steps"];
 
-			int bdf_order = 1;
-			if (varform.get_args()["time"]["integrator"].is_string())
-				bdf_order = 1;
-			else if (varform.get_args()["time"]["integrator"]["type"] == "ImplicitEuler")
-				bdf_order = 1;
-			else if (varform.get_args()["time"]["integrator"]["type"] == "BDF")
-				bdf_order = varform.get_args()["time"]["integrator"]["steps"].get<int>();
-			else
-				log_and_throw_adjoint_error("Integrator type not supported for differentiability.");
+			// The order grows until it is the one of the input, with a given history it is reached earlier.
+			const int bdf_order = diff_cache.bdf_order(time_steps);
 
 			assert(adjoint_rhs.cols() == time_steps + 1);
 
@@ -295,7 +289,7 @@ namespace polyfem
 
 					Eigen::VectorXd bdf_coeffs = Eigen::VectorXd::Zero(num);
 					for (int j = 0; j < bdf_order && i + j < time_steps; ++j)
-						bdf_coeffs(j) = -time_integrator::BDF::alphas(std::min(bdf_order - 1, i + j))[j];
+						bdf_coeffs(j) = -time_integrator::BDF::alphas(diff_cache.bdf_order(i + j + 1) - 1)[j];
 
 					sum_alpha_p = adjoints.middleCols(i + 1, num) * bdf_coeffs;
 					sum_alpha_nu = adjoints.middleCols(cols_per_adjoint + i + 1, num) * bdf_coeffs;
@@ -337,14 +331,17 @@ namespace polyfem
 						adjoints.col(i + cols_per_adjoint) = x;
 					}
 
-					// TODO: generalize to BDFn
-					Eigen::VectorXd tmp = rhs_(varform.boundary_state().boundary_nodes);
-					if (i + 1 < cols_per_adjoint)
-						tmp += (-2. / beta_dt) * adjoints(varform.boundary_state().boundary_nodes, i + 1);
-					if (i + 2 < cols_per_adjoint)
-						tmp += (1. / beta_dt) * adjoints(varform.boundary_state().boundary_nodes, i + 2);
-
+					// The rows of the prescribed values contain their Lagrange multiplier: adjoints.col(i) is beta_dt times the multiplier.
+					Eigen::VectorXd tmp = (rhs_ + sum_alpha_nu + sum_alpha_p / beta_dt)(varform.boundary_state().boundary_nodes);
 					tmp -= (diff_cache.gradu_h(i).transpose() * adjoints.col(i + cols_per_adjoint))(varform.boundary_state().boundary_nodes);
+					if (const auto &pressure_form = varform.solve_data()->pressure_form)
+					{
+						// The Hessian of the pressure form has no columns for the prescribed values.
+						const double t = varform.get_args()["time"]["t0"].get<double>() + i * dt;
+						Eigen::VectorXd pressure_term;
+						solver::PressureForceDerivative::force_dirichlet_derivative(*pressure_form, varform.primary_space().geometry->n_bases, t, diff_cache.u(i), beta_dt * adjoints.col(i + cols_per_adjoint) - sum_alpha_p, pressure_term);
+						tmp -= beta_dt * pressure_term(varform.boundary_state().boundary_nodes);
+					}
 					adjoints(varform.boundary_state().boundary_nodes, i + cols_per_adjoint) = tmp;
 					adjoints.col(i) = beta_dt * adjoints.col(i + cols_per_adjoint) - sum_alpha_p;
 				}

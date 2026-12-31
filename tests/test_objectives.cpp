@@ -791,6 +791,18 @@ TEST_CASE("shape gradient with quadratic displacements and a normal load", "[obj
 	check_gradient(scene, scene.x, 1e-4, 1e-6);
 }
 
+TEST_CASE("shape gradient of a scalar problem with a flux", "[objectives]")
+{
+	const int order = GENERATE(1, 2);
+	CAPTURE(order);
+	TempDirectory dir;
+	json state = opt_state(dir.write("mesh.msh", grid_mesh(Cell::Triangle, 2)), R"({"type": "Laplacian"})"_json);
+	state["space"]["discr_order"] = order;
+	state["boundary_conditions"] = R"({"dirichlet_boundary": [{"id": 1, "value": 0}], "neumann_boundary": [{"id": 3, "value": 0.7}, {"id": 4, "value": 0.2}], "rhs": 1})"_json;
+	OptScene scene({state}, shape_variable, R"([{"type": "dirichlet_energy", "state": 0}])"_json);
+	check_gradient(scene, scene.x, 1e-6, 1e-6);
+}
+
 TEST_CASE("transient gradient does not depend on the start time", "[objectives]")
 {
 	const auto gradient = [](const double t0, const std::string &load) {

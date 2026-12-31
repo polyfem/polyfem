@@ -92,7 +92,24 @@ namespace polyfem::assembler
 			OutputStress stress(deformation);
 			stress.needs_stress = need_stress;
 			stress.needs_energy = need_energy;
-			if ((need_stress || need_energy) && !compute_output_stress(data, vals, p, gradient, stress))
+			if (data.free_stretch && (need_stress || need_energy))
+			{
+				const double stretch = (*data.free_stretch)(p);
+				const MatrixNd elastic_deformation = deformation / stretch;
+				OutputStress elastic(elastic_deformation);
+				elastic.needs_stress = need_stress;
+				elastic.needs_energy = need_energy;
+				if (!compute_output_stress(data, vals, p, elastic_deformation - MatrixNd::Identity(size(), size()), elastic))
+					return false;
+				stress.energy = elastic.energy;
+				stress.has_stress = elastic.has_stress;
+				if (need_stress && elastic.has_stress)
+				{
+					stress.native = elastic.tensor(ElasticityTensorType::PK1) / stretch;
+					stress.native_type = ElasticityTensorType::PK1;
+				}
+			}
+			else if ((need_stress || need_energy) && !compute_output_stress(data, vals, p, gradient, stress))
 				return false;
 			emit(p, stress);
 		}
@@ -390,6 +407,11 @@ namespace polyfem::assembler
 		}
 
 		std::set<int> missing;
+		for (const int bid : body_ids)
+			if (materials.count(bid) == 0)
+				missing.insert(bid);
+		if (!missing.empty())
+			log_and_throw_error("Missing material parameters for the bodies {}", fmt::join(missing, ", "));
 
 		std::map<int, int> body_element_count;
 		std::vector<int> eid_to_eid_in_body(body_ids.size());
@@ -402,24 +424,9 @@ namespace polyfem::assembler
 
 		for (int e = 0; e < body_ids.size(); ++e)
 		{
-			const int bid = body_ids[e];
-			const auto it = materials.find(bid);
-			if (it == materials.end())
-			{
-				missing.insert(bid);
-				continue;
-			}
-
-			json tmp = it->second;
+			json tmp = materials.at(body_ids[e]);
 			tmp[MATERIAL_ELEMENT_INDEX] = eid_to_eid_in_body[e];
 			this->add_multimaterial(e, tmp, units, resources);
-		}
-
-		for (int bid : missing)
-		{
-			if (needs_all_materials())
-				log_and_throw_error("Missing material parameters for body {}", bid);
-			logger().warn("Missing material parameters for body {}", bid);
 		}
 	}
 

@@ -9,6 +9,8 @@
 
 #include <polyfem/utils/RefElementSampler.hpp>
 
+#include <functional>
+
 namespace polyfem::io
 {
 	class Evaluator
@@ -37,6 +39,7 @@ namespace polyfem::io
 		/// @param[out] von_mises output von mises
 		/// @param[in] pressure_bases bases of the pressure of a mixed formulation
 		/// @param[in] pressure pressure of a mixed formulation
+		/// @param[in] free_stretch stretch without stress at local points of an element, see assembler::OutputData
 		static void compute_stress_at_quadrature_points(
 			const mesh::Mesh &mesh,
 			const bool is_problem_scalar,
@@ -50,7 +53,8 @@ namespace polyfem::io
 			Eigen::MatrixXd &result,
 			Eigen::VectorXd &von_mises,
 			const std::vector<basis::ElementBases> *pressure_bases = nullptr,
-			const Eigen::MatrixXd *pressure = nullptr);
+			const Eigen::MatrixXd *pressure = nullptr,
+			const std::function<Eigen::VectorXd(const int, const Eigen::MatrixXd &)> &free_stretch = {});
 
 		/// interpolate the function fun.
 		/// @param[in] mesh mesh

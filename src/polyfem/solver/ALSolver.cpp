@@ -45,6 +45,7 @@ namespace polyfem::solver
 
 		nl_problem.use_reduced_size();
 		nl_problem.line_search_begin(sol, tmp_sol);
+		nl_problem.solution_changed(tmp_sol); // the check below evaluates the energy at tmp_sol
 
 		for (auto &f : alagr_forms)
 			f->set_initial_weight(al_weight);
@@ -109,6 +110,7 @@ namespace polyfem::solver
 			nl_problem.use_reduced_size();
 			tmp_sol = nl_problem.full_to_reduced(sol);
 			nl_problem.line_search_begin(sol, tmp_sol);
+			nl_problem.solution_changed(tmp_sol);
 
 			// The new multipliers are the forces of the penalty that was solved, so they need its weight.
 			for (auto &f : alagr_forms)
@@ -148,6 +150,7 @@ namespace polyfem::solver
 		Eigen::VectorXd tmp_sol = nl_problem.full_to_reduced(sol);
 		nl_problem.use_reduced_size();
 		nl_problem.line_search_begin(sol, tmp_sol);
+		nl_problem.solution_changed(tmp_sol);
 
 		if (!std::isfinite(nl_problem.value(tmp_sol))
 			|| !nl_problem.is_step_valid(sol, tmp_sol)

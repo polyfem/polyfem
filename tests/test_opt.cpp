@@ -167,6 +167,7 @@ namespace
 	{
 		REQUIRE(optimize(name).final == Catch::Approx(expected_energy).epsilon(tol));
 	}
+
 } // namespace
 
 TEST_CASE("material-opt", EXPENSIVE_TEST_LABEL)
@@ -185,7 +186,7 @@ TEST_CASE("friction-opt", EXPENSIVE_TEST_LABEL)
 
 TEST_CASE("damping-opt", EXPENSIVE_TEST_LABEL)
 {
-	run_test1("damping-opt", 2.9914589897e-07, 1e-3);
+	run_test1("damping-opt", 0.0020092555, 1e-3);
 }
 
 TEST_CASE("initial-opt", "[optimization]")

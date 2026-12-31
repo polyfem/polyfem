@@ -194,9 +194,10 @@ namespace polyfem::assembler
 			const Eigen::MatrixXd &local_pts,
 			const Eigen::MatrixXd &fun,
 			const basis::ElementBases *pressure_bs = nullptr,
-			const Eigen::MatrixXd *pressure = nullptr)
+			const Eigen::MatrixXd *pressure = nullptr,
+			const Eigen::VectorXd *free_stretch = nullptr)
 			: t(t), el_id(el_id), bs(bs), gbs(gbs), local_pts(local_pts), fun(fun),
-			  pressure_bs(pressure_bs), pressure(pressure)
+			  pressure_bs(pressure_bs), pressure(pressure), free_stretch(free_stretch)
 		{
 		}
 
@@ -209,5 +210,8 @@ namespace polyfem::assembler
 		/// Pressure unknown of a mixed formulation, null otherwise.
 		const basis::ElementBases *pressure_bs;
 		const Eigen::MatrixXd *pressure;
+		/// Stretch without stress at every point, for example the thermal one. The energy depends on F
+		/// divided by it. Null if there is none.
+		const Eigen::VectorXd *free_stretch;
 	};
 } // namespace polyfem::assembler

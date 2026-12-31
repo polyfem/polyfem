@@ -121,14 +121,20 @@ namespace polyfem::solver
 		cached_displaced_surface = displaced_surface;
 	}
 
+	const ipc::ESPCollisions &ESPContactForm::collision_set_at(const Eigen::MatrixXd &displaced_surface, ipc::ESPCollisions &storage) const
+	{
+		if (cached_displaced_surface.size() == displaced_surface.size() && cached_displaced_surface == displaced_surface)
+			return collision_set_;
+
+		storage.build(collision_mesh_, displaced_surface, params, broad_phase_.get());
+		return storage;
+	}
+
 	double ESPContactForm::value_unweighted(const Eigen::VectorXd &x) const
 	{
 		const Eigen::MatrixXd displaced = compute_displaced_surface(x);
-		if (cached_displaced_surface != displaced)
-		{
-			return 0.;
-		}
-		return barrier_potential_(collision_set_, collision_mesh_, displaced);
+		ipc::ESPCollisions storage;
+		return barrier_potential_(collision_set_at(displaced, storage), collision_mesh_, displaced);
 	}
 
 	Eigen::VectorXd ESPContactForm::value_per_element_unweighted(const Eigen::VectorXd &x) const
@@ -139,19 +145,17 @@ namespace polyfem::solver
 	void ESPContactForm::first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
 		const Eigen::MatrixXd displaced = compute_displaced_surface(x);
-		if (cached_displaced_surface != displaced)
-		{
-			gradv.setZero(x.size());
-			return;
-		}
-		gradv = barrier_potential_.gradient(collision_set_, collision_mesh_, displaced);
+		ipc::ESPCollisions storage;
+		gradv = barrier_potential_.gradient(collision_set_at(displaced, storage), collision_mesh_, displaced);
 		gradv = collision_mesh_.to_full_dof(gradv);
 	}
 
 	void ESPContactForm::second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const
 	{
 		POLYFEM_SCOPED_TIMER("barrier hessian");
-		hessian = barrier_potential_.hessian(collision_set_, collision_mesh_, compute_displaced_surface(x), project_to_psd_ ? ipc::PSDProjectionMethod::CLAMP : ipc::PSDProjectionMethod::NONE);
+		const Eigen::MatrixXd displaced = compute_displaced_surface(x);
+		ipc::ESPCollisions storage;
+		hessian = barrier_potential_.hessian(collision_set_at(displaced, storage), collision_mesh_, displaced, project_to_psd_ ? ipc::PSDProjectionMethod::CLAMP : ipc::PSDProjectionMethod::NONE);
 		hessian = collision_mesh_.to_full_dof(hessian);
 	}
 

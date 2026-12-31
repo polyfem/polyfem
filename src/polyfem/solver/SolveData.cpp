@@ -185,6 +185,7 @@ namespace polyfem::solver
 		// Periodic contact
 		const bool periodic_contact,
 		const Eigen::VectorXi &tiled_to_single,
+		const Eigen::MatrixXi &tiled_vertex_cells,
 
 		// Friction form
 		const double friction_coefficient,
@@ -514,7 +515,7 @@ namespace polyfem::solver
 			if (periodic_contact)
 			{
 				periodic_contact_form = std::make_shared<PeriodicContactForm>(
-					collision_mesh, tiled_to_single, dhat, avg_mass, use_area_weighting, use_improved_max_operator, use_physical_barrier,
+					collision_mesh, tiled_to_single, tiled_vertex_cells, dhat, avg_mass, use_area_weighting, use_improved_max_operator, use_physical_barrier,
 					use_adaptive_barrier_stiffness, is_time_dependent, enable_shape_derivatives, broad_phase, ccd_tolerance * units.characteristic_length(),
 					ccd_max_iterations, dhat_epsilon_scale);
 

@@ -309,10 +309,20 @@ namespace polyfem
 		void GenericScalarProblemExact::rhs(const assembler::Assembler &assembler, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int) const
 		{
 			ProblemWithSolution::rhs(assembler, pts, t, val);
-			if (func_ == 0)
-				val.array() -= 1;
-			else
-				val.array() -= 2 * t;
+			val.array() -= time_derivative(t);
+		}
+
+		void GenericScalarProblemExact::apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
+		{
+			// rhs contains the time derivative for density 1
+			val.array() += (1 - density.array()) * time_derivative(t);
+		}
+
+		double GenericScalarProblemExact::time_derivative(const double t) const
+		{
+			if (!is_time_dependent())
+				return 0;
+			return func_ == 0 ? 1 : 2 * t;
 		}
 	} // namespace problem
 } // namespace polyfem

@@ -14,6 +14,8 @@
 
 #include <spdlog/sinks/ostream_sink.h>
 
+#include <h5pp/h5pp.h>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -1760,4 +1762,111 @@ TEST_CASE("operator splitting with particles is reproducible", "[fluid][operator
 	CHECK(first.allFinite());
 	// the parallel assembly has different roundoff
 	CHECK((first - second).norm() < 1e-10 * first.norm());
+}
+
+TEST_CASE("operator splitting with particles cannot continue from a checkpoint", "[fluid][operator_splitting][checkpoint]")
+{
+	// The velocity between the nodes is only known to the particles, which a checkpoint does not contain.
+	const bool particles = GENERATE(false, true);
+	CAPTURE(particles);
+	test::TempDirectory directory;
+	json args = splitting_scene(
+		directory.write("mesh.msh", test::grid_mesh(test::Cell::Triangle, 3)), {"sin(3*y)", "cos(3*x)"});
+	args["initial_conditions"]["solution"] = {{{"id", 1}, {"value", {"sin(3*y)", "cos(3*x)"}}}};
+	args["space"]["advanced"]["use_particle_advection"] = particles;
+	args["output"]["directory"] = directory.path().string();
+	args["output"]["checkpoint"]["path"] = "checkpoint-{:d}.h5";
+	set_time(args, 0.1, 2);
+	const Eigen::MatrixXd expected = test::run_scene(args).solution;
+
+	const io::CheckpointReader checkpoint((directory.path() / "checkpoint-1.h5").string());
+	State restarted;
+	restarted.init(checkpoint.config(), checkpoint, true);
+	restarted.load_mesh();
+	Eigen::MatrixXd solution;
+	if (particles)
+		CHECK_THROWS_WITH(restarted.solve(solution), ContainsSubstring("use_particle_advection"));
+	else
+	{
+		restarted.solve(solution);
+		CHECK((solution - expected).norm() < 1e-10 * expected.norm());
+	}
+}
+
+TEST_CASE("the viscosity of a fluid can depend on the time", "[fluid]")
+{
+	// Flow between two walls. It is so slow that the convection does not matter.
+	const std::string type = GENERATE("Stokes", "OperatorSplitting", "NavierStokes");
+	CAPTURE(type);
+	test::TempDirectory directory;
+	const std::string mesh = directory.write("mesh.msh", test::grid_mesh(test::Cell::Triangle, 4));
+	const auto solve = [&](const std::string &formulation, const json &viscosity, const int steps) {
+		json material = fluid(formulation, 1, 1);
+		material["viscosity"] = viscosity;
+		json args = test::small_scene(mesh, material);
+		args["space"]["discr_order"] = orders({2, 1});
+		args["boundary_conditions"] = {
+			{"rhs", {-1e-5, 0}},
+			{"dirichlet_boundary", {{{"id", 2}, {"value", {0, 0}}}, {{"id", 4}, {"value", {0, 0}}}}}};
+		args["solver"]["nonlinear"]["grad_norm_tol"] = 1e-16;
+		if (steps > 0)
+			set_time(args, 0.1, steps);
+		return primary_field(test::run_scene(args), 2).values;
+	};
+	const auto difference = [](const Eigen::MatrixXd &a, const Eigen::MatrixXd &b) { return (a - b).norm() / b.norm(); };
+
+	const std::string viscosity = "0.05*(1+20*t)";
+	const Eigen::MatrixXd one_step = solve(type, viscosity, 1);
+	CHECK(difference(one_step, solve(type, 0.15, 1)) < 1e-8);
+	CHECK(difference(one_step, solve(type, 0.05, 1)) > 0.05);
+	// The Navier-Stokes form updates the viscosity in every step.
+	const Eigen::MatrixXd expected = solve("NavierStokes", viscosity, 3);
+	CHECK(difference(solve(type, viscosity, 3), expected) < (type == "OperatorSplitting" ? 2e-2 : 1e-3));
+	CHECK(difference(solve(type, 0.15, 3), expected) > 0.05);
+
+	// Static problems are solved at t = 1, also for their loads.
+	if (type != "OperatorSplitting")
+		CHECK(difference(solve(type, viscosity, 0), solve(type, 1.05, 0)) < 1e-8);
+}
+
+TEST_CASE("the exported forces of the solid of FSI are in equilibrium", "[fsi]")
+{
+	test::TempDirectory directory;
+	json args = fsi_scene(directory, test::Cell::Triangle);
+	args["geometry"]["mesh"] = directory.write("fine.msh", test::grid_mesh(test::Cell::Triangle, 4, nullptr, [](const Eigen::Vector3d &x) { return x(1) < 0.5 ? 1 : 2; }));
+	set_time(args, 0.1, 3);
+	args["boundary_conditions"]["rhs"] = {"-10*t", 1};
+	args["solver"]["nonlinear"]["grad_norm_tol"] = 1e-10;
+	args["output"]["directory"] = directory.path().string();
+	args["output"]["paraview"] = {{"file_name", "sim.pvd"}, {"options", {{"use_hdf5", true}, {"forces", true}, {"velocity", true}}}};
+	args["output"]["advanced"]["save_time_sequence"] = true;
+	test::run_scene(args);
+
+	using Values = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+	Values previous;
+	for (int step = 0; step <= 3; ++step)
+	{
+		CAPTURE(step);
+		const h5pp::File file((directory.path() / fmt::format("solid_step_{}.hdf", step)).string(), h5pp::FileAccess::READONLY);
+		const auto read = [&](const std::string &name) { return file.readDataset<Values>("/VTKHDF/" + name); };
+		const Values points = read("Points"), displacement = read("PointData/solution");
+		if (step > 0)
+		{
+			const Values elastic = read("PointData/elastic_forces"), body = read("PointData/body_forces");
+			const Values sum = elastic + body + read("PointData/inertia_forces");
+			const Values velocity = read("PointData/velocity");
+			int free_points = 0;
+			for (int i = 0; i < points.rows(); ++i)
+			{
+				if (points(i, 1) < 0.6 || points(i, 1) > 0.9)
+					continue; // the interface with the fluid and the fixed side
+				++free_points;
+				CHECK(sum.row(i).norm() < 1e-6 * body.row(i).norm());
+				CHECK((velocity.row(i) - (displacement.row(i) - previous.row(i)) / 0.1).norm() < 1e-8);
+			}
+			CHECK(free_points >= 5);
+			CHECK(elastic.norm() > 1e-3);
+		}
+		previous = displacement;
+	}
 }

@@ -27,6 +27,7 @@
 #include <polyfem/utils/BoundarySampler.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
+#include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <algorithm>
 #include <map>
@@ -77,6 +78,11 @@ namespace polyfem::varform
 		t0 = 0;
 		time_steps = 0;
 		dt = 0;
+	}
+
+	void ElasticVarForm::clear_solve_data()
+	{
+		rhs_assembler_ = nullptr;
 	}
 
 	void ElasticVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
@@ -293,6 +299,7 @@ namespace polyfem::varform
 
 	void ElasticVarForm::assemble_mass_mat(const mesh::Mesh &mesh, const json &args)
 	{
+		pure_mass_.resize(0, 0); // for linear materials, a nonlinear solve assembles it when it needs it
 		if (!problem->is_time_dependent())
 		{
 			avg_mass_ = 1;
@@ -308,7 +315,7 @@ namespace polyfem::varform
 		timer.start();
 		logger().info("Assembling mass mat...");
 
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density(), has_inertia()), mass_, true);
 		if (!primary_assembler_->is_linear())
 			pure_mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), pure_mass_ass_vals_cache_, 0, pure_mass_, true);
 
@@ -414,6 +421,13 @@ namespace polyfem::varform
 		return integrator_has_solution_ ? Eigen::VectorXd(time_integrator.a_prev()) : time_integrator.compute_acceleration(time_integrator.compute_velocity(solution));
 	}
 
+	Eigen::VectorXd ElasticVarForm::form_gradient(const solver::Form &form, const Eigen::MatrixXd &solution) const
+	{
+		Eigen::VectorXd gradient;
+		form.first_derivative(solution, gradient);
+		return gradient;
+	}
+
 	io::OutputFieldFunction ElasticVarForm::snapshot_elastic_output_fields(
 		const Eigen::MatrixXd &solution, const io::OutGeometryData::ExportOptions &opts,
 		const mesh::Obstacle *obstacle,
@@ -441,10 +455,7 @@ namespace polyfem::varform
 					continue;
 				Eigen::VectorXd force;
 				if (form && form->enabled())
-				{
-					form->first_derivative(solution, force);
-					force *= -1.0 / scaling;
-				}
+					force = form_gradient(*form, solution) * (-1.0 / scaling);
 				else
 					force.setZero(solution.size());
 				state->forces.push_back({field_name, std::move(force)});
@@ -480,7 +491,8 @@ namespace polyfem::varform
 		const std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> &named_forms,
 		const solver::Form *elastic_form,
 		const solver::ContactForm *contact_form, const ElasticOutputState *output_state,
-		const FESpace *pressure_space, const Eigen::MatrixXd *pressure) const
+		const FESpace *pressure_space, const Eigen::MatrixXd *pressure,
+		const FreeStretch &free_stretch) const
 	{
 		std::vector<io::OutputField> fields;
 		if (!mesh_ || !problem || solution.size() <= 0)
@@ -500,10 +512,16 @@ namespace polyfem::varform
 		const bool scalar_values = paraview_options["scalar_values"];
 		const bool use_spline = args["space"]["basis_type"] == "Spline";
 		const bool explicit_fields = !options.fields.empty();
+		Eigen::MatrixXd stress_points;
+		Eigen::VectorXd stretch;
+		// The result refers to these variables, it is valid until the next call.
 		const auto output_data = [&](const int e, const Eigen::MatrixXd &local_pts) {
+			stress_points = internal::gradient_points(*mesh_, e, local_pts);
+			if (free_stretch)
+				stretch = free_stretch(e, stress_points);
 			return assembler::OutputData(
-				sample.time, e, space_.basis_list()[e], space_.geometry_basis_list()[e], local_pts, solution,
-				pressure_space ? &pressure_space->basis_list()[e] : nullptr, pressure);
+				sample.time, e, space_.basis_list()[e], space_.geometry_basis_list()[e], stress_points, solution,
+				pressure_space ? &pressure_space->basis_list()[e] : nullptr, pressure, free_stretch ? &stretch : nullptr);
 		};
 		StiffnessMatrix interpolation;
 		const auto get_interpolation = [&]() -> const StiffnessMatrix & {
@@ -782,8 +800,6 @@ namespace polyfem::varform
 				else if (mesh_->is_pyramid(e))
 				{
 					autogen::pyramid_nodes_3d(space_.disc_orders(e), local_pts);
-					// The rational bases are not defined at the apex and their gradients lose all digits close to it.
-					local_pts.col(2) = local_pts.col(2).cwiseMin(1 - 1e-2);
 				}
 				else
 				{
@@ -1110,14 +1126,9 @@ namespace polyfem::varform
 
 				Eigen::VectorXd force;
 				if (form && form->enabled())
-				{
-					form->first_derivative(solution, force);
-					force *= -1.0 / s;
-				}
+					force = form_gradient(*form, solution) * (-1.0 / s);
 				else
-				{
 					force.setZero(solution.size());
-				}
 				append_sampled_dof_field(field_name, force, actual_dim);
 			}
 		}
@@ -1209,7 +1220,14 @@ namespace polyfem::varform
 						local_value, local_gradient);
 					values.middleRows(i, count) = local_value;
 					if (gradients.rows() > 0)
+					{
+						if (mesh_->is_pyramid(element_id))
+							io::Evaluator::interpolate_at_local_vals(
+								*mesh_, dim, space_.basis_list(), space_.geometry_basis_list(),
+								element_id, internal::gradient_points(*mesh_, element_id, sample.local_points.middleRows(i, count)), solution,
+								local_value, local_gradient);
 						gradients.middleRows(i, count) = local_gradient;
+					}
 					i = end;
 				}
 			}
@@ -1401,7 +1419,7 @@ namespace polyfem::varform
 		io::Evaluator::compute_stress_at_quadrature_points(
 			*mesh_, problem->is_scalar(), space_.basis_list(), space_.geometry_basis_list(),
 			space_.disc_orders, space_.disc_ordersq, *primary_assembler_, solution, t,
-			stress, von_mises);
+			stress, von_mises, nullptr, nullptr, free_stretch(solution, t));
 	}
 
 	void ElasticVarForm::save_json(const Eigen::MatrixXd &solution, std::ostream &out) const

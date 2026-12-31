@@ -111,24 +111,22 @@ namespace polyfem::varform
 		return *mesh_;
 	}
 
+	void DifferentiableLinearElasticVarForm::clear_solve_data()
+	{
+		LinearElasticVarForm::clear_solve_data();
+		++revision_;
+	}
+
 	void DifferentiableLinearElasticVarForm::invalidate_after_geometry_update()
 	{
-		solve_data_.elastic_form = nullptr;
-		solve_data_.body_form = nullptr;
-		solve_data_.inertia_form = nullptr;
-		solve_data_.time_integrator = nullptr;
-		rhs_assembler_ = nullptr;
+		clear_solve_data();
 		prepared_ = false;
 		output_sampler_initialized_ = false;
 	}
 
 	void DifferentiableLinearElasticVarForm::invalidate_after_parameter_update()
 	{
-		solve_data_.elastic_form = nullptr;
-		solve_data_.body_form = nullptr;
-		solve_data_.inertia_form = nullptr;
-		solve_data_.time_integrator = nullptr;
-		rhs_assembler_ = nullptr;
+		clear_solve_data();
 		prepared_ = false;
 	}
 

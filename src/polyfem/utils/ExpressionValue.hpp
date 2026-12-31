@@ -83,24 +83,26 @@ namespace polyfem
 				return false;
 			}
 
+			/// A list of numbers or expressions, one for each index or time.
+			bool is_list() const { return is_mat() || !mat_expr_.empty(); }
+
 			/// A list of values without times, which needs the index of an element.
 			bool needs_index() const
 			{
-				return (is_mat() || !mat_expr_.empty()) && t_index_.empty();
+				return is_list() && t_index_.empty();
 			}
 
-			const Eigen::MatrixXd &get_mat() const
-			{
-				assert(is_mat());
-				return *mat_;
-			}
+			/// The list of values, converted to the unit type.
+			Eigen::MatrixXd get_mat() const;
 
+			/// Replace the list of values. As in init, numbers without a unit have the unit type.
 			void set_mat(const Eigen::MatrixXd &mat)
 			{
 				assert(is_mat());
 				assert(mat_->rows() == mat.rows());
 				assert(mat_->cols() == mat.cols());
 				mat_ = std::make_shared<Eigen::MatrixXd>(mat);
+				unit_ = units::precise_unit();
 			}
 
 			double get_val() const
@@ -112,6 +114,7 @@ namespace polyfem
 			/// Position in the list of values, from the time table or the element index.
 			int list_index(const double t, const int index) const;
 			void check_time_table() const;
+			double to_unit_type(const double value) const;
 			Eigen::Index mat_size() const { return mat_ ? mat_->size() : 0; }
 
 			std::function<double(double x, double y, double z, double t, int index)> sfunc_;

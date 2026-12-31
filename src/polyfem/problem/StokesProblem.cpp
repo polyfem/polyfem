@@ -1263,6 +1263,23 @@ namespace polyfem
 			val *= -1;
 		}
 
+		void TransientStokeProblemExact::apply_density(const Eigen::VectorXd &density, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const
+		{
+			// rhs contains the acceleration and the convection for density 1
+			Eigen::MatrixXd velocity, gradient;
+			exact(pts, t, velocity);
+			exact_grad(pts, t, gradient);
+
+			const int dim = pts.cols();
+			for (int i = 0; i < pts.rows(); ++i)
+				for (int d = 0; d < dim; ++d)
+				{
+					const double acceleration = dim == 3 ? 0 : (d == 0 ? -1 : 1);
+					const double convection = gradient.block(i, d * dim, 1, dim).cwiseProduct(velocity.row(i)).sum();
+					val(i, d) += (1 - density(i)) * (acceleration + convection);
+				}
+		}
+
 		void TransientStokeProblemExact::dirichlet_bc(const mesh::Mesh &mesh, const Eigen::MatrixXi &global_ids, const Eigen::MatrixXd &uv, const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val, const int) const
 		{
 			exact(pts, t, val);

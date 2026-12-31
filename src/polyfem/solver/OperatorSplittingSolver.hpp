@@ -51,6 +51,13 @@ namespace polyfem
 									const double &dt,
 									const json &params);
 
+			/// Sets and factorizes the matrix of solve_diffusion_1st
+			void set_diffusion(const StiffnessMatrix &mass,
+							   const StiffnessMatrix &stiffness_viscosity,
+							   const std::vector<int> &bnd_nodes,
+							   const double dt,
+							   const json &params);
+
 			int handle_boundary_advection(RowVectorNd &pos);
 
 			int trace_back(const std::vector<basis::ElementBases> &gbases,

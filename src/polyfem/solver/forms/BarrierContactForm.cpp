@@ -68,8 +68,10 @@ namespace polyfem::solver
 		// nonconvergent_constraints.set_use_convergent_formulation(false);
 		nonconvergent_constraints.set_use_area_weighting(false);
 		nonconvergent_constraints.set_use_improved_max_approximator(false);
+		nonconvergent_constraints.set_skip_obstacles(collision_set_.skip_obstacles());
 		nonconvergent_constraints.build(
 			collision_mesh_, displaced_surface, dhat_, dmin_, broad_phase_.get());
+		remove_copies(nonconvergent_constraints);
 		const ipc::BarrierPotential nonconvergent_barrier_potential =
 			use_convergent_formulation() ? ipc::BarrierPotential(dhat_, /*stiffness=*/1.0, /*use_physical_barrier=*/false) : barrier_potential_;
 		Eigen::VectorXd grad_barrier = nonconvergent_barrier_potential.gradient(
@@ -125,6 +127,7 @@ namespace polyfem::solver
 		else
 			collision_set_.build(
 				collision_mesh_, displaced_surface, dhat_, dmin_, broad_phase_.get());
+		remove_copies(collision_set_);
 		cached_displaced_surface_ = displaced_surface;
 	}
 

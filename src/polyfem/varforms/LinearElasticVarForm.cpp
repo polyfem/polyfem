@@ -23,6 +23,12 @@ namespace polyfem::varform
 		solve_data_.time_integrator = nullptr;
 	}
 
+	void LinearElasticVarForm::clear_solve_data()
+	{
+		ElasticVarForm::clear_solve_data();
+		solve_data_ = solver::SolveData();
+	}
+
 	std::vector<io::OutputField> LinearElasticVarForm::output_fields(
 		const io::OutputSample &sample,
 		const Eigen::MatrixXd &solution,

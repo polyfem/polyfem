@@ -21,6 +21,14 @@ namespace polyfem::assembler
 	{
 		assert(size() == 2 || size() == 3);
 
+		if (index == 0)
+		{
+			multi_material_models_.clear();
+			all_elastic_materials_ = AllElasticMaterials();
+			all_elastic_materials_.set_size(size());
+			if (use_robust_jacobian)
+				all_elastic_materials_.set_use_robust_jacobian();
+		}
 		if (multi_material_models_.size() <= index)
 			multi_material_models_.resize(index + 1);
 		multi_material_models_[index] = params.at("type");

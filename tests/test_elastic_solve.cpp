@@ -20,6 +20,7 @@
 #include <polyfem/varforms/ThermoElasticVarForm.hpp>
 
 #include <polysolve/linear/Solver.hpp>
+#include <polysolve/nonlinear/PostStepData.hpp>
 
 #include <h5pp/h5pp.h>
 
@@ -29,6 +30,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <functional>
+#include <map>
+#include <set>
 #include <sstream>
 
 using namespace polyfem;
@@ -130,6 +134,49 @@ namespace
 			{"macro_displacement_gradient", {{"value", {{0, 0}, {0, -0.05}}}, {"fixed_components", {0, 1, 2, 3}}}}};
 		args["contact"] = {{"enabled", true}, {"dhat", 0.005}, {"periodic", periodic_contact}};
 		return args;
+	}
+
+	/// A periodic cell: two solid layers joined by columns, with a horizontal slit of height 0.01 between
+	/// the columns. The content is moved by half a period in the directions d with the bit d of moved.
+	GridMesh moved_slit_cell(const Cell type, const int moved, const bool has_slit = true)
+	{
+		const int n = 4;
+		const auto layer = [](const double x) { return std::min(int(x * n), n - 1); };
+		// The two inner layers of the unmoved cell
+		const auto is_inner = [&](const int i, const int d) {
+			const int unmoved = (i + ((moved >> d) & 1) * n / 2) % n;
+			return unmoved == 1 || unmoved == 2;
+		};
+
+		std::vector<double> y = {0};
+		for (int j = 0; j < n; ++j)
+			y.push_back(y.back() + (is_inner(j, 1) ? 0.005 : 0.495));
+		const bool is_volume = type == Cell::Tet || type == Cell::Hex;
+		const GridMesh grid = grid_mesh(
+			type, n, [&](const Eigen::Vector3d &p) { return Eigen::Vector3d(p.x(), y[std::lround(p.y() * n)], p.z()); },
+			[&](const Eigen::Vector3d &center) {
+				return has_slit && is_inner(layer(center.x()), 0) && is_inner(layer(center.y()), 1) && (!is_volume || is_inner(layer(center.z()), 2)) ? 2 : 1;
+			});
+
+		// Without the cells and the vertices in the slit
+		GridMesh mesh;
+		mesh.type = type;
+		std::map<int, int> new_index;
+		for (size_t i = 0; i < grid.cells.size(); ++i)
+		{
+			if (grid.bodies[i] == 2)
+				continue;
+			mesh.cells.push_back(grid.cells[i]);
+			for (int &v : mesh.cells.back())
+			{
+				const auto [it, is_new] = new_index.emplace(v, mesh.vertices.size());
+				if (is_new)
+					mesh.vertices.push_back(grid.vertices[v]);
+				v = it->second;
+			}
+		}
+		mesh.bodies.assign(mesh.cells.size(), 1);
+		return mesh;
 	}
 
 	/// A block above a fixed obstacle, with gravity and a horizontal initial velocity.
@@ -879,6 +926,120 @@ TEST_CASE("the problem of a homogenization passes its state to the periodic cont
 	}
 }
 
+TEST_CASE("the energy of periodic contact is the one of a single cell", "[elastic_solve]")
+{
+	const Cell type = GENERATE(Cell::Triangle, Cell::Quad, Cell::Tet);
+	const int dim = type == Cell::Tet ? 3 : 2;
+	CAPTURE(dim, int(type));
+
+	const TempDirectory directory;
+	// The barrier form at the undeformed cell with an applied macro displacement gradient
+	const auto evaluate = [&](const GridMesh &cell, const bool periodic_contact, const double stretch, Eigen::VectorXd &gradient) {
+		json args = small_scene(directory.write("cell.msh", cell), {{"type", "NeoHookean"}, {"E", 100}, {"nu", 0.3}});
+		args["boundary_conditions"]["periodic"] = {{{"boundary_ids", {1, 3}}}, {{"boundary_ids", {2, 4}}}};
+		json macro_strain = json::array();
+		std::vector<int> components;
+		for (int i = 0; i < dim * dim; ++i)
+			components.push_back(i);
+		for (int i = 0; i < dim; ++i)
+			macro_strain.push_back(std::vector<double>(dim, 0));
+		if (dim == 3)
+			args["boundary_conditions"]["periodic"].push_back({{"boundary_ids", {5, 6}}});
+		args["constraints"] = {{"zero_mean", true}, {"macro_displacement_gradient", {{"value", macro_strain}, {"fixed_components", components}}}};
+		// All faces of the slit are in contact.
+		args["contact"] = {{"enabled", true}, {"dhat", 0.02}, {"periodic", periodic_contact}};
+		args["solver"]["contact"]["barrier_stiffness"] = 1e3;
+
+		State state;
+		state.init(args, true);
+		state.load_mesh();
+		VarFormTestAccess::prepare(*state.variational_formulation);
+		Eigen::MatrixXd solution = Eigen::MatrixXd::Zero(VarFormTestAccess::debug_data(*state.variational_formulation).n_bases * dim, 1);
+		Eigen::VectorXd x = NonlinearAccess::start_homogenization(*state.variational_formulation, solution);
+		const solver::SolveData &data = NonlinearAccess::solve_data(*state.variational_formulation);
+		if (!periodic_contact)
+		{
+			const Eigen::VectorXd u = Eigen::VectorXd::Zero(x.size() - dim * dim);
+			data.contact_form->init(u);
+			data.contact_form->solution_changed(u);
+			data.contact_form->first_derivative(u, gradient);
+			return data.contact_form->value(u);
+		}
+		x.setZero();
+		x(x.size() - dim * dim + dim + 1) = stretch;
+		data.periodic_contact_form->init(x);
+		data.periodic_contact_form->solution_changed(x);
+		data.periodic_contact_form->first_derivative(x, gradient);
+		return data.periodic_contact_form->value(x);
+	};
+
+	Eigen::VectorXd gradient, moved_gradient, ignored;
+	const GridMesh cell = moved_slit_cell(type, 0);
+	const double energy = evaluate(cell, true, 0, gradient);
+	CHECK(energy > 0);
+	// All contacts are inside of this cell. The single cell also has contacts between the short edges on its
+	// outer sides, which are not on the surface of the periodic body; a cell without a slit has only these.
+	const double single_energy = evaluate(cell, false, 0, ignored) - evaluate(moved_slit_cell(type, 0, /*has_slit=*/false), false, 0, ignored);
+	CHECK(energy == Catch::Approx(single_energy).epsilon(1e-10));
+
+	const double compressed_energy = evaluate(cell, true, -0.2, gradient);
+	CHECK(compressed_energy > energy);
+	for (int moved = 1; moved < (1 << dim); ++moved)
+	{
+		CAPTURE(moved);
+		const GridMesh moved_cell = moved_slit_cell(type, moved);
+		CHECK(evaluate(moved_cell, true, 0, moved_gradient) == Catch::Approx(energy).epsilon(1e-10));
+		CHECK(evaluate(moved_cell, true, -0.2, moved_gradient) == Catch::Approx(compressed_energy).epsilon(1e-10));
+		// The force on the macro displacement gradient
+		CHECK((moved_gradient.tail(dim * dim) - gradient.tail(dim * dim)).norm() <= 1e-9 * gradient.tail(dim * dim).norm());
+	}
+
+	// The derivative along the stretch, with contacts across a side
+	const double step = 1e-5;
+	const GridMesh moved_cell = moved_slit_cell(type, 2);
+	const double fd = (evaluate(moved_cell, true, -0.2 + step, ignored) - evaluate(moved_cell, true, -0.2 - step, ignored)) / (2 * step);
+	CHECK(gradient(gradient.size() - dim * dim + dim + 1) == Catch::Approx(fd).epsilon(1e-5));
+}
+
+TEST_CASE("the output of a homogenization has the forces of the periodic contact", "[elastic_solve]")
+{
+	const bool transient = GENERATE(false, true);
+	CAPTURE(transient);
+	const TempDirectory directory;
+	json args = slit_cell_scene(directory, true);
+	args["solver"]["nonlinear"] = {{"grad_norm_tol", 1e-10}, {"rel_grad_norm_tol", 0}};
+	args["output"]["directory"] = directory.path().string();
+	args["output"]["paraview"] = {{"file_name", transient ? "result.pvd" : "result.vtu"}, {"options", {{"forces", true}, {"contact_forces", true}}}};
+	if (transient)
+		args["time"] = {{"dt", 1}, {"time_steps", 1}, {"quasistatic", true}};
+	SceneResult result = run_scene(args);
+	const varform::VarForm &form = *result.state->variational_formulation;
+	REQUIRE_NOTHROW(form.export_data(result.solution));
+
+	const Eigen::VectorXd contact = output_field(form, result.solution, "periodic_contact_forces");
+	const Eigen::VectorXd elastic = output_field(form, result.solution, "elastic_forces");
+	CHECK(contact.lpNorm<Eigen::Infinity>() > 1e-2);
+
+	// In equilibrium, the forces on all copies of a node cancel.
+	std::map<std::pair<long, long>, Eigen::Vector2d> sums;
+	const mesh::Mesh &mesh = VarFormTestAccess::mesh(form);
+	const VarFormDebugData data = VarFormTestAccess::debug_data(form);
+	std::set<int> visited;
+	for (const basis::ElementBases &element : *data.bases)
+		for (const basis::Basis &b : element.bases)
+		{
+			const auto &node = b.global()[0];
+			if (!visited.insert(node.index).second)
+				continue;
+			const auto key = [&](const int d) { return std::lround(1e6 * (node.node(d) > 1 - 1e-6 ? node.node(d) - 1 : node.node(d))); };
+			sums.try_emplace({key(0), key(1)}, Eigen::Vector2d::Zero()).first->second +=
+				contact.segment<2>(2 * node.index) + elastic.segment<2>(2 * node.index);
+		}
+	CHECK(sums.size() < mesh.n_vertices());
+	for (const auto &[position, sum] : sums)
+		CHECK(sum.lpNorm<Eigen::Infinity>() < 1e-6 * elastic.lpNorm<Eigen::Infinity>());
+}
+
 TEST_CASE("a homogenization without constraints on the fluctuation is an error", "[elastic_solve]")
 {
 	const std::string constraint = GENERATE("none", "zero mean", "Dirichlet");
@@ -1101,6 +1262,96 @@ TEST_CASE("a given barrier activation distance is kept, also from a common file"
 	state.load_mesh();
 	VarFormTestAccess::prepare(*state.variational_formulation);
 	CHECK(NonlinearAccess::form_args(*state.variational_formulation)["contact"]["dhat"].get<double>() == 0.3);
+}
+
+TEST_CASE("changed settings are used when the mesh is loaded again", "[elastic_solve]")
+{
+	const auto [name, change] = GENERATE(table<std::string, std::function<void(json &)>>({
+		{"Young's modulus", [](json &args) { args["materials"][0]["E"] = 50; }},
+		{"density", [](json &args) { args["materials"][0]["rho"] = 3; }},
+		{"material", [](json &args) { args["materials"][0] = {{"id", 1}, {"type", "SaintVenant"}, {"E", 100}, {"nu", 0.1}, {"rho", 1}}; }},
+		{"body force", [](json &args) { args["boundary_conditions"]["rhs"] = {0.5, 0}; }},
+		{"load", [](json &args) { args["boundary_conditions"]["neumann_boundary"][0]["value"] = {-2, 1}; }},
+		{"pressure", [](json &args) { args["boundary_conditions"]["pressure_boundary"][0]["value"] = -3; }},
+		{"prescribed value", [](json &args) { args["boundary_conditions"]["dirichlet_boundary"][0]["value"] = {0.1, 0.2}; }},
+		{"fixed side", [](json &args) { args["boundary_conditions"]["dirichlet_boundary"][0]["id"] = 1; }},
+		{"initial velocity", [](json &args) { args["initial_conditions"]["velocity"][0]["value"] = {2, 1}; }},
+		{"time step", [](json &args) { args["time"]["dt"] = 0.05; }},
+		{"number of time steps", [](json &args) { args["time"]["time_steps"] = 3; }},
+		{"time integrator", [](json &args) { args["time"]["integrator"] = "BDF2"; }},
+	}));
+	CAPTURE(name);
+
+	const TempDirectory directory;
+	json args = small_scene(
+		directory.write("mesh.msh", grid_mesh(Cell::Triangle, 2)),
+		json::array({{{"id", 1}, {"type", "NeoHookean"}, {"E", 100}, {"nu", 0.3}, {"rho", 1}}}));
+	args["boundary_conditions"] = {
+		{"dirichlet_boundary", {dirichlet(2, {0, 0})}},
+		{"neumann_boundary", {{{"id", 3}, {"value", {1, 0}}}}},
+		{"pressure_boundary", {{{"id", 4}, {"value", 1}}}},
+		{"rhs", {0, 1}}};
+	args["initial_conditions"]["velocity"] = {{{"id", 1}, {"value", {0.1, 0}}}};
+	args["time"] = {{"dt", 0.1}, {"time_steps", 2}, {"integrator", "ImplicitEuler"}};
+
+	State state;
+	state.init(args, true);
+	state.load_mesh();
+	Eigen::MatrixXd before, after;
+	state.solve(before);
+	change(state.args);
+	state.load_mesh();
+	state.solve(after);
+
+	change(args);
+	const Eigen::MatrixXd expected = run_scene(args).solution;
+	CHECK((before - expected).norm() > 1e-3 * expected.norm());
+	CHECK((after - expected).norm() <= 1e-10 * expected.norm());
+}
+
+TEST_CASE("changed contact settings are used when the mesh is loaded again", "[elastic_solve]")
+{
+	const TempDirectory directory;
+	json args = sliding_block_scene(directory, {{"type", "NeoHookean"}, {"E", 1e5}, {"nu", 0.3}, {"rho", 100}});
+	args["contact"]["friction_coefficient"] = 0;
+	args["solver"]["contact"]["barrier_stiffness"] = 1e5;
+	args["solver"]["contact"]["friction_iterations"] = 5;
+	State state;
+	state.init(args, true);
+	state.load_mesh();
+	Eigen::MatrixXd before, after;
+	state.solve(before);
+	CHECK(NonlinearAccess::solve_data(*state.variational_formulation).friction_form == nullptr);
+
+	// The number of lagging iterations has no effect without friction, but it is kept for the next problem.
+	CHECK(state.args["solver"]["contact"]["friction_iterations"] == 5);
+	args["contact"]["friction_coefficient"] = state.args["contact"]["friction_coefficient"] = 0.5;
+	state.load_mesh();
+	state.solve(after);
+	CHECK(NonlinearAccess::solve_data(*state.variational_formulation).friction_form != nullptr);
+	const Eigen::MatrixXd expected = run_scene(args).solution;
+	CHECK((before - expected).norm() > 1e-3 * expected.norm());
+	CHECK((after - expected).norm() <= 1e-8 * expected.norm());
+}
+
+TEST_CASE("a new mesh removes the forms of the previous solve", "[elastic_solve]")
+{
+	const TempDirectory directory;
+	json args = small_scene(directory.write("mesh.msh", grid_mesh(Cell::Triangle, 1)), {{"type", "NeoHookean"}, {"E", 100}, {"nu", 0.3}});
+	args["boundary_conditions"]["dirichlet_boundary"] = {dirichlet(2, {0, 0})};
+	args["boundary_conditions"]["rhs"] = {0, 1};
+	const SceneResult result = run_scene(args);
+	auto &form = dynamic_cast<varform::NonlinearElasticVarForm &>(*result.state->variational_formulation);
+	REQUIRE(NonlinearAccess::solve_data(form).nl_problem != nullptr);
+	REQUIRE(!form.embedding_forms().empty());
+
+	form.set_mesh(VarFormTestAccess::mesh(form).copy());
+	CHECK(NonlinearAccess::solve_data(form).nl_problem == nullptr);
+	CHECK(NonlinearAccess::solve_data(form).elastic_form == nullptr);
+	CHECK(form.embedding_forms().empty());
+	Eigen::MatrixXd solution;
+	form.solve(solution);
+	CHECK((solution - result.solution).norm() <= 1e-10 * result.solution.norm());
 }
 
 // ---------------------------------------------------------------- damping, soft constraints, energies
@@ -1378,6 +1629,100 @@ TEST_CASE("the augmented Lagrangian converges for every weight factor", "[elasti
 	}
 }
 
+namespace
+{
+	/// Adds nothing to the energy. Records the largest difference between the energy of a contact form and
+	/// the one of its collisions computed again, over all positions at which the energy is evaluated outside
+	/// of the nonlinear solver. The solver itself also tests with old collisions whether the energy is finite.
+	class ContactEnergyCheck : public solver::Form
+	{
+	public:
+		ContactEnergyCheck(const solver::BarrierContactForm &contact, const std::shared_ptr<solver::BarrierContactForm> &reference)
+			: contact_(contact), reference_(reference) {}
+		std::string name() const override { return "contact-check"; }
+		void init(const Eigen::VectorXd &) override { is_solving_ = true; }
+		void finish() override { is_solving_ = false; }
+
+		mutable double max_energy = 0, max_difference = 0;
+
+	protected:
+		double value_unweighted(const Eigen::VectorXd &x) const override
+		{
+			if (is_solving_)
+				return 0;
+			reference_->solution_changed(x);
+			max_energy = std::max(max_energy, reference_->value(x));
+			max_difference = std::max(max_difference, std::abs(contact_.value(x) - reference_->value(x)));
+			return 0;
+		}
+		void first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &gradient) const override { gradient.setZero(x.size()); }
+		void second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const override { hessian.resize(x.size(), x.size()); }
+
+	private:
+		const solver::BarrierContactForm &contact_;
+		const std::shared_ptr<solver::BarrierContactForm> reference_;
+		bool is_solving_ = false;
+	};
+} // namespace
+
+TEST_CASE("the augmented Lagrangian evaluates the contact of the prescribed positions", "[elastic_solve]")
+{
+	// Two unit squares. The upper one starts 0.025 above the lower one and is moved to a distance of 0.005,
+	// where the contact with the activation distance 0.01 is active.
+	Eigen::MatrixXd V(8, 2);
+	V << 0, 0, 1, 0, 1, 1, 0, 1,
+		0, 1.005, 1, 1.005, 1, 2.005, 0, 2.005;
+	Eigen::MatrixXi E(8, 2);
+	E << 0, 1, 1, 2, 2, 3, 3, 0,
+		4, 5, 5, 6, 6, 7, 7, 4;
+	const ipc::CollisionMesh mesh(V, E, Eigen::MatrixXi(0, 3));
+	const auto contact_form = [&mesh] {
+		auto form = std::make_shared<solver::BarrierContactForm>(
+			mesh, /*dhat=*/0.01, /*avg_mass=*/1, false, false, false, /*use_adaptive_barrier_stiffness=*/false, false, false,
+			ipc::BroadPhaseMethod::HASH_GRID, 1e-6, 1000000, 1e-9);
+		form->set_barrier_stiffness(1);
+		return form;
+	};
+	const int n = V.size();
+	Eigen::MatrixXd x = Eigen::MatrixXd::Zero(n, 1);
+	StiffnessMatrix A(8, n);
+	for (int i = 0; i < 8; ++i)
+	{
+		A.insert(i, 8 + i) = 1;
+		x(8 + i) = i % 2 == 1 ? 0.02 : 0;
+	}
+	const auto constraint = std::make_shared<solver::MatrixLagrangianForm>(A, Eigen::MatrixXd::Zero(8, 1));
+
+	const auto contact = contact_form();
+	const auto check = std::make_shared<ContactEnergyCheck>(*contact, contact_form());
+	StiffnessMatrix mass(n, n);
+	mass.setIdentity();
+	const json linear = {{"solver", "Eigen::SparseLU"}}, nonlinear = json::object({{"solver", "Newton"}});
+	const auto solve = [&](const double max_step, const bool with_al) {
+		solver::NLProblem problem(
+			n, 0, {contact, std::make_shared<SpringForm>(Eigen::VectorXd::Zero(n), 10, max_step), check}, {constraint},
+			polysolve::linear::Solver::create(linear, logger()), 1, 1, mass, 2);
+		solver::ALSolver solver({constraint}, /*initial_al_weight=*/100, 2, /*max_al_weight=*/1e4, /*eta_tol=*/0.99, [](const Eigen::VectorXd &) {});
+		if (with_al)
+			solver.solve_al(problem, x, nonlinear, linear, 1);
+		else
+			solver.solve_reduced(problem, x, nonlinear, linear, 1);
+	};
+
+	SECTION("check before the reduced solve")
+	{
+		solve(1e100, false);
+	}
+	SECTION("checks of the iterations with a penalty")
+	{
+		// The spring accepts only short steps to the constraints, so that several penalty solves are needed.
+		solve(1e-3, true);
+		CHECK((A * x).norm() < 1e-3);
+	}
+	REQUIRE(check->max_energy > 0);
+	CHECK(check->max_difference <= 1e-12 * check->max_energy);
+}
+
 TEST_CASE("a line search keeps the Jacobian positive", "[elastic_solve]")
 {
 	const TempDirectory directory;
@@ -1397,6 +1742,60 @@ TEST_CASE("a line search keeps the Jacobian positive", "[elastic_solve]")
 	CHECK(step > 0.5);
 	CHECK(form.is_step_collision_free(Eigen::VectorXd::Zero(8), 0.9 * x1));
 	CHECK_FALSE(form.is_step_collision_free(Eigen::VectorXd::Zero(8), 1.01 * x1));
+}
+
+TEST_CASE("the refined quadrature does not become coarser in the next solve", "[elastic_solve]")
+{
+	const TempDirectory directory;
+	json args = small_scene(directory.write("mesh.msh", grid_mesh(Cell::Triangle, 1)), {{"type", "NeoHookean"}, {"E", 100}, {"nu", 0.3}});
+	args["space"]["discr_order"] = 2;
+	args["solver"]["advanced"] = {{"check_inversion", "Conservative"}};
+	args["boundary_conditions"]["dirichlet_boundary"] = {dirichlet(2, {0, 0})};
+	const SceneResult scene = run_scene(args);
+	auto &form = *NonlinearAccess::solve_data(*scene.state->variational_formulation).elastic_form;
+	const VarFormDebugData data = VarFormTestAccess::debug_data(*scene.state->variational_formulation);
+	const auto n_points = [&]() {
+		std::vector<int> result;
+		for (const basis::ElementBases &element : *data.bases)
+		{
+			quadrature::Quadrature quadrature;
+			element.compute_quadrature(quadrature);
+			result.push_back(quadrature.size());
+		}
+		return result;
+	};
+
+	const int ndof = 2 * data.n_bases;
+	const Eigen::VectorXd rest = Eigen::VectorXd::Zero(ndof);
+	Eigen::VectorXd inverted(ndof); // an element is inverted between its nodes
+	for (int i = 0; i < ndof; ++i)
+		inverted(i) = std::sin(7. * (i + 1) * (i + 3));
+
+	const json info = json::object();
+	const std::vector<int> initial = n_points();
+	std::vector<int> previous = initial;
+	for (int solve = 0; solve < 2; ++solve)
+	{
+		form.init(rest);
+		// Every step ends closer to the inversion and refines the quadrature more.
+		Eigen::VectorXd x = rest;
+		for (int i = 0; i < 6; ++i)
+		{
+			CAPTURE(solve, i);
+			const double step = form.max_step_size(x, inverted);
+			x += step * (inverted - x);
+			form.post_step(polysolve::nonlinear::PostStepData(1, info, x, rest));
+
+			const std::vector<int> current = n_points();
+			for (int e = 0; e < int(current.size()); ++e)
+				CHECK(current[e] >= previous[e]);
+			previous = current;
+		}
+		form.finish();
+
+		// more than the four parts of one level
+		REQUIRE(*std::max_element(previous.begin(), previous.end()) > 4 * initial[0]);
+	}
 }
 
 TEST_CASE("the Hessian of a linear material follows its time-dependent coefficients", "[elastic_solve]")

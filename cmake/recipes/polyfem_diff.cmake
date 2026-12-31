@@ -13,8 +13,9 @@ ExternalProject_Add(
     polyfem_diff_download
     PREFIX ${FETCHCONTENT_BASE_DIR}/polyfem-test-diff
     SOURCE_DIR ${POLYFEM_DIFF_DIR}
-    GIT_REPOSITORY https://github.com/polyfem/differentiability-data
-    GIT_TAG e97645ba3e78f5b44c9a13f3b056b206d6810849
+    # The fork until the pull request with these values is merged into polyfem/differentiability-data
+    GIT_REPOSITORY https://github.com/danielepanozzo/differentiability-data
+    GIT_TAG 82ef28bad97920dcb0f68184f426fc8a79ce0478
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""
     INSTALL_COMMAND ""

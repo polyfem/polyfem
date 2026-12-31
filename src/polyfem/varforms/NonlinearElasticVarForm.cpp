@@ -159,6 +159,7 @@ namespace polyfem::varform
 		collision_mesh_ = ipc::CollisionMesh();
 		periodic_collision_mesh_ = ipc::CollisionMesh();
 		periodic_collision_mesh_to_basis_.resize(0);
+		periodic_collision_mesh_cells_.resize(0, 0);
 		obstacle.clear();
 		solve_data_ = solver::SolveData();
 		forms.clear();
@@ -169,6 +170,18 @@ namespace polyfem::varform
 		damping_prev_assembler_ = nullptr;
 		contact_dhat_was_explicit_ = false;
 		configured_dhat_ = nullptr;
+	}
+
+	void NonlinearElasticVarForm::clear_solve_data()
+	{
+		ElasticVarForm::clear_solve_data();
+		forms.clear();
+		solve_data_ = solver::SolveData();
+		macro_strain_constraint_ = assembler::MacroStrainValue();
+		displacement_gradient_.resize(0, 0);
+		elasticity_pressure_assembler = nullptr;
+		damping_assembler_ = nullptr;
+		damping_prev_assembler_ = nullptr;
 	}
 
 	bool NonlinearElasticVarForm::has_macro_strain() const
@@ -217,14 +230,38 @@ namespace polyfem::varform
 		};
 	}
 
+	Eigen::VectorXd NonlinearElasticVarForm::form_gradient(const solver::Form &form, const Eigen::MatrixXd &solution) const
+	{
+		if (&form != solve_data_.periodic_contact_form.get() && &form != solve_data_.strain_al_lagr_form.get())
+			return ElasticVarForm::form_gradient(form, solution);
+
+		// These forms depend on [periodic fluctuation | flatten(G)], see solver::NLHomoProblem.
+		const int ndof = solution.rows();
+		Eigen::VectorXd extended(ndof + displacement_gradient_.size()), gradient;
+		extended.head(ndof) = solution - io::Evaluator::generate_linear_field(space_.n_bases, space_.mesh_nodes, displacement_gradient_);
+		extended.tail(displacement_gradient_.size()) = utils::flatten(displacement_gradient_);
+		form.first_derivative(extended, gradient);
+		return gradient.head(ndof);
+	}
+
 	std::vector<io::OutputField> NonlinearElasticVarForm::output_fields(
 		const io::OutputSample &sample,
 		const Eigen::MatrixXd &solution,
 		const io::OutputFieldOptions &options) const
 	{
+		return output_fields(sample, solution, options, FreeStretch());
+	}
+
+	std::vector<io::OutputField> NonlinearElasticVarForm::output_fields(
+		const io::OutputSample &sample,
+		const Eigen::MatrixXd &solution,
+		const io::OutputFieldOptions &options,
+		const FreeStretch &free_stretch) const
+	{
 		std::vector<io::OutputField> fields = elastic_output_fields(
 			sample, solution, options, &obstacle, solve_data_.time_integrator.get(),
-			solve_data_.named_forms(), solve_data_.elastic_form.get(), solve_data_.contact_form.get());
+			solve_data_.named_forms(), solve_data_.elastic_form.get(), solve_data_.contact_form.get(),
+			nullptr, nullptr, nullptr, free_stretch);
 		if (!mesh_ || !problem || solution.size() <= 0)
 			return fields;
 		if (sample.domain != io::OutputSample::Domain::Contact)
@@ -272,14 +309,9 @@ namespace polyfem::varform
 
 				Eigen::VectorXd force;
 				if (form && form->enabled())
-				{
-					form->first_derivative(solution, force);
-					force *= -1.0 / s;
-				}
+					force = form_gradient(*form, solution) * (-1.0 / s);
 				else
-				{
 					force.setZero(solution.size());
-				}
 				append_collision_dof_field(field_name, force);
 			}
 		}
@@ -822,14 +854,16 @@ namespace polyfem::varform
 			log_and_throw_error("Periodic contact requires {} linearly independent periodic boundary pairs", dim);
 		const Eigen::MatrixXd &tile_offset = periodic_tile_offsets;
 
+		// Position of a tile in the directions of the boundary pairs
+		const auto tile_block = [&](const int tile) {
+			Eigen::VectorXi block_id(dim);
+			for (int axis = 0; axis < dim; ++axis)
+				block_id(axis) = (tile >> (dim - axis - 1)) % n_tiles;
+			return block_id;
+		};
 		for (int tile = 0; tile < tile_count; ++tile)
 		{
-			Eigen::VectorXd block_id(dim);
-			for (int axis = 0; axis < dim; ++axis)
-			{
-				block_id(axis) = (tile >> (dim - axis - 1)) % n_tiles;
-			}
-			Vtmp.middleRows(tile * V.rows(), V.rows()) = V.rowwise() + (tile_offset * block_id).transpose();
+			Vtmp.middleRows(tile * V.rows(), V.rows()) = V.rowwise() + (tile_offset * tile_block(tile).cast<double>()).transpose();
 			tiled_primitives.middleRows(tile * primitives.rows(), primitives.rows()) = primitives.array() + tile * V.rows();
 		}
 
@@ -912,9 +946,16 @@ namespace polyfem::varform
 		periodic_collision_mesh_.init_area_jacobians();
 
 		periodic_collision_mesh_to_basis_.setConstant(Vnew.rows(), -1);
+		periodic_collision_mesh_cells_.setZero(Vnew.rows(), dim);
 		for (int i = 0; i < V.rows(); i++)
 			for (int j = 0; j < tile_count; j++)
-				periodic_collision_mesh_to_basis_(SVI[j * V.rows() + i]) = i;
+			{
+				const int vertex = SVI[j * V.rows() + i];
+				periodic_collision_mesh_to_basis_(vertex) = i;
+				// A vertex on the second side of a boundary pair is the first vertex of the next cell.
+				for (int axis = 0; axis < dim; ++axis)
+					periodic_collision_mesh_cells_(vertex, axis) = tile_block(j)(axis) + ((periodic_face_mask(i) >> (2 * axis + 1)) & 1);
+			}
 
 		if (periodic_collision_mesh_to_basis_.maxCoeff() + 1 != V.rows())
 			log_and_throw_error("Failed to tile mesh!");
@@ -1184,7 +1225,7 @@ namespace polyfem::varform
 			// Homogenization
 			macro_strain_constraint_,
 			// Periodic contact
-			args["contact"]["periodic"], periodic_collision_mesh_to_basis_,
+			args["contact"]["periodic"], periodic_collision_mesh_to_basis_, periodic_collision_mesh_cells_,
 			// Friction form
 			args["contact"]["friction_coefficient"],
 			args["contact"]["epsv"],
@@ -1357,6 +1398,7 @@ namespace polyfem::varform
 		extended_solution(fixed_indices) = fixed_values;
 		Eigen::VectorXd constrained_solution = homo_problem->extended_to_reduced(extended_solution);
 		homo_problem->line_search_begin(reduced_solution, constrained_solution);
+		homo_problem->solution_changed(constrained_solution); // the check below evaluates the energy at this point
 		bool force_al_solve = true;
 		int steps_with_same_weight = 0;
 
@@ -1401,6 +1443,7 @@ namespace polyfem::varform
 			extended_solution(fixed_indices) = fixed_values;
 			constrained_solution = homo_problem->extended_to_reduced(extended_solution);
 			homo_problem->line_search_begin(reduced_solution, constrained_solution);
+			homo_problem->solution_changed(constrained_solution);
 		}
 		homo_problem->line_search_end();
 		lagrangian_form->disable();
@@ -1596,6 +1639,7 @@ namespace polyfem::varform
 	{
 		assert(solve_data_.time_integrator);
 		solve_data_.time_integrator->update_quantities(solution);
+		integrator_has_solution_ = true;
 		solve_data_.update_dt();
 	}
 

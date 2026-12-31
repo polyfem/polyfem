@@ -121,6 +121,7 @@ namespace polyfem
 		std::unique_ptr<spdlog::details::periodic_worker> file_flusher_;
 
 		bool remeshing_requested_ = false;
+		bool append_to_log_ = false; ///< the rounds after a remeshing continue the log file
 		bool strict_validation_ = true;
 		std::unique_ptr<const io::ResourceIO> resources_;
 

@@ -109,7 +109,7 @@ namespace polyfem
 			bool is_nodal_dimension_dirichlet(const int n_id, const int tag, const int dim, const int fe_space_id = -1) const override;
 			void update_nodes(const Eigen::VectorXi &in_node_to_node) override;
 
-			bool has_exact_sol() const override { return has_exact_; }
+			bool has_exact_sol() const override { return n_exact_ > 0; }
 			bool is_scalar() const override { return false; }
 			bool is_time_dependent() const override { return is_time_dept_; }
 			void set_time_dependent(const bool val) { is_time_dept_ = val; }
@@ -122,6 +122,7 @@ namespace polyfem
 
 			void set_parameters(const json &params, const io::ResourceIO &resources) override;
 			void check_components(const int size, const int fe_space_id) const override;
+			void check_reference(const int dim) const override;
 
 			bool is_dimension_dirichet(const int tag, const int dim, const int fe_space_id = -1) const override;
 			bool all_dimensions_dirichlet(const int fe_space_id) const override;
@@ -132,14 +133,14 @@ namespace polyfem
 			void clear() override;
 
 			/// Change the value of a boundary condition at one time step. A constant value is stored once for each
-			/// of the given times, or replaced if there are none.
+			/// of the given times, or replaced if there are none. The new value is in the units of the simulation.
 			void update_dirichlet_boundary(const int id, const int time_step, const Eigen::VectorXd &val, const std::vector<double> &times = {});
 			void update_dirichlet_nodes(const Eigen::VectorXi &in_node_to_node, const Eigen::VectorXi &node_ids, const Eigen::MatrixXd &nodal_dirichlet);
 			void update_pressure_boundary(const int id, const int time_step, const double val, const std::vector<double> &times = {});
 
 		private:
-			bool has_exact_ = false;
-			bool has_exact_grad_ = false;
+			int n_exact_ = 0;      ///< number of components of the reference solution
+			int n_exact_grad_ = 0; ///< number of components of its gradient
 			bool is_time_dept_ = false;
 			// bool is_mixed_ = false;
 
@@ -201,6 +202,7 @@ namespace polyfem
 
 			void set_parameters(const json &params, const io::ResourceIO &resources) override;
 			void check_components(const int size, const int fe_space_id) const override;
+			void check_reference(const int dim) const override;
 
 			void exact(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const override;
 			void exact_grad(const Eigen::MatrixXd &pts, const double t, Eigen::MatrixXd &val) const override;
@@ -222,7 +224,7 @@ namespace polyfem
 			std::array<utils::ExpressionValue, 3> exact_grad_;
 			bool is_all_;
 			bool has_exact_ = false;
-			bool has_exact_grad_ = false;
+			int n_exact_grad_ = 0; ///< number of components of the gradient of the reference solution
 			bool is_time_dept_ = false;
 
 		protected:

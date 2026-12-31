@@ -29,7 +29,7 @@ namespace polyfem::assembler
 			val(d) = pt(d).getValue();
 
 		const double nu = viscosity_.uniform(name());
-		const double rho = density_(val, val, 0, 0);
+		const double rho = density_.uniform(name());
 		for (int d = 0; d < size(); ++d)
 		{
 			res(d) = -rho * val.dot(pt(d).getGradient()) + nu * pt(d).getHessian().trace();

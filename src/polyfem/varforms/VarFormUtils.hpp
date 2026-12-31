@@ -94,6 +94,16 @@ namespace polyfem::varform::internal
 		return utils::sparse_identity(size, size);
 	}
 
+	/// Points of an element where gradients are evaluated. The bases of pyramids are rational, their
+	/// gradients lose all digits close to the apex, where the limit depends on the direction.
+	inline Eigen::MatrixXd gradient_points(const mesh::Mesh &mesh, const int element_id, const Eigen::MatrixXd &local_points)
+	{
+		Eigen::MatrixXd points = local_points;
+		if (mesh.is_pyramid(element_id))
+			points.col(2) = points.col(2).cwiseMin(1 - 1e-2);
+		return points;
+	}
+
 	inline bool sample_scalar_field(
 		const mesh::Mesh &mesh,
 		const std::vector<basis::ElementBases> &field_bases,

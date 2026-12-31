@@ -71,11 +71,13 @@ namespace polyfem
 			/// @return Name of the variational formulation
 			virtual std::string name() const = 0;
 
-			/// @brief Reset the internal state of the variational formulation, e.g. when loading a new mesh
+			/// @brief Reset the internal state of the variational formulation, e.g. when loading a new mesh.
+			/// The loads, the boundary values and the time settings stay the ones of init().
 			/// @param args json input arguments, used to determine which data to reset
 			virtual void set_args(const json &args)
 			{
 				flush_output();
+				clear_solve_data();
 				this->args = args;
 				prepared_ = false;
 				output_sampler_initialized_ = false;
@@ -193,6 +195,8 @@ namespace polyfem
 			void validate_checkpoint_solution(const Eigen::MatrixXd &solution, int expected_rows) const;
 			bool checkpoint_reorder_enabled() const;
 			virtual void reset() = 0;
+			/// Drop the forms and assemblers of the last solve, which belong to the previous mesh and settings.
+			virtual void clear_solve_data() {}
 
 			virtual void load_mesh(const mesh::Mesh &mesh, const json &args) = 0;
 			virtual void build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args) = 0;
@@ -200,6 +204,9 @@ namespace polyfem
 			void assign_discr_orders(const json &space_args, const int fe_space_id, const mesh::Mesh &mesh, Eigen::VectorXi &disc_orders, Eigen::VectorXi &disc_ordersq);
 			virtual void assemble_rhs(const mesh::Mesh &mesh) = 0;
 			virtual void assemble_mass_mat(const mesh::Mesh &mesh, const json &args) = 0;
+			/// Time of the density in the mass matrix: the initial time, or 1 without `time` in the input, like the loads of static problems.
+			/// All time steps use the same matrix, so with inertia it is an error if the density changes with time.
+			double mass_time(const assembler::Density &density, const bool has_inertia = true) const;
 			/// True if solve_problem writes the files of the option output/stats.
 			virtual bool writes_solver_stats() const { return false; }
 
@@ -316,6 +323,7 @@ namespace polyfem
 		protected:
 			const io::ResourceIO &resources_;
 
+			/// The positions of the nodes with the given ids.
 			static void rebuild_node_positions(
 				const std::vector<basis::ElementBases> &bases,
 				const std::vector<int> &node_ids,

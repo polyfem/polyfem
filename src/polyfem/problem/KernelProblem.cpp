@@ -15,9 +15,8 @@ namespace polyfem
 
 		VectorNd KernelProblem::eval_fun(const VectorNd &pt, const double t) const
 		{
-			AutodiffGradPt a_pt(pt.size());
-
 			DiffScalarBase::setVariableCount(pt.size());
+			AutodiffGradPt a_pt(pt.size());
 			for (long i = 0; i < pt.size(); ++i)
 				a_pt(i) = AutodiffScalarGrad(i, pt(i));
 

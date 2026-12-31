@@ -18,6 +18,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <fstream>
 ////////////////////////////////////////////////////////////////////////////////
@@ -404,8 +405,83 @@ TEST_CASE("time tables", "[utils]")
 		CHECK(value(0, 0, 0, 0.1) == Catch::Approx(2000));
 		// The unit does not stay for the next input.
 		value.init(json::array({1, 2}), resources);
+		value.set_t(json::array({0, 0.1}));
 		CHECK(value(0, 0, 0, 0.1) == 2);
+		value.init({{"value", 3}, {"unit", "kPa"}}, resources);
+		CHECK(value(0, 0, 0, 0) == Catch::Approx(3000));
+		value.init(3.);
+		CHECK(value(0, 0, 0, 0) == 3);
 	}
+
+	SECTION("a new value has no table")
+	{
+		const auto init_table = [&]() {
+			value.init(json::array({5, 6, 7}), resources);
+			value.set_t(json::array({0.1, 0.2, 0.3}));
+			REQUIRE(value.is_time_dependent());
+		};
+		init_table();
+		value.init(3.);
+		CHECK(value.is_constant());
+		CHECK_FALSE(value.is_time_dependent());
+		CHECK(value(0, 0, 0, 0.2) == 3);
+
+		init_table();
+		value.init(std::string("1+x"), resources);
+		CHECK_FALSE(value.is_time_dependent());
+		CHECK(value(1, 0, 0, 0.2) == 2);
+
+		init_table();
+		value.init(json::array({8, 9}), resources);
+		CHECK_FALSE(value.is_time_dependent());
+		CHECK(value(0, 0, 0, 0.1, 1) == 9);
+		value.set_t(json::array({0.2, 0.4}));
+		CHECK(value(0, 0, 0, 0.2) == 8);
+		CHECK(value(0, 0, 0, 0.4) == 9);
+		CHECK_THROWS(value(0, 0, 0, 0.1));
+
+		init_table();
+		value.clear();
+		CHECK(value.is_constant());
+		CHECK_FALSE(value.is_time_dependent());
+	}
+}
+
+TEST_CASE("a sign before a power belongs to the whole power", "[utils]")
+{
+	const io::FileSystemIO resources(".");
+	const auto [expression, expected] = GENERATE(table<std::string, double>({
+		{"-t^2", -4},
+		{"(-t)^2", 4},
+		{"-t^2*y", -20},
+		{"y*-t^2", -20},
+		{"y - t^2", 1},
+		{"y - -t^2", 9},
+		{"--t^2", 4},
+		{"- t ^ 2", -4},
+		{"+t^2", 4},
+		{"12/-t^2*x", -9},
+		{"7%-t^2", 3},
+		{"-(t+1)^2", -9},
+		{"-(-t^2+1)^2", -9},
+		{"min(-t^2, 1)", -4},
+		{"max(1, -t^2)", 1},
+		{"-min(t, 5)^2", -4},
+		{"-2^2", -4},
+		{"5e-1*t^2", 2},
+		{"5e-1-t^2", -3.5},
+		{"-5e+1+t^2", -46},
+		// A sign in the exponent, and the order of several powers.
+		{"t^-1", 0.5},
+		{"-t^-1", -0.5},
+		{"t^2^3", 64},
+		{"-t^2^3", -64},
+	}));
+	CAPTURE(expression);
+	utils::ExpressionValue value;
+	value.init(expression, resources);
+	CHECK(value(3, 5, 7, 2) == Catch::Approx(expected));
+	CHECK(value.is_constant() == (expression == "-2^2"));
 }
 
 TEST_CASE("mshreader", "[utils]")

@@ -34,6 +34,9 @@ namespace polyfem::solver
 						 const json &args,
 						 std::function<bool()> remeshing_trigger = {});
 
+		/// The objective is not scaled: the gradient of the adjoint forms does not contain the scale of a form.
+		double normalize_forms() override { return 1; }
+
 		double value(const Eigen::VectorXd &x) override;
 
 		void gradient(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) override;

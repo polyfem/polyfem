@@ -12,6 +12,8 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <chrono>
+
 using namespace polyfem;
 using namespace polyfem::test;
 
@@ -195,6 +197,39 @@ TEST_CASE("a load next to fixed components acts only on the free ones", "[bounda
 	const auto errors = result.state->variational_formulation->compute_errors(result.solution);
 	CHECK(errors.l2_err < 1e-12);
 	CHECK(errors.h1_semi_err < 1e-11);
+}
+
+TEST_CASE("reference solutions with a wrong number of components are rejected", "[boundary_values]")
+{
+	const bool is_volume = GENERATE(false, true);
+	const bool is_scalar = GENERATE(false, true);
+	CAPTURE(is_volume, is_scalar);
+	const int dim = is_volume ? 3 : 2;
+
+	TempDirectory dir;
+	json args = small_scene(
+		dir.write("mesh.msh", grid_mesh(is_volume ? Cell::Tet : Cell::Triangle, 1)),
+		is_scalar ? LAPLACIAN : json{{"type", "LinearElasticity"}, {"E", 1}, {"nu", 0.3}});
+	args["boundary_conditions"]["dirichlet_boundary"] = json::array({json{{"id", "all"}, {"value", is_scalar ? json(1) : json(std::vector<double>(dim, 1.))}}});
+
+	// The solution is 1 everywhere.
+	const auto run = [&](const int n_solution, const int n_gradient) {
+		args["output"]["reference"]["solution"] = is_scalar ? json("1") : json(std::vector<std::string>(n_solution, "1"));
+		args["output"]["reference"]["gradient"] = std::vector<std::string>(n_gradient, "0");
+		const SceneResult result = run_scene(args);
+		return result.state->variational_formulation->compute_errors(result.solution).h1_err;
+	};
+	const int n_gradient = is_scalar ? dim : dim * dim;
+	CHECK(run(dim, n_gradient) < 1e-10);
+	CHECK(run(3, n_gradient) < 1e-10); // the third component is not used in 2D
+	CHECK_THROWS(run(dim, n_gradient - 1));
+	if (!is_scalar)
+	{
+		CHECK_THROWS(run(dim - 1, n_gradient));
+		CHECK_THROWS(run(dim, dim)); // the gradient of a scalar
+		if (!is_volume)
+			CHECK_THROWS(run(dim, 9)); // the gradient in 3D
+	}
 }
 
 TEST_CASE("a flux on the side of a scalar problem", "[boundary_values]")
@@ -1038,4 +1073,264 @@ TEST_CASE("inputs that the specification accepts or rejects", "[boundary_values]
 		args["contact"] = {{"enabled", true}, {"collision_mesh", {{"max_edge_length", 0.1}}}};
 		CHECK_NOTHROW(init(args));
 	}
+}
+
+TEST_CASE("the inertia uses the density at the initial time", "[boundary_values]")
+{
+	const std::string type = GENERATE(
+		"Laplacian", "Bilaplacian", "Stokes", "NavierStokes", "OperatorSplitting", "LinearElasticity",
+		"IncompressibleLinearElasticity", "NeoHookean", "ThermoElasticity");
+	CAPTURE(type);
+
+	json material = {{"type", type}};
+	const bool is_fluid = type == "Stokes" || type == "NavierStokes" || type == "OperatorSplitting";
+	const bool is_mixed = is_fluid || type == "IncompressibleLinearElasticity";
+	const bool is_scalar = type == "Laplacian" || type == "Bilaplacian";
+	if (is_fluid)
+		material["viscosity"] = 1;
+	else if (type == "ThermoElasticity")
+		material.update({{"elastic_material", {{"type", "NeoHookean"}, {"E", 1}, {"nu", 0.3}}}, {"conductivity", 1}, {"heat_capacity", 1}, {"alpha", 0.01}, {"T0", 0}});
+	else if (!is_scalar)
+		material.update({{"E", 1}, {"nu", 0.3}});
+	if (is_mixed)
+		material.update({{is_fluid ? "velocity_space_id" : "displacement_space_id", 0}, {"pressure_space_id", 1}});
+	else if (type == "Bilaplacian")
+		material.update({{"solution_space_id", 0}, {"auxiliary_space_id", 1}});
+	else if (type == "ThermoElasticity")
+		material.update({{"displacement_space_id", 0}, {"temperature_space_id", 1}});
+
+	TempDirectory dir;
+	json args = small_scene(dir.write("square.msh", grid_mesh(Cell::Triangle, 2)), material);
+	args["time"] = {{"t0", 1}, {"dt", 0.1}, {"time_steps", 2}};
+	if (is_mixed)
+		args["space"]["discr_order"] = TAYLOR_HOOD;
+	if (is_mixed || type == "Bilaplacian" || type == "ThermoElasticity")
+	{
+		args["boundary_conditions"]["rhs"] = json::array({json{{"fe_space", 0}, {"value", is_scalar ? json(1) : json{0, 1}}}});
+		args["boundary_conditions"]["dirichlet_boundary"] = json::array({json{{"id", 1}, {"fe_space", 0}, {"value", is_scalar ? json(0) : json{0, 0}}}});
+	}
+	else
+	{
+		args["boundary_conditions"]["rhs"] = is_scalar ? json(1) : json{0, 1};
+		args["boundary_conditions"]["dirichlet_boundary"] = json::array({json{{"id", 1}, {"value", is_scalar ? json(0) : json{0, 0}}}});
+	}
+	const auto solve = [&](const json &rho) {
+		args["materials"]["rho"] = rho;
+		return run_scene(args).solution;
+	};
+
+	// The density is 3 for t >= 0.5 and 2 before.
+	const Eigen::MatrixXd expected = solve(3);
+	CHECK(relative_difference(solve(2), expected) > 1e-3);
+	CHECK(relative_difference(solve("if(t-0.5, 3, 2)"), expected) < 1e-10);
+
+	// A mass that changes is not implemented.
+	CHECK_THROWS_WITH(solve("1+t"), Catch::Matchers::ContainsSubstring("density"));
+	CHECK_THROWS_WITH(solve("if(t-1.15, 3, 2)"), Catch::Matchers::ContainsSubstring("density"));
+}
+
+TEST_CASE("the density can change without inertia", "[boundary_values]")
+{
+	// A bar that hangs from its upper side: the end moves by rho g h^2 / (2 E).
+	TempDirectory dir;
+	json args = small_scene(dir.write("square.msh", grid_mesh(Cell::Quad, 2)), {{"type", "NeoHookean"}, {"E", 1e5}, {"nu", 0}, {"rho", "1+t"}});
+	args["space"]["discr_order"] = 2;
+	args["boundary_conditions"] = {{"rhs", {0, 1}}, {"dirichlet_boundary", {{{"id", 4}, {"value", {0, 0}}}}}};
+	args["time"] = {{"t0", 0}, {"dt", 1}, {"time_steps", 3}, {"quasistatic", true}};
+	const SceneResult result = run_scene(args);
+	CHECK(result.nodal(2).col(1).minCoeff() == Catch::Approx(-4 / 2e5).epsilon(1e-3));
+}
+
+TEST_CASE("errors of preset problems do not depend on the density", "[boundary_values][presets]")
+{
+	TempDirectory dir;
+	const std::string mesh = dir.write("square.msh", grid_mesh(Cell::Triangle, 3));
+	const json linear_elasticity = {{"type", "LinearElasticity"}, {"E", 1}, {"nu", 0.3}};
+	const json neo_hookean = {{"type", "NeoHookean"}, {"E", 1}, {"nu", 0.3}};
+
+	json material, preset, order, time;
+	double tolerance = 1e-9; // the solution is in the finite element space
+	int quadrature_order = -1;
+	SECTION("Quadratic")
+	{
+		material = LAPLACIAN;
+		preset = {{"type", "Quadratic"}};
+		order = 2;
+	}
+	SECTION("Franke")
+	{
+		material = LAPLACIAN;
+		preset = {{"type", "Franke"}};
+		order = 4;
+		tolerance = 1e-2;
+	}
+	SECTION("linear elasticity")
+	{
+		material = linear_elasticity;
+		preset = {{"type", "ElasticExact"}};
+		order = 4;
+	}
+	SECTION("Neo-Hookean")
+	{
+		material = neo_hookean;
+		preset = {{"type", "ElasticExact"}};
+		order = 4;
+		tolerance = 1e-4;
+	}
+	SECTION("cantilever")
+	{
+		material = {{"type", "LinearElasticity"}, {"E", 1e4}, {"nu", 0.3}};
+		preset = {{"type", "ElasticCantileverExact"}, {"displacement", 1}, {"E", 1e4}, {"nu", 0.3}, {"mesh_size", {1, 1}}};
+		order = 3;
+		tolerance = 1e-2;
+	}
+	SECTION("bilaplacian")
+	{
+		material = BILAPLACIAN;
+		preset = {{"type", "BilaplacianProblemWithSolution"}};
+		order = json::array({json{{"fe_space", 0}, {"order", 3}}, json{{"fe_space", 1}, {"order", 3}}});
+		tolerance = 1e-2;
+	}
+	SECTION("static scalar problem")
+	{
+		material = LAPLACIAN;
+		preset = {{"type", "GenericScalarExact"}, {"func", 2}};
+		order = 2;
+	}
+	SECTION("heat equation, linear in time")
+	{
+		material = LAPLACIAN;
+		preset = {{"type", "GenericScalarExact"}, {"func", 0}};
+		order = 2;
+		time = {{"dt", 0.1}, {"time_steps", 5}};
+	}
+	SECTION("heat equation, quadratic in time")
+	{
+		material = LAPLACIAN;
+		preset = {{"type", "GenericScalarExact"}, {"func", 1}};
+		order = 2;
+		time = {{"dt", 0.1}, {"time_steps", 5}, {"integrator", {{"type", "BDF"}, {"steps", 2}}}};
+		tolerance = 5e-2; // the first step has order 1
+	}
+	SECTION("Navier-Stokes")
+	{
+		material = NAVIER_STOKES;
+		preset = {{"type", "TransientStokeProblemExact"}, {"viscosity", 1}};
+		order = TAYLOR_HOOD;
+		time = {{"dt", 0.1}, {"time_steps", 3}};
+		quadrature_order = 6; // for the convection
+	}
+	SECTION("stationary Navier-Stokes")
+	{
+		material = NAVIER_STOKES;
+		preset = {{"type", "SimpleStokeProblemExact"}, {"func", 0}};
+		order = TAYLOR_HOOD;
+		quadrature_order = 6;
+	}
+	CAPTURE(preset.dump());
+
+	json args = small_scene(mesh, material);
+	args["preset_problem"] = preset;
+	if (quadrature_order > 0)
+	{
+		args["space"]["advanced"]["quadrature_order"] = quadrature_order;
+		args["space"]["advanced"]["mass_quadrature_order"] = quadrature_order;
+	}
+	args["space"]["discr_order"] = order;
+	if (!time.is_null())
+		args["time"] = time;
+	args["solver"]["nonlinear"] = {{"grad_norm_tol", 1e-11}};
+	const auto error = [&](const double rho) {
+		args["materials"]["rho"] = rho;
+		const SceneResult result = run_scene(args);
+		return result.state->variational_formulation->compute_errors(result.solution).l2_err / result.solution.lpNorm<Eigen::Infinity>();
+	};
+	CHECK(error(1) < tolerance);
+	CHECK(error(5) < tolerance);
+}
+
+TEST_CASE("conditions can use the boundary id 0", "[boundary_values]")
+{
+	const Cell cell = GENERATE(Cell::Triangle, Cell::Quad, Cell::Tet, Cell::Hex, Cell::Prism);
+	const bool interior = GENERATE(false, true);
+	CAPTURE(int(cell), interior);
+	const bool is_volume = cell != Cell::Triangle && cell != Cell::Quad;
+
+	// The sides at x = 0.5 inside the mesh, or at x = 1.
+	TempDirectory dir;
+	const std::string mesh = dir.write("mesh.msh", grid_mesh(cell, 2));
+	const double x = interior ? 0.5 : 1;
+	const json low = is_volume ? json{x - 0.01, -1, -1} : json{x - 0.01, -1}, high = is_volume ? json{x + 0.01, 2, 2} : json{x + 0.01, 2};
+
+	const auto scene = [&](const int id, const json &material) {
+		json args = small_scene(mesh, material);
+		args["geometry"]["surface_selection"] = json::array(
+			{json{{"id", 7}, {"axis", "-x"}, {"position", 1e-3}, {"relative", true}},
+			 json{{"id", id}, {"box", json::array({low, high})}, {"relative", false}, {"boundary_only", !interior}}});
+		return args;
+	};
+
+	std::vector<Eigen::MatrixXd> dirichlet, neumann, pressure;
+	for (const int id : {5, 0})
+	{
+		json args = scene(id, LAPLACIAN);
+		args["boundary_conditions"]["dirichlet_boundary"] = json::array({json{{"id", 7}, {"value", 0}}, json{{"id", id}, {"value", 1}}});
+		dirichlet.push_back(run_scene(args).solution);
+		CHECK(dirichlet.back().maxCoeff() == Catch::Approx(1));
+
+		args["boundary_conditions"] = {{"dirichlet_boundary", {{{"id", 7}, {"value", 0}}}}, {"neumann_boundary", {{{"id", id}, {"value", 1}}}}};
+		neumann.push_back(run_scene(args).solution);
+		CHECK(neumann.back().maxCoeff() > 0.1);
+
+		if (interior)
+			continue;
+		args = scene(id, NEO_HOOKEAN);
+		const json zero = is_volume ? json{0, 0, 0} : json{0, 0};
+		args["boundary_conditions"] = {{"dirichlet_boundary", {{{"id", 7}, {"value", zero}}}}, {"pressure_boundary", {{{"id", id}, {"value", 10}}}}};
+		pressure.push_back(run_scene(args).solution);
+		CHECK(pressure.back().norm() > 1e-3);
+	}
+	CHECK(relative_difference(dirichlet[1], dirichlet[0]) < 1e-10);
+	CHECK(relative_difference(neumann[1], neumann[0]) < 1e-10);
+	if (!interior)
+		CHECK(relative_difference(pressure[1], pressure[0]) < 1e-8);
+}
+
+TEST_CASE("the positions of many nodes are found", "[boundary_values]")
+{
+	struct Access : public varform::VarForm
+	{
+		using VarForm::rebuild_node_positions;
+	};
+
+	// One element per node, that also has the node of the next element.
+	const int n = GENERATE(10, 50000);
+	std::vector<basis::ElementBases> bases(n);
+	for (int e = 0; e < n; ++e)
+	{
+		bases[e].bases.resize(2);
+		for (const int i : {0, 1})
+		{
+			const int node = (e + i) % n;
+			bases[e].bases[i].init(1, node, i, Eigen::RowVector2d(node, -2 * node));
+		}
+	}
+
+	// All nodes in another order, and one of them twice.
+	std::vector<int> nodes;
+	for (int i = 0; i < n; ++i)
+		nodes.push_back((n - 1 - i) ^ 1);
+	nodes.push_back(3);
+
+	std::vector<RowVectorNd> positions;
+	const auto start = std::chrono::steady_clock::now();
+	Access::rebuild_node_positions(bases, nodes, positions);
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+	REQUIRE(positions.size() == nodes.size());
+	int wrong = 0;
+	for (int i = 0; i < nodes.size(); ++i)
+		wrong += positions[i].size() != 2 || positions[i](0) != nodes[i] || positions[i](1) != -2 * nodes[i];
+	CHECK(wrong == 0);
+	CHECK(seconds < 2); // a search for every node takes n^2 / 2 steps
 }

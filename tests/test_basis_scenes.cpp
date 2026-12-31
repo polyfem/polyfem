@@ -74,13 +74,15 @@ namespace
 	};
 
 	/// Solves on a mesh whose boundary has the id 1, optionally returns the warnings.
-	SceneResult solve_on(const mesh::MeshData &data, const json &args, std::string *warnings = nullptr)
+	SceneResult solve_on(const mesh::MeshData &data, const json &args, std::string *warnings = nullptr, const std::vector<int> &body_ids = {})
 	{
 		SceneResult result;
 		result.state = std::make_unique<State>();
 		result.state->init(args, true);
 		auto mesh = mesh::Mesh::create(data);
 		mesh->compute_boundary_ids([](const size_t, const std::vector<int> &, const RowVectorNd &, const bool is_boundary) { return is_boundary ? 1 : -1; });
+		if (!body_ids.empty())
+			mesh->set_body_ids(body_ids);
 		result.state->variational_formulation->set_mesh(std::move(mesh));
 		const LogCapture log;
 		result.state->solve(result.solution);
@@ -200,6 +202,40 @@ TEST_CASE("Polygons with harmonic bases reproduce linear functions", "[bases][po
 	args["boundary_conditions"] = {{"rhs", {0, 0}}, {"dirichlet_boundary", {{{"id", 1}, {"value", {"0.1*x-0.2*y", "0.3*x+0.1*y"}}}}}};
 	const SceneResult elastic = solve_on(mesh_data(vertices, cells), args);
 	CHECK(largest_error(elastic, 2, [](const Eigen::RowVectorXd &x) { return Eigen::RowVector2d(0.1 * x(0) - 0.2 * x(1), 0.3 * x(0) + 0.1 * x(1)); }) < 1e-7);
+}
+#endif
+
+#ifdef POLYFEM_WITH_CLIPPER
+TEST_CASE("Polygons next to bodies of other materials", "[bases][polygon][scene]")
+{
+	const bool triangles = GENERATE(true, false);
+	const int constraints = GENERATE(1, 2);
+	CAPTURE(triangles, constraints);
+	Eigen::MatrixXd vertices;
+	Cells cells;
+	pentagon_mesh(triangles, true, 1, vertices, cells);
+	std::vector<int> bodies(cells.size(), 2);
+	bodies[0] = 1;
+
+	// The strain has no trace: the stress 2 mu strain is the same for every lambda.
+	json args = laplace_args("0");
+	args["space"]["advanced"]["integral_constraints"] = constraints;
+	args["boundary_conditions"] = {{"rhs", {0, 0}}, {"dirichlet_boundary", {{{"id", 1}, {"value", {"0.1*x-0.2*y", "0.3*x-0.1*y"}}}}}};
+	const auto materials = [](const json &lambda_1, const json &lambda_2) {
+		return json::array({{{"id", 1}, {"type", "LinearElasticity"}, {"lambda", lambda_1}, {"mu", 4}}, {{"id", 2}, {"type", "LinearElasticity"}, {"lambda", lambda_2}, {"mu", 4}}});
+	};
+	const auto error = [&](const json &materials) {
+		args["materials"] = materials;
+		return largest_error(solve_on(mesh_data(vertices, cells), args, nullptr, bodies), 2, [](const Eigen::RowVectorXd &x) { return Eigen::RowVector2d(0.1 * x(0) - 0.2 * x(1), 0.3 * x(0) - 0.1 * x(1)); });
+	};
+	CHECK(error(materials(1, 1)) < 1e-7);
+	if (constraints == 1)
+		CHECK(error(materials(1, 20)) < 1e-7);
+	else
+	{
+		CHECK_THROWS_WITH(error(materials(1, 20)), Catch::Matchers::ContainsSubstring("integral_constraints"));
+		CHECK_THROWS_WITH(error(materials("1+x*x", "1+x*x")), Catch::Matchers::ContainsSubstring("integral_constraints"));
+	}
 }
 #endif
 

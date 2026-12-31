@@ -436,7 +436,7 @@ TEST_CASE("cached body energy matches quadrature", "[form][body_form][energy]")
 	args["output"]["log"]["quiet"] = true;
 	args["output"]["log"]["level"] = "error";
 	if (transient)
-		args["time"] = {{"dt", 0.1}, {"tend", 1.0}};
+		args["time"] = {{"dt", 0.1}, {"tend", 1.0}, {"quasistatic", time_dependent_volume}}; // no inertia with a changing density
 	json rhs = json::array(), traction = json::array();
 	for (int d = 0; d < dim; ++d)
 	{

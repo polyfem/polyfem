@@ -416,41 +416,70 @@ namespace polyfem
 		if (!out_path_log.empty())
 			out_path_log = resolve_output_path(output_dir, out_path_log);
 
-		init_logger(
-			out_path_log,
-			args["output"]["log"]["level"],
-			args["output"]["log"]["file_level"],
-			args["output"]["log"]["quiet"]);
+		// The simulations of an optimization write to the log of the optimization.
+		if (!is_adjoint_optimization)
+			init_logger(
+				out_path_log,
+				args["output"]["log"]["level"],
+				args["output"]["log"]["file_level"],
+				args["output"]["log"]["quiet"]);
 
 		logger().info("Saving output to {}", output_dir);
 
 		set_max_threads(args["solver"]["max_threads"]);
 
-		init_time(args, units);
 		warn_conditions_ignored_by_preset(args_in);
 
-		if (contact_enabled(args))
+		contact_dhat_was_explicit_ = contact_dhat_was_explicit;
+		is_adjoint_optimization_ = is_adjoint_optimization;
+		output_dir_ = output_dir;
+		formulation_args_ = nullptr;
+		computed_time_keys_.clear();
+		init_formulation();
+	}
+
+	json State::args_for_formulation() const
+	{
+		json result = args;
+		json &contact = result["contact"];
+		json &friction_iterations = result["solver"]["contact"]["friction_iterations"];
+		if (contact_enabled(result))
 		{
-			if (args["solver"]["contact"]["friction_iterations"] == 0)
-			{
-				logger().info("specified friction_iterations is 0; disabling friction");
-				args["contact"]["friction_coefficient"] = 0.0;
-			}
-			else if (args["solver"]["contact"]["friction_iterations"] < 0)
-			{
-				args["solver"]["contact"]["friction_iterations"] = std::numeric_limits<int>::max();
-			}
-			if (args["contact"]["friction_coefficient"] == 0.0)
-			{
-				args["solver"]["contact"]["friction_iterations"] = 0;
-			}
+			if (friction_iterations == 0)
+				contact["friction_coefficient"] = 0.0;
+			else if (friction_iterations < 0)
+				friction_iterations = std::numeric_limits<int>::max();
+			if (contact["friction_coefficient"] == 0.0)
+				friction_iterations = 0;
 		}
 		else
 		{
-			args["solver"]["contact"]["friction_iterations"] = 0;
-			args["contact"]["friction_coefficient"] = 0;
-			args["contact"]["periodic"] = false;
+			friction_iterations = 0;
+			contact["friction_coefficient"] = 0;
+			contact["periodic"] = false;
 		}
+		return result;
+	}
+
+	void State::init_formulation()
+	{
+		if (is_param_valid(args, "time"))
+		{
+			// Values that were computed from the others and not changed since then are computed again.
+			for (const std::string &key : computed_time_keys_)
+				if (args["time"].contains(key) && args["time"][key] == formulation_args_["time"][key])
+					args["time"].erase(key);
+			computed_time_keys_.clear();
+			for (const std::string key : {"tend", "dt", "time_steps"})
+				if (!is_param_valid(args["time"], key))
+					computed_time_keys_.push_back(key);
+		}
+		Units units;
+		units.init(args["units"]);
+		init_time(args, units);
+
+		if (contact_enabled(args) && args["solver"]["contact"]["friction_iterations"] == 0)
+			logger().info("specified friction_iterations is 0; disabling friction");
 
 		const std::string formulation = formulation_from_args(args);
 		if (formulation.empty())
@@ -460,18 +489,24 @@ namespace polyfem
 		}
 
 		varform::VarFormFactory::check_options(formulation, args);
-		variational_formulation = varform::VarFormFactory::create(formulation, args, *resources_, is_adjoint_optimization);
+		json current_args = args_for_formulation();
+		variational_formulation = varform::VarFormFactory::create(formulation, current_args, *resources_, is_adjoint_optimization_);
 		if (!variational_formulation)
 			throw std::runtime_error(
 				"Unsupported configuration for formulation " + formulation + ": "
-				+ varform::VarFormFactory::unsupported_reason(formulation, args, is_adjoint_optimization) + ".");
+				+ varform::VarFormFactory::unsupported_reason(formulation, current_args, is_adjoint_optimization_) + ".");
 
 		logger().info("Using variational formulation: {}", variational_formulation->name());
-		args["contact"]["_dhat_was_explicit"] = contact_dhat_was_explicit;
-		variational_formulation->init(formulation, units, args, output_dir);
-		args["contact"].erase("_dhat_was_explicit");
+		// The activation distance was given by the user if it is not the default of the first initialization.
+		if (!formulation_args_.is_null() && formulation_args_["contact"]["dhat"] != args["contact"]["dhat"])
+			contact_dhat_was_explicit_ = true;
+		current_args["contact"]["_dhat_was_explicit"] = contact_dhat_was_explicit_;
+		variational_formulation->init(formulation, units, current_args, output_dir_);
+		if (checkpoint_)
+			variational_formulation->set_checkpoint_reader(checkpoint_->get());
 
 		variational_formulation->validate_time_dependence();
+		formulation_args_ = args;
 	}
 
 	void State::init(const io::CheckpointReader &checkpoint, const bool strict_validation)
@@ -506,6 +541,10 @@ namespace polyfem
 	{
 		igl::Timer timer;
 		timer.start();
+
+		// The formulation contains the loads, the boundary values and the time settings.
+		if (args != formulation_args_)
+			init_formulation();
 
 		logger().info("Loading mesh ...");
 		assert(is_param_valid(args, "geometry"));
@@ -554,7 +593,8 @@ namespace polyfem
 		}
 		// FIXME: this is a temporary workaround to avoid incorrect Jacobian validity results for non-simplicial meshes when using discrete inversion checking. We should instead implement proper Jacobian validity checking for non-simplicial meshes.
 		assert(variational_formulation != nullptr);
-		variational_formulation->set_args(args);
+		variational_formulation->set_args(args_for_formulation());
+		formulation_args_ = args;
 		variational_formulation->set_geometry(std::move(loaded_geometry), timer.getElapsedTime());
 	}
 
@@ -567,6 +607,8 @@ namespace polyfem
 
 	void State::set_mesh(const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, bool non_conforming)
 	{
+		if (args != formulation_args_)
+			init_formulation();
 		assert(variational_formulation != nullptr);
 		igl::Timer timer;
 		timer.start();

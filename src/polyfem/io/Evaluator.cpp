@@ -192,7 +192,8 @@ namespace polyfem::io
 		Eigen::MatrixXd &result,
 		Eigen::VectorXd &von_mises,
 		const std::vector<basis::ElementBases> *pressure_bases,
-		const Eigen::MatrixXd *pressure)
+		const Eigen::MatrixXd *pressure,
+		const std::function<Eigen::VectorXd(const int, const Eigen::MatrixXd &)> &free_stretch)
 	{
 		// if (!mesh)
 		// {
@@ -271,7 +272,10 @@ namespace polyfem::io
 
 			std::vector<std::pair<std::string, Eigen::MatrixXd>> tmp_s, tmp_t;
 
-			const OutputData data(t, e, bases[e], gbases[e], quadr.points, fun, pressure_bases ? &(*pressure_bases)[e] : nullptr, pressure);
+			Eigen::VectorXd stretch;
+			if (free_stretch)
+				stretch = free_stretch(e, quadr.points);
+			const OutputData data(t, e, bases[e], gbases[e], quadr.points, fun, pressure_bases ? &(*pressure_bases)[e] : nullptr, pressure, free_stretch ? &stretch : nullptr);
 			assembler.compute_scalar_value(data, tmp_s);
 			assembler.compute_tensor_value(data, tmp_t);
 

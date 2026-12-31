@@ -25,6 +25,26 @@ namespace polyfem::solver
 		term = -hessian.transpose() * adjoint_zeroed;
 	}
 
+	void PressureForceDerivative::force_dirichlet_derivative(
+		PressureForm &form,
+		const int n_verts,
+		const double t,
+		const Eigen::MatrixXd &x,
+		const Eigen::MatrixXd &adjoint,
+		Eigen::VectorXd &term)
+	{
+		force_shape_derivative(form, n_verts, t, x, adjoint, term);
+		if (form.local_pressure_cavity_.empty())
+			return;
+
+		Eigen::VectorXd adjoint_zeroed = adjoint.col(0);
+		adjoint_zeroed(form.dirichlet_nodes_).setZero();
+
+		StiffnessMatrix hessian;
+		form.pressure_assembler_.compute_cavity_energy_hess(x, form.local_pressure_cavity_, /*dirichlet_nodes=*/{}, form.n_boundary_samples_, t, /*project_to_psd=*/false, hessian);
+		term -= hessian.transpose() * adjoint_zeroed;
+	}
+
 	double PressureForceDerivative::force_pressure_derivative(
 		PressureForm &form,
 		const int n_verts,

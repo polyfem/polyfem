@@ -66,6 +66,13 @@ namespace polyfem::varform
 		solve_data_ = solver::SolveData();
 	}
 
+	void ScalarVarForm::clear_solve_data()
+	{
+		time_integrator = nullptr;
+		rhs_assembler_ = nullptr;
+		solve_data_ = solver::SolveData();
+	}
+
 	void ScalarVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
 	{
 		for (const std::string field : {"pressure_boundary", "pressure_cavity"})
@@ -297,7 +304,7 @@ namespace polyfem::varform
 		timer.start();
 		logger().info("Assembling mass mat...");
 
-		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, 0, mass_, true);
+		mass_assembler_->assemble(mesh.is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, mass_time(mass_assembler_->density()), mass_, true);
 
 		assert(mass_.size() > 0);
 

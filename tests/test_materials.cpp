@@ -10,6 +10,7 @@
 #include <polyfem/assembler/GrowthElasticity.hpp>
 #include <polyfem/assembler/Laplacian.hpp>
 #include <polyfem/assembler/LinearElasticity.hpp>
+#include <polyfem/assembler/Mass.hpp>
 #include <polyfem/assembler/NavierStokes.hpp>
 #include <polyfem/assembler/Stokes.hpp>
 #include <polyfem/assembler/SumModel.hpp>
@@ -29,11 +30,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <sstream>
 
 using namespace polyfem;
 using namespace polyfem::assembler;
@@ -1143,6 +1146,194 @@ TEST_CASE("parameters from a file are read once for all elements", "[materials]"
 	CHECK(energy(fiber, [&] { write_fibers("0 1 0\n0 1 0\n"); }) == expected_fiber);
 }
 
+TEST_CASE("materials that are set again replace the previous ones", "[materials]")
+{
+	const Eigen::MatrixXd F = general_deformation(3);
+	const auto check_same = [&](const std::shared_ptr<Assembler> &used, const std::vector<int> &bodies, const json &materials, const std::string &type) {
+		CAPTURE(bodies, materials.dump());
+		const auto fresh = AssemblerUtils::make_assembler(type);
+		fresh->set_size(3);
+		for (const auto &assembler : {used, fresh})
+			assembler->set_materials(bodies, materials, metric_units(), no_resources());
+		for (int e = 0; e < bodies.size(); ++e)
+		{
+			const PointElement element(3, Eigen::RowVectorXd(), e);
+			const double expected = element.energy(*fresh, F);
+			CHECK(std::isfinite(expected));
+			CHECK(element.energy(*used, F) == expected);
+		}
+	};
+
+	const json neo = {{"type", "NeoHookean"}, {"E", 10}, {"nu", 0.3}}, volume = {{"type", "VolumePenalty"}, {"k", 5}};
+	const std::vector<std::pair<json, json>> materials = {
+		{neo, {{"type", "NeoHookean"}, {"E", 3}, {"nu", 0.1}}},
+		{{{"type", "MooneyRivlin"}, {"c1", 2}, {"c2", 1.5}, {"k", 5}}, {{"type", "MooneyRivlin"}, {"c1", 1}, {"c2", 0.5}, {"k", 2}}},
+		{{{"type", "UnconstrainedOgden"}, {"alphas", {1.5, -2.}}, {"mus", {2., 1.}}, {"Ds", {0.2, 0.5}}}, {{"type", "UnconstrainedOgden"}, {"alphas", {3.}}, {"mus", {1.}}, {"Ds", {0.1}}}},
+		{{{"type", "HookeLinearElasticity"}, {"elasticity_tensor", orthotropic_constants(3)}, {"fiber_direction", to_json(rotation(3, 0.4))}}, {{"type", "HookeLinearElasticity"}, {"E", 10}, {"nu", 0.3}}},
+		{{{"type", "HGOFiber"}, {"k1", 2}, {"k2", 1.5}, {"fiber_direction", fiber(3)}}, {{"type", "HGOFiber"}, {"k1", 1}, {"k2", 2.5}, {"fiber_direction", {1, 0, 0}}}},
+		{{{"type", "MaterialSum"}, {"models", {neo, volume}}}, {{"type", "MaterialSum"}, {"models", json::array({volume})}}},
+	};
+	for (auto [first, second] : materials)
+	{
+		const std::string type = first["type"];
+		const auto used = AssemblerUtils::make_assembler(type);
+		used->set_size(3);
+		first["id"] = 1;
+		second["id"] = {1, 2};
+		check_same(used, {1, 1, 1}, json::array({first}), type);
+		check_same(used, {1, 2, 1}, second, type);
+		check_same(used, {1, 1}, json::array({first}), type);
+		check_same(used, {1, 2, 1}, json::array({second}), type);
+	}
+
+	// A value that the new material does not give is the default again.
+	Mass mass;
+	mass.set_size(3);
+	const Eigen::RowVector3d p = Eigen::RowVector3d::Zero();
+	mass.set_materials({1, 2}, json::array({{{"id", 1}, {"rho", "2+t"}}, {{"id", 2}, {"rho", 3}}}), metric_units(), no_resources());
+	CHECK(mass.density().is_time_dependent());
+	mass.set_materials({1, 2}, {{"rho", 5}}, metric_units(), no_resources());
+	CHECK(mass.density()(p, p, 1, 0) == 5);
+	CHECK(mass.density()(p, p, 1, 1) == 5);
+	CHECK_FALSE(mass.density().is_time_dependent());
+	mass.set_materials({1, 2}, json::array({{{"id", 1}}, {{"id", 2}, {"rho", 7}}}), metric_units(), no_resources());
+	CHECK(mass.density()(p, p, 1, 0) == 1);
+	CHECK(mass.density()(p, p, 1, 1) == 7);
+}
+
+TEST_CASE("every body needs a material", "[materials]")
+{
+	const TempDirectory dir;
+	const std::string mesh = dir.write("mesh.msh", grid_mesh(Cell::Triangle, 3, nullptr, [](const Eigen::Vector3d &c) { return 7 + int(3 * c(0)); }));
+	const auto solve = [&](const json &materials) {
+		json args = small_scene(mesh, materials);
+		args["boundary_conditions"] = {{"rhs", {0.3, -1}}, {"dirichlet_boundary", {{{"id", 2}, {"value", {0, 0}}}}}};
+		return run_scene(args).nodal(2).eval();
+	};
+	json neo = {{"type", "NeoHookean"}, {"E", 100}, {"nu", 0.3}};
+	const Eigen::MatrixXd expected = solve(neo);
+
+	// Without an id the material belongs to the body 0.
+	CHECK_THROWS_WITH(solve(json::array({neo})), Catch::Matchers::ContainsSubstring("7, 8, 9"));
+	neo["id"] = 8;
+	CHECK_THROWS_WITH(solve(json::array({neo})), Catch::Matchers::ContainsSubstring("7, 9"));
+	neo["id"] = {7, 8, 9};
+	check_close(solve(json::array({neo})), expected, 1e-10 * expected.norm());
+}
+
+TEST_CASE("values per element of a fiber direction are counted in every body", "[materials]")
+{
+	const TempDirectory dir;
+	const auto write = [&](const std::string &name, const std::string &text) {
+		const std::string path = (dir.path() / name).string();
+		std::ofstream(path) << text;
+		return path;
+	};
+	const auto components = [&](const std::string &name, const Eigen::MatrixXd &directions) {
+		json res;
+		for (int d = 0; d < directions.cols(); ++d)
+		{
+			std::ostringstream values;
+			values << directions.col(d);
+			res.push_back(write(name + std::to_string(d) + ".txt", values.str()));
+		}
+		return res;
+	};
+	const Eigen::MatrixXd F = general_deformation(3);
+	const Eigen::MatrixXd first = (Eigen::MatrixXd(2, 3) << 1, 0, 0, 0, 1, 0).finished(), second = (Eigen::MatrixXd(2, 3) << 0, 0, 1, 0.6, 0, 0.8).finished();
+	const auto material = [](const int id, const json &direction) {
+		return json{{"type", "HGOFiber"}, {"id", id}, {"k1", 2}, {"k2", 1.5}, {"fiber_direction", direction}};
+	};
+	const auto check = [&](const Assembler &assembler, const int e, const Eigen::MatrixXd &directions, const int row) {
+		const json direction = {directions(row, 0), directions(row, 1), directions(row, 2)};
+		CAPTURE(e, direction.dump());
+		CHECK(PointElement(3, Eigen::RowVectorXd(), e).energy(assembler, F) == Catch::Approx(PointElement(3).energy(*make_material(material(0, direction), 3), F)));
+	};
+
+	const auto fibers = AssemblerUtils::make_assembler("HGOFiber");
+	fibers->set_size(3);
+	fibers->set_materials({1, 2, 1, 2}, {material(1, components("first", first)), material(2, components("second", second))}, metric_units(), no_resources());
+	check(*fibers, 0, first, 0);
+	check(*fibers, 1, second, 0);
+	check(*fibers, 2, first, 1);
+	check(*fibers, 3, second, 1);
+
+	// The vectors of a VTK file belong to the elements of the whole mesh.
+	const std::string file = write("fibers.vtk", "# vtk DataFile Version 3.0\ntest\nASCII\nDATASET UNSTRUCTURED_GRID\nCELL_DATA 4\nVECTORS FIB_DIR1 double\n1 0 0\n0 0 1\n0 1 0\n0.6 0 0.8\n");
+	const json from_file = {{"type", "per_element_file"}, {"path", file}};
+	fibers->set_materials({1, 2, 1, 2}, {material(1, from_file), material(2, from_file)}, metric_units(), no_resources());
+	check(*fibers, 0, first, 0);
+	check(*fibers, 1, second, 0);
+	check(*fibers, 2, first, 1);
+	check(*fibers, 3, second, 1);
+
+	// A rotated stiffness
+	const auto hooke = [](const int id, const json &axes) {
+		return json{{"type", "SaintVenant"}, {"id", id}, {"elasticity_tensor", orthotropic_constants(2)}, {"fiber_direction", axes}};
+	};
+	const std::string cosine = write("cos.txt", "1\n0\n"), sine = write("sin.txt", "0\n1\n"), minus_sine = write("msin.txt", "0\n-1\n");
+	const auto rotated = AssemblerUtils::make_assembler("SaintVenant");
+	rotated->set_size(2);
+	const Eigen::MatrixXd F2 = general_deformation(2);
+	const json axes = json::array({json::array({cosine, minus_sine}), json::array({sine, cosine})});
+	rotated->set_materials({1, 2, 1, 2}, {hooke(1, axes), hooke(2, axes)}, metric_units(), no_resources());
+	for (int e = 0; e < 4; ++e)
+	{
+		const json expected = e < 2 ? json{{1, 0}, {0, 1}} : json{{0, -1}, {1, 0}};
+		CHECK(PointElement(2, Eigen::RowVectorXd(), e).energy(*rotated, F2) == Catch::Approx(PointElement(2).energy(*make_material(hooke(0, expected), 2), F2)));
+	}
+}
+
+TEST_CASE("lists of models that cannot be used are rejected", "[materials]")
+{
+	const json neo = {{"type", "NeoHookean"}, {"E", 1}, {"nu", 0.3}}, volume = {{"type", "VolumePenalty"}, {"k", 5}};
+	const auto sum = [](const json &models) { return json{{"type", "MaterialSum"}, {"models", models}}; };
+	CHECK_NOTHROW(make_material(sum({neo, volume}), 3));
+	CHECK_THROWS(make_material({{"type", "MaterialSum"}}, 3));
+	CHECK_THROWS(make_material(sum(json::array()), 3));
+	// Their bound covers every element or none, a sum would leave it out.
+	CHECK_THROWS(make_material(sum({neo, {{"type", "JensenAMIPS"}}}), 3));
+	CHECK_THROWS(make_material(sum({neo, {{"type", "JensenIsometric"}, {"weight", 1}, {"normalized", false}, {"barrier", "log"}}}), 3));
+
+	const json isochoric = {{"type", "IsochoricNeoHookean"}, {"E", 1}, {"nu", 0.3}};
+	const auto growth = [&](const json &models, const json &second_body = nullptr) {
+		GrowthElasticity res;
+		res.set_size(3);
+		res.add_multimaterial(0, {{"type", "GrowthElasticity"}, {"normal_direction", {0, 0, 1}}, {"elastic_material", sum(models)}}, metric_units(), no_resources());
+		if (!second_body.is_null())
+			res.add_multimaterial(1, {{"type", "GrowthElasticity"}, {"normal_direction", {0, 0, 1}}, {"elastic_material", sum(second_body)}}, metric_units(), no_resources());
+	};
+	CHECK_NOTHROW(growth({isochoric, volume}));
+	CHECK_THROWS(growth({isochoric, volume, isochoric}));
+	CHECK_THROWS(growth({isochoric, volume, volume}));
+	CHECK_THROWS(growth(json::array()));
+
+	// All bodies need the same models.
+	CHECK_NOTHROW(growth({isochoric, volume}, {volume, isochoric}));
+	CHECK_THROWS(growth({isochoric, volume}, json::array({isochoric})));
+	CHECK_THROWS(growth(json::array({isochoric}), {isochoric, volume}));
+}
+
+TEST_CASE("the inversion barrier is finite up to its threshold", "[materials]")
+{
+	const PointElement element(3);
+	for (const double threshold : {0.5, 1. / 3, 0.7, 0.9, std::nextafter(2., 0.), 1.7})
+	{
+		const auto barrier = make_material({{"type", "InversionBarrier"}, {"E", 10}, {"nu", 0.3}, {"JBarrierThreshold", threshold}}, 3);
+		double J = threshold;
+		for (int i = 0; i < 5; ++i)
+		{
+			CAPTURE(threshold, i);
+			Eigen::MatrixXd F = Eigen::MatrixXd::Identity(3, 3);
+			F(0, 0) = J;
+			CHECK(std::abs(element.energy(*barrier, F)) < 1e-12);
+			CHECK(element.stress(*barrier, F).norm() < 1e-12);
+			CHECK(element.stiffness(*barrier, F).norm() < 1e-10);
+			J = std::nextafter(J, 0.);
+		}
+	}
+}
+
 TEST_CASE("fiber directions and switches differ between bodies", "[materials]")
 {
 	const PointElement first(3, Eigen::RowVectorXd(), 0), second(3, Eigen::RowVectorXd(), 1);
@@ -1473,7 +1664,52 @@ TEST_CASE("fluid right-hand sides need a constant viscosity", "[materials]")
 			CHECK(rhs(d) == Catch::Approx((d + 1) * (3 - convection)));
 		CHECK_THROWS(make({"1+x"})->compute_rhs(u));
 		CHECK_THROWS(make({1, 2})->compute_rhs(u));
+
+		// The convection is proportional to the density.
+		const auto with_density = [&](const json &first, const json &second) -> VectorNd {
+			const auto assembler = make({3, 3});
+			int i = 0;
+			for (const json &rho : {first, second})
+				assembler->add_multimaterial(i++, {{"viscosity", 3}, {"rho", rho}}, metric_units(), no_resources());
+			return assembler->compute_rhs(u);
+		};
+		for (int d = 0; d < dim; ++d)
+			CHECK(with_density(5, 5)(d) == Catch::Approx((d + 1) * (3 - 5 * convection)));
+		if (navier_stokes)
+		{
+			CHECK_THROWS(with_density(5, 6));
+			CHECK_THROWS(with_density("1+x", "1+x"));
+		}
 	}
+}
+
+TEST_CASE("the strong form needs the same material everywhere", "[materials]")
+{
+	const int dim = GENERATE(2, 3);
+	const auto [type, material, other, variable] = GENERATE(table<std::string, json, json, json>({
+		{"LinearElasticity", {{"E", 10}, {"nu", 0.3}}, {{"E", 20}, {"nu", 0.3}}, {{"E", "10+x"}, {"nu", 0.3}}},
+		{"NeoHookean", {{"lambda", 2}, {"mu", 3}}, {{"lambda", 2}, {"mu", 4}}, {{"lambda", 2}, {"mu", "3+t"}}},
+		{"Helmholtz", {{"k", 2}}, {{"k", 3}}, {{"k", "2+y"}}},
+	}));
+	const std::string name = type;
+	CAPTURE(dim, name);
+	const int components = name == "Helmholtz" ? 1 : dim;
+	DiffScalarBase::setVariableCount(dim);
+	AutodiffHessianPt u(components);
+	for (int d = 0; d < components; ++d)
+		u(d) = 0.05 * (d + 1) * AutodiffScalarHessian(0, 0.5) * AutodiffScalarHessian(1, 0.25);
+
+	const auto strong_form = [&](const std::vector<json> &materials) -> Eigen::VectorXd {
+		const auto assembler = AssemblerUtils::make_assembler(name);
+		assembler->set_size(components);
+		for (size_t i = 0; i < materials.size(); ++i)
+			assembler->add_multimaterial(i, materials[i], metric_units(), no_resources());
+		return assembler->compute_rhs(u);
+	};
+	CHECK(strong_form({material}).norm() > 1e-3);
+	CHECK(strong_form({material, material}) == strong_form({material}));
+	CHECK_THROWS(strong_form({material, other}));
+	CHECK_THROWS(strong_form({variable}));
 }
 
 TEST_CASE("materials with a bound on every element cannot be mixed in differentiable mode", "[materials]")

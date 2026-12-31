@@ -1081,7 +1081,11 @@ namespace polyfem::varform
 		{
 			const double time = t0 + step * dt;
 			logger().info("{}/{} steps, dt={}s t={}s", step, time_steps, dt, time);
+			if (has_solid_)
+				solid_varform_->integrator_has_solution_ = false;
 			solve_nonlinear_step(step, sol);
+			// The exported forces of the solid need the forms and the integrator of this step.
+			save_fsi_timestep(time, step, sol);
 			time_integrator->update_quantities(sol.topRows(primary_ndof()));
 			mesh_displacement_time_integrator_->update_quantities(
 				sol.middleRows(mesh_displacement_offset(), mesh_displacement_ndof()));
@@ -1092,7 +1096,6 @@ namespace polyfem::varform
 			fluid_neumann_form_->set_boundary_displacement(sol.middleRows(mesh_displacement_offset(), mesh_displacement_ndof()));
 			if (step < time_steps) // prepare the next step
 				fsi_problem_->update_quantities(t0 + (step + 1) * dt, sol);
-			save_fsi_timestep(time, step, sol);
 			save_step_state(t0, dt, step, sol, time_integrator.get());
 			notify_time_step(step, time_steps, t0, dt);
 		}

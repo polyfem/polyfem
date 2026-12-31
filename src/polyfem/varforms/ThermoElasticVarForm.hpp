@@ -55,6 +55,8 @@ namespace polyfem::varform
 		io::OutputFieldFunction snapshot_output_fields(
 			const Eigen::MatrixXd &, const io::OutGeometryData::ExportOptions &,
 			const io::OutputSpace &, double, double) const override { return {}; }
+		/// The thermal stretch exp(alpha (T - T0))
+		FreeStretch free_stretch(const Eigen::MatrixXd &solution, const double time) const override;
 
 		void reset() override;
 		void load_mesh(const mesh::Mesh &mesh, const json &args) override;

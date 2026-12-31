@@ -38,6 +38,7 @@ namespace polyfem::varform
 			const io::OutputSpace &space, double time, double dt) const override;
 
 		void reset() override;
+		void clear_solve_data() override;
 
 		void solve_problem(
 			Eigen::MatrixXd &sol,

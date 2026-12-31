@@ -83,6 +83,9 @@ namespace polyfem::solver
 		/// @brief Map a gradient on the collision mesh to the dofs of the elastic problem
 		virtual Eigen::VectorXd surface_grad_to_dof(const Eigen::VectorXd &grad) const { return collision_mesh_.to_full_dof(grad); }
 
+		/// @brief Remove the collisions that are copies of others, for meshes that contain several copies of the body
+		virtual void remove_copies(ipc::NormalCollisions &collisions) const {}
+
 		/// @brief Cached constraint set for the current solution
 		ipc::NormalCollisions collision_set_;
 

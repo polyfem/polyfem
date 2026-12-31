@@ -24,6 +24,13 @@ namespace polyfem
 		/// Initial-condition override storage for initial condition optimization.
 		std::optional<varform::InitialConditionOverride> initial_condition_override;
 
+		/// @brief Discard the forward solution and the adjoint. Call this before a new forward solve.
+		void clear();
+		/// @brief The forward solve that filled this cache has ended without an error.
+		void set_complete(const varform::DifferentiableVarForm &varform) { revision_ = varform.revision(); }
+		/// @brief Is this the complete forward solution of the simulation in its current state?
+		bool is_current(const varform::DifferentiableVarForm &varform) const { return revision_ == varform.revision(); }
+
 		void cache_adjoints(const Eigen::MatrixXd &adjoint_mat);
 
 		/// @brief Cache time-dependent adjoint optimization data.
@@ -75,6 +82,8 @@ namespace polyfem
 				step += v_.size();
 			return v_[step];
 		}
+		/// Velocities at the start, one column for each given step: the newest first.
+		const Eigen::MatrixXd &initial_velocities() const { return initial_velocities_; }
 		const Eigen::MatrixXd &acc(int step) const
 		{
 			assert(step < size());
@@ -131,6 +140,7 @@ namespace polyfem
 	private:
 		int n_time_steps_ = 0;
 		int cur_size_ = 0;
+		std::optional<int> revision_; // revision of the simulation in the complete forward solve
 
 		// Mapping from positions of FE basis nodes to positions of geometry nodes.
 		StiffnessMatrix basis_nodes_to_gbasis_nodes_;
@@ -138,6 +148,7 @@ namespace polyfem
 		std::vector<Eigen::MatrixXd> disp_grad_; // macro linear displacement in homogenization
 		std::vector<Eigen::MatrixXd> u_;         // PDE solution of each step
 		std::vector<Eigen::MatrixXd> v_;         // velocity in transient elastic simulations
+		Eigen::MatrixXd initial_velocities_;     // velocities of the history given to the time integrator
 		std::vector<Eigen::MatrixXd> acc_;       // acceleration in transient elastic simulations
 
 		Eigen::VectorXi bdf_order_; // BDF orders used at each time step in forward simulation

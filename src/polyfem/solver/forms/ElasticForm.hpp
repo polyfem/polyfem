@@ -91,7 +91,8 @@ namespace polyfem::solver
 		/// @return Maximum allowable step size
 		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
-		/// @brief Reset adaptive quadrature refinement after each complete nonlinear solve.
+		/// @brief Drop the refinement candidate of the last step. The refined quadrature stays for the next
+		/// solves: with the initial one, the solution that they start from can be almost degenerate.
 		void finish() override;
 
 		/// @brief Commit the quadrature refinement candidate found by the
