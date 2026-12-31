@@ -51,11 +51,8 @@ namespace polyfem
 			/// check if the element is flipped
 			bool is_geom_mapping_positive(const bool is_volume, const basis::ElementBases &gbasis) const;
 
-			Eigen::VectorXd eval_deformed_jacobian_determinant(const Eigen::VectorXd &disp) const;
-
 		private:
 			bool has_single_unit_mapping_ = false;
-			const basis::ElementBases *basis_, *gbasis_;
 			std::vector<AssemblyValues> g_basis_values_cache_;
 
 			void finalize_global_element(const Eigen::MatrixXd &v);

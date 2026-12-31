@@ -17,6 +17,7 @@
 #include <polyfem/time_integrator/BDF.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
@@ -880,10 +881,16 @@ namespace polyfem::varform
 		// TODO: Remove this hack
 		solve_data_.elastic_form = std::make_shared<solver::ElasticForm>(
 			space_.n_bases, *space_.bases, space_.geometry_basis_list(),
-			*primary_assembler_, ass_vals_cache_, 0, 0, mesh_->is_volume(),
-			args["solver"]["advanced"]["jacobian_threshold"],
-			args["solver"]["advanced"]["check_inversion"],
-			args["solver"]["advanced"]["conservative_max_iter"]);
+			*primary_assembler_, ass_vals_cache_, 0, 0, mesh_->is_volume());
+		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		solve_data_.inversion_check_form = nullptr;
+		if (check_inversion == solver::ElementInversionCheck::Conservative)
+		{
+			solve_data_.inversion_check_form = std::make_shared<solver::InversionCheckForm>(
+				space_.n_bases, *space_.bases, space_.geometry_basis_list(), mesh_->is_volume(),
+				args["solver"]["advanced"]["jacobian_threshold"].get<double>(),
+				args["solver"]["advanced"]["conservative_max_iter"].get<unsigned>());
+		}
 		solve_data_.body_form = std::make_shared<solver::BodyForm>(
 			space_.ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, boundary_samples, rhs_, *rhs_assembler_,

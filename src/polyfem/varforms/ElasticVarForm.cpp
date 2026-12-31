@@ -27,6 +27,7 @@
 #include <polyfem/utils/BoundarySampler.hpp>
 #include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
+#include <polyfem/utils/StringUtils.hpp>
 
 #include <algorithm>
 #include <map>
@@ -86,11 +87,6 @@ namespace polyfem::varform
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(formulation);
 		assert(primary_assembler_->name() == formulation);
-		if (args["solver"]["advanced"]["check_inversion"] == "Conservative")
-		{
-			if (auto elastic_assembler = std::dynamic_pointer_cast<assembler::ElasticityAssembler>(primary_assembler_))
-				elastic_assembler->set_use_robust_jacobian();
-		}
 		mass_assembler_ = std::make_shared<assembler::Mass>();
 		pure_mass_assembler_ = std::make_shared<assembler::HRZMass>();
 
@@ -235,8 +231,26 @@ namespace polyfem::varform
 		rebuild_node_positions(space_.basis_list(), boundary_.neumann_nodes, boundary_.neumann_nodes_position);
 
 		const auto &current_bases = space_.geometry_basis_list();
+
+		degenerate_mesh_.reset();
+		const std::string degenerate_file = args["solver"]["advanced"].value("degenerate_edges", std::string());
+		if (args["solver"]["advanced"]["check_inversion"] == "Conservative" && !degenerate_file.empty())
+		{
+			if (args["space"].value("basis_type", std::string("Lagrange")) != "Bernstein")
+				log_and_throw_error("Degenerate edge metadata requires space.basis_type = Bernstein");
+			if (auto corners = utils::read_degenerate_edges(resources_, degenerate_file, space_.space_in_node_to_node, mesh.dimension(), *space_.bases); !corners.empty())
+			{
+				degenerate_mesh_ = std::make_shared<const utils::DegenerateMesh>(
+					utils::make_degenerate_mesh(mesh.dimension(), *space_.bases, current_bases, std::move(corners)));
+				int marked = 0;
+				for (const auto &corner : degenerate_mesh_->corners)
+					marked += corner.vertex >= 0;
+				logger().info("Degenerate corners: {} of {} elements", marked, space_.bases->size());
+			}
+		}
+
 		if (args["space"]["advanced"]["count_flipped_els"])
-			stats.count_flipped_elements(mesh, current_bases);
+			stats.count_flipped_elements(mesh, current_bases, degenerate_mesh_.get());
 
 		const int n_samples = 10;
 		stats.compute_mesh_size(mesh, current_bases, n_samples, args["output"]["advanced"]["curved_mesh_size"]);

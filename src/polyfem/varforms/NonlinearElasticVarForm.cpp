@@ -26,6 +26,7 @@
 #include <polyfem/solver/forms/PeriodicContactForm.hpp>
 #include <polyfem/solver/forms/lagrangian/MacroStrainLagrangianForm.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 #include <polyfem/solver/forms/GCPContactForm.hpp>
 #include <polyfem/solver/forms/TangentialAdhesionForm.hpp>
@@ -1036,7 +1037,7 @@ namespace polyfem::varform
 			dim, t, space_.space_in_node_to_node,
 			// Elastic form
 			space_.n_bases, *space_.bases, space_.geometry_basis_list(), *primary_assembler_, ass_vals_cache_, mass_ass_vals_cache_, args["solver"]["advanced"]["jacobian_threshold"], check_inversion,
-			args["solver"]["advanced"]["conservative_max_iter"], bernstein_params,
+			args["solver"]["advanced"]["conservative_max_iter"], degenerate_mesh_, bernstein_params,
 			// Body form
 			0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary,
@@ -1343,6 +1344,8 @@ namespace polyfem::varform
 			ndof, t, forms, solve_data_.al_form,
 			polysolve::linear::Solver::create(args["solver"]["linear"], logger()),
 			characteristic_length, characteristic_force_density, pure_mass_, mesh_->dimension());
+		if (degenerate_mesh_)
+			solve_data_.nl_problem->set_dof_identifications(utils::dof_identifications(*degenerate_mesh_));
 		solve_data_.nl_problem->init(sol);
 		solve_data_.nl_problem->update_quantities(t, sol);
 

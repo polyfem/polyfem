@@ -27,6 +27,7 @@
 
 #include <polyfem/utils/ElasticityUtils.hpp>
 #include <polyfem/utils/JSONUtils.hpp>
+#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
@@ -346,11 +347,6 @@ namespace polyfem::varform
 			log_and_throw_error("GrowthElasticity does not yet support contact (untested combination).");
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(elastic_formulation_);
-		if (args["solver"]["advanced"]["check_inversion"] == "Conservative")
-		{
-			if (auto elastic_assembler = std::dynamic_pointer_cast<assembler::ElasticityAssembler>(primary_assembler_))
-				elastic_assembler->set_use_robust_jacobian();
-		}
 
 		// The growth space carries no PDE of its own: this Laplacian is used
 		// purely structurally (FE-space construction and Dirichlet-value
@@ -1219,6 +1215,8 @@ namespace polyfem::varform
 			stacked_lumped_mass_.size() > 0 ? stacked_lumped_mass_ : identity_mass(total_ndof()),
 			mesh_->dimension(),
 			/*is_time_dependent=*/false);
+		if (degenerate_mesh_)
+			solve_data_.nl_problem->set_dof_identifications(utils::dof_identifications(*degenerate_mesh_));
 		solve_data_.nl_problem->init(sol);
 		solve_data_.nl_problem->update_quantities(t, sol);
 	}

@@ -477,10 +477,6 @@ namespace polyfem
 			args["output"]["paraview"]["options"]["jacobian_validity"] = false;
 			args["solver"]["advanced"]["check_inversion"] = "Discrete";
 		}
-		else if (args["solver"]["advanced"]["check_inversion"] != "Discrete")
-		{
-			args["space"]["advanced"]["use_corner_quadrature"] = true;
-		}
 		// FIXME: this is a temporary workaround to avoid incorrect Jacobian validity results for non-simplicial meshes when using discrete inversion checking. We should instead implement proper Jacobian validity checking for non-simplicial meshes.
 		assert(variational_formulation != nullptr);
 		variational_formulation->set_args(args);

@@ -6,27 +6,15 @@
 #include <polyfem/assembler/Assembler.hpp>
 #include <polyfem/assembler/AssemblyValsCache.hpp>
 
-#include <polyfem/utils/Jacobian.hpp>
 #include <polyfem/utils/MatrixCache.hpp>
 #include <polyfem/utils/Types.hpp>
 
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
 namespace polyfem::solver
 {
-	enum class ElementInversionCheck
-	{
-		Discrete,
-		Conservative,
-	};
-	NLOHMANN_JSON_SERIALIZE_ENUM(
-		polyfem::solver::ElementInversionCheck,
-		{{ElementInversionCheck::Discrete, "Discrete"},
-		 {ElementInversionCheck::Conservative, "Conservative"}})
-
 	/// @brief Form of the elasticity potential and forces
 	class ElasticForm : public Form
 	{
@@ -41,10 +29,7 @@ namespace polyfem::solver
 					const assembler::Assembler &assembler,
 					assembler::AssemblyValsCache &ass_vals_cache,
 					const double t, const double dt,
-					const bool is_volume,
-					const double jacobian_threshold = 0.,
-					const ElementInversionCheck check_inversion = ElementInversionCheck::Discrete,
-					const unsigned conservative_max_iter = 100000);
+					const bool is_volume);
 
 		std::string name() const override { return "elastic"; }
 
@@ -76,10 +61,6 @@ namespace polyfem::solver
 		/// @return True if the step is allowed
 		bool is_step_valid(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
 
-		/// @brief Checks if the step is inversion free
-		/// @return True if the step is inversion free else false
-		bool is_step_collision_free(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
-
 		/// @brief Update time-dependent fields
 		/// @param t Current time
 		/// @param x Current solution at time t
@@ -88,19 +69,6 @@ namespace polyfem::solver
 			t_ = t;
 			x_prev_ = x;
 		}
-
-		/// @brief Determine the maximum step size allowable between the current and next solution
-		/// @param x0 Current solution (step size = 0)
-		/// @param x1 Next solution (step size = 1)
-		/// @return Maximum allowable step size
-		double max_step_size(const Eigen::VectorXd &x0, const Eigen::VectorXd &x1) const override;
-
-		/// @brief Reset adaptive quadrature refinement after each complete nonlinear solve.
-		void finish() override;
-
-		/// @brief Commit the quadrature refinement candidate found by the
-		/// most recent max_step_size() call, once the step is accepted.
-		void post_step(const polysolve::nonlinear::PostStepData &data) override;
 
 	protected:
 		const int n_bases_;
@@ -113,9 +81,6 @@ namespace polyfem::solver
 	private:
 		assembler::AssemblyValsCache &ass_vals_cache_;
 		double t_;
-		const double jacobian_threshold_;
-		const ElementInversionCheck check_inversion_;
-		const unsigned conservative_max_iter_;
 		const double dt_;
 
 		StiffnessMatrix cached_stiffness_;                      ///< Cached stiffness matrix for linear elasticity
@@ -124,23 +89,6 @@ namespace polyfem::solver
 		/// @brief Compute the stiffness matrix (cached)
 		void compute_cached_stiffness();
 
-		/// @brief Merge a subdivision tree into quadrature_hierarchy_ for the
-		/// given element and rebuild its live quadrature if it actually refined.
-		/// Shared by post_step() (deferred commit, once a step is accepted) and
-		/// max_step_size() (immediate commit, only when step == 0 -- such a step
-		/// can never reach post_step(), so deferring it would just discard the
-		/// refinement candidate and leave the next iteration stuck on the same
-		/// too-coarse quadrature).
-		void commit_refinement(const int id, utils::Tree &subdivision_tree) const;
-
 		Eigen::VectorXd x_prev_;
-
-		mutable std::vector<utils::Tree> quadrature_hierarchy_;
-		int quadrature_order_;
-
-		/// @brief Pending (element id, subdivision tree) candidate from the
-		/// last max_step_size() call; replaced (not accumulated) each call,
-		/// committed in post_step() once a step is accepted.
-		mutable std::optional<std::pair<int, utils::Tree>> pending_refinement_;
 	};
 } // namespace polyfem::solver

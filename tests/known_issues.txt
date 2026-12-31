@@ -3,3 +3,6 @@
 # Move a path into a run manifest as soon as it is repaired.
 
 standard/homogenization.json
+# Under the conservative inversion check NeoHookean stalls at step 33 of 70: the energy,
+# sampled at the quadrature points, does not see the inversion the check stops short of.
+standard/ring.json

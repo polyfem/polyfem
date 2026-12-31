@@ -15,6 +15,7 @@
 #include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/solver/forms/BernsteinIsometricForm.hpp>
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/NormalAdhesionForm.hpp>
 #include <polyfem/solver/forms/TangentialAdhesionForm.hpp>
@@ -104,6 +105,7 @@ namespace polyfem::solver
 		const double jacobian_threshold,
 		const ElementInversionCheck check_inversion,
 		const unsigned conservative_max_iter,
+		const std::shared_ptr<const utils::DegenerateMesh> &degenerate_mesh,
 		const BernsteinValidityForm::Params &bernstein_params,
 
 		// Body form
@@ -214,9 +216,8 @@ namespace polyfem::solver
 
 		if (assembler.name() == "JensenAMIPS" || assembler.name() == "JensenIsometric")
 		{
-			// These materials have their own elastic form, which also limits the line search step.
-			if (check_inversion != ElementInversionCheck::Discrete)
-				log_and_throw_error("{} supports only \"Discrete\" for solver/advanced/check_inversion", assembler.name());
+			// These materials have their own elastic form, which also limits the line search step;
+			// the conservative check below, when enabled, caps it further.
 			if (assembler.name() == "JensenIsometric")
 				elastic_form = std::make_shared<BernsteinIsometricForm>(
 					n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume, bernstein_params);
@@ -227,10 +228,17 @@ namespace polyfem::solver
 		else
 		{
 			elastic_form = std::make_shared<ElasticForm>(
-				n_bases, bases, geom_bases, assembler, ass_vals_cache,
-				t, dt, is_volume, jacobian_threshold, check_inversion, conservative_max_iter);
+				n_bases, bases, geom_bases, assembler, ass_vals_cache, t, dt, is_volume);
 		}
 		forms.push_back(elastic_form);
+
+		inversion_check_form = nullptr;
+		if (check_inversion == ElementInversionCheck::Conservative)
+		{
+			inversion_check_form = std::make_shared<InversionCheckForm>(
+				n_bases, bases, geom_bases, is_volume, jacobian_threshold, conservative_max_iter, degenerate_mesh);
+			forms.push_back(inversion_check_form);
+		}
 
 		if (rhs_assembler != nullptr)
 		{
@@ -270,8 +278,7 @@ namespace polyfem::solver
 			if (damping_assembler != nullptr)
 			{
 				damping_form = std::make_shared<ElasticForm>(
-					n_bases, bases, geom_bases, *damping_assembler, ass_vals_cache, t, dt, is_volume,
-					0., ElementInversionCheck::Discrete, conservative_max_iter);
+					n_bases, bases, geom_bases, *damping_assembler, ass_vals_cache, t, dt, is_volume);
 				forms.push_back(damping_form);
 			}
 		}
@@ -640,6 +647,7 @@ namespace polyfem::solver
 	{
 		std::vector<std::pair<std::string, std::shared_ptr<solver::Form>>> res{
 			{"elastic", elastic_form},
+			{"inversion_check", inversion_check_form},
 			{"inertia", inertia_form},
 			{"body", body_form},
 			{"contact", contact_form},

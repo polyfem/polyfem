@@ -21,6 +21,8 @@
 
 #include <polyfem/solver/forms/BernsteinValidityForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
+#include <polyfem/utils/Jacobian.hpp>
 
 namespace polyfem::time_integrator
 {
@@ -76,6 +78,8 @@ namespace polyfem::solver
 			const double jacobian_threshold,
 			const solver::ElementInversionCheck check_inversion,
 			const unsigned conservative_max_iter,
+			/// the declared collapsed corners under the conservative check, or nullptr
+			const std::shared_ptr<const utils::DegenerateMesh> &degenerate_mesh,
 			/// used by the JensenAMIPS and JensenIsometric materials only
 			const BernsteinValidityForm::Params &bernstein_params,
 
@@ -194,6 +198,8 @@ namespace polyfem::solver
 		std::shared_ptr<solver::ContactForm> contact_form;
 		std::shared_ptr<solver::ElasticForm> damping_form;
 		std::shared_ptr<solver::ElasticForm> elastic_form;
+		/// The conservative check of check_inversion (none if Discrete).
+		std::shared_ptr<solver::InversionCheckForm> inversion_check_form;
 		std::shared_ptr<solver::FrictionForm> friction_form;
 		std::shared_ptr<solver::InertiaForm> inertia_form;
 		std::shared_ptr<solver::PressureForm> pressure_form;

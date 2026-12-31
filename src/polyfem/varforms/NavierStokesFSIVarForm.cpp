@@ -15,6 +15,7 @@
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/solver/forms/FSIInterfaceForm.hpp>
+#include <polyfem/solver/forms/InversionCheckForm.hpp>
 #include <polyfem/solver/forms/NavierStokesForm.hpp>
 #include <polyfem/solver/forms/NavierStokesFSIForm.hpp>
 #include <polyfem/solver/forms/StackedForm.hpp>
@@ -904,12 +905,20 @@ namespace polyfem::varform
 			auxiliary_form_->add_block(mesh_interface_multiplier_ndof());
 		}
 
-		const solver::ElementInversionCheck check = args["solver"]["advanced"]["check_inversion"];
 		mesh_elastic_form_ = std::make_shared<solver::ElasticForm>(
 			mesh_displacement_space_.n_bases, *mesh_displacement_space_.bases, space_.geometry_basis_list(),
-			*mesh_elastic_assembler_, mesh_displacement_ass_vals_cache_, t, dt, mesh_->is_volume(),
-			args["solver"]["advanced"]["jacobian_threshold"], check);
+			*mesh_elastic_assembler_, mesh_displacement_ass_vals_cache_, t, dt, mesh_->is_volume());
 		auxiliary_form_->add(mesh_block, mesh_elastic_form_);
+		const solver::ElementInversionCheck check_inversion = args["solver"]["advanced"]["check_inversion"];
+		if (check_inversion == solver::ElementInversionCheck::Conservative)
+		{
+			// The mesh displacement is checked as NonlinearElasticVarForm checks its displacement.
+			const auto inversion_check_form = std::make_shared<solver::InversionCheckForm>(
+				mesh_displacement_space_.n_bases, *mesh_displacement_space_.bases, space_.geometry_basis_list(), mesh_->is_volume(),
+				args["solver"]["advanced"]["jacobian_threshold"].get<double>(),
+				args["solver"]["advanced"]["conservative_max_iter"].get<unsigned>());
+			auxiliary_form_->add(mesh_block, inversion_check_form);
+		}
 
 		fluid_zero_rhs_ = Eigen::MatrixXd::Zero(primary_ndof(), 1);
 		fluid_neumann_form_ = std::make_shared<solver::BodyForm>(

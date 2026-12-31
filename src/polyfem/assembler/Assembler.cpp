@@ -1433,13 +1433,4 @@ namespace polyfem::assembler
 		timer.stop();
 		logger().trace("done merge assembly {}s...", timer.getElapsedTime());
 	}
-
-	void ElasticityAssembler::set_use_robust_jacobian()
-	{
-#ifdef POLYFEM_WITH_MISO
-		use_robust_jacobian = true;
-#else
-		logger().error("Enable Bezier library to use the robust Jacobian check!");
-#endif
-	}
 } // namespace polyfem::assembler

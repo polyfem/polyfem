@@ -149,10 +149,6 @@ namespace polyfem::assembler
 		const int dim = size();
 		const int n_basis = data.vals.basis_values.size();
 
-		Eigen::VectorXd jacs;
-		if (use_robust_jacobian)
-			jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
-
 		Eigen::MatrixXd local_disp(n_basis, dim);
 		local_disp.setZero();
 		for (int i = 0; i < n_basis; ++i)
@@ -171,7 +167,7 @@ namespace polyfem::assembler
 			const Eigen::MatrixXd jac_it = data.vals.jac_it[p];
 			const Eigen::MatrixXd def_grad = (local_disp.transpose() * grad) * jac_it + Eigen::MatrixXd::Identity(dim, dim);
 
-			const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
+			const double J = def_grad.determinant();
 			const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
 
 			double lambda, mu;
@@ -186,10 +182,6 @@ namespace polyfem::assembler
 	{
 		const int dim = size();
 		const int n_basis = data.vals.basis_values.size();
-
-		Eigen::VectorXd jacs;
-		if (use_robust_jacobian)
-			jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
 
 		Eigen::MatrixXd local_disp(n_basis, dim);
 		local_disp.setZero();
@@ -212,7 +204,7 @@ namespace polyfem::assembler
 
 			const Eigen::MatrixXd def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(dim, dim);
 
-			const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
+			const double J = def_grad.determinant();
 			const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
 
 			Eigen::MatrixXd delJ_delF, del2J_delF2;
@@ -240,10 +232,6 @@ namespace polyfem::assembler
 			const int n_basis = data.vals.basis_values.size();
 			const int N = n_basis * dim;
 
-			Eigen::VectorXd jacs;
-			if (use_robust_jacobian)
-				jacs = data.vals.eval_deformed_jacobian_determinant(data.x);
-
 			Eigen::MatrixXd local_disp(n_basis, dim);
 			local_disp.setZero();
 			for (int i = 0; i < n_basis; ++i)
@@ -263,7 +251,7 @@ namespace polyfem::assembler
 
 				const Eigen::MatrixXd def_grad = local_disp.transpose() * delF_delU + Eigen::MatrixXd::Identity(dim, dim);
 
-				const double J = use_robust_jacobian ? jacs(p) * jac_it.determinant() : def_grad.determinant();
+				const double J = def_grad.determinant();
 				const double JBarrierThreshold = JBarrierThreshold_(data.vals.quadrature.points.row(p), data.t, data.vals.element_id);
 
 				Eigen::MatrixXd delJ_delF, del2J_delF2;

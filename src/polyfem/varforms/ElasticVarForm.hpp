@@ -20,6 +20,11 @@ namespace polyfem::time_integrator
 	class ImplicitTimeIntegrator;
 }
 
+namespace polyfem::utils
+{
+	struct DegenerateMesh;
+}
+
 namespace polyfem::varform
 {
 	class ElasticVarForm : public VarForm
@@ -109,6 +114,8 @@ namespace polyfem::varform
 
 		FESpace space_;
 		VarFormBoundaryState boundary_;
+		// The declared collapsed corners (solver.advanced.degenerate_edges) under the conservative check, else null.
+		std::shared_ptr<const utils::DegenerateMesh> degenerate_mesh_;
 
 		assembler::AssemblyValsCache ass_vals_cache_;
 		assembler::AssemblyValsCache mass_ass_vals_cache_;

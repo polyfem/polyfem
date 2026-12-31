@@ -452,7 +452,7 @@
             "id",
             "rho"
         ],
-        "doc": "AMIPS with power 1 measured from the rest pose, with a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity. solver/advanced/check_inversion must be \"Discrete\". Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
+        "doc": "AMIPS with power 1 measured from the rest pose, with a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity; the step is capped by this certificate, and also by the conservative check when solver/advanced/check_inversion is \"Conservative\". Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
     },
     {
         "pointer": "/",
@@ -468,7 +468,7 @@
             "id",
             "rho"
         ],
-        "doc": "The isometric energy |F|^2 + h(det F) measured from the rest pose, with the inversion barrier h chosen by barrier and a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity; solver/advanced/check_inversion must be \"Discrete\". Unlike AMIPS it is not invariant under scaling, so it also penalizes changes of size with respect to the rest mesh. Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
+        "doc": "The isometric energy |F|^2 + h(det F) measured from the rest pose, with the inversion barrier h chosen by barrier and a certificate that no element is inverted. Settings are in solver/advanced/bernstein_validity; the step is capped by this certificate, and also by the conservative check when solver/advanced/check_inversion is \"Conservative\". Unlike AMIPS it is not invariant under scaling, so it also penalizes changes of size with respect to the rest mesh. Requires a simplicial mesh (2D or 3D); not supported in differentiable mode."
     },
     {
         "pointer": "/id",
