@@ -15,6 +15,7 @@ namespace polyfem::assembler
 		assert(size() == 2 || size() == 3);
 
 		viscosity_.add_multimaterial(index, params, units.viscosity(), resources);
+		density_.add_multimaterial(index, params, units.density(), resources);
 	}
 
 	Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 3, 1>
@@ -28,9 +29,10 @@ namespace polyfem::assembler
 			val(d) = pt(d).getValue();
 
 		const double nu = viscosity_.uniform(name());
+		const double rho = density_(val, val, 0, 0);
 		for (int d = 0; d < size(); ++d)
 		{
-			res(d) = -val.dot(pt(d).getGradient()) + nu * pt(d).getHessian().trace();
+			res(d) = -rho * val.dot(pt(d).getGradient()) + nu * pt(d).getHessian().trace();
 		}
 
 		return res;
@@ -58,7 +60,7 @@ namespace polyfem::assembler
 		});
 	}
 
-	// Compute N = int v \cdot \nabla phi_i \cdot \phi_j
+	// Compute N = int rho v \cdot \nabla phi_i \cdot \phi_j
 
 	template <typename Matrix>
 	void NavierStokesVelocity::compute_N(const NonLinearAssemblerData &data, Eigen::MatrixBase<Matrix> &N) const
@@ -107,6 +109,8 @@ namespace polyfem::assembler
 				}
 			}
 
+			const double rho_da = data.da(p) * density_(data.vals.quadrature.points.row(p), data.vals.val.row(p), data.t, data.vals.element_id);
+
 			for (long k = 0; k < jac_it.size(); ++k)
 				jac_it(k) = data.vals.jac_it[p](k);
 
@@ -126,7 +130,7 @@ namespace polyfem::assembler
 						{
 							phi_j.setZero();
 							phi_j(n) = bj.val(p);
-							N(i * size() + m, j * size() + n) += (grad_i * vel).dot(phi_j) * data.da(p);
+							N(i * size() + m, j * size() + n) += (grad_i * vel).dot(phi_j) * rho_da;
 						}
 					}
 				}
@@ -134,7 +138,7 @@ namespace polyfem::assembler
 		}
 	}
 
-	// Compute N = int phi_j \cdot \nabla v \cdot \phi_j
+	// Compute W = int rho phi_i \cdot \nabla v \cdot \phi_j
 
 	template <typename Matrix>
 	void NavierStokesVelocity::compute_W(const NonLinearAssemblerData &data, Eigen::MatrixBase<Matrix> &W) const
@@ -187,6 +191,8 @@ namespace polyfem::assembler
 				}
 			}
 
+			const double rho_da = data.da(p) * density_(data.vals.quadrature.points.row(p), data.vals.val.row(p), data.t, data.vals.element_id);
+
 			for (long k = 0; k < jac_it.size(); ++k)
 				jac_it(k) = data.vals.jac_it[p](k);
 			grad_v = (grad_v * jac_it).eval();
@@ -206,7 +212,7 @@ namespace polyfem::assembler
 						{
 							phi_j.setZero();
 							phi_j(n) = bj.val(p);
-							W(i * size() + m, j * size() + n) += (grad_v * phi_i).dot(phi_j) * data.da(p);
+							W(i * size() + m, j * size() + n) += (grad_v * phi_i).dot(phi_j) * rho_da;
 						}
 					}
 				}

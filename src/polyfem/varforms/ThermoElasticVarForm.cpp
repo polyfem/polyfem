@@ -800,27 +800,6 @@ namespace polyfem::varform
 				"temperature", temperature_space_, 1);
 
 			temperature_inertia_form_ = std::make_shared<solver::InertiaForm>(temperature_mass_, *temperature_time_integrator_);
-			if (!temperature_boundary_.boundary_nodes.empty())
-			{
-				temperature_inertia_form_->set_x_tilde_updater(
-					[this, temperature_boundary_samples](
-						const double t,
-						const Eigen::VectorXd &,
-						Eigen::VectorXd &target) {
-						Eigen::MatrixXd projected_target = target;
-						const std::vector<mesh::LocalBoundary> empty_neumann_boundary;
-						temperature_rhs_assembler_->set_bc(
-							temperature_boundary_.local_boundary,
-							temperature_boundary_.boundary_nodes,
-							temperature_boundary_samples,
-							empty_neumann_boundary,
-							projected_target,
-							Eigen::MatrixXd(),
-							t);
-						assert(projected_target.cols() == 1);
-						target = projected_target.col(0);
-					});
-			}
 			stacked_form_->add(temperature_block, temperature_inertia_form_);
 
 			update_transient_form_weights();

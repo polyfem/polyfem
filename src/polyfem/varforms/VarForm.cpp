@@ -281,7 +281,11 @@ namespace polyfem::varform
 			load_mesh(*mesh_, args);
 	}
 
-	void VarForm::set_obstacle(mesh::Obstacle &&) {}
+	void VarForm::set_obstacle(mesh::Obstacle &&obstacle)
+	{
+		if (obstacle.n_vertices() > 0 || !obstacle.planes().empty())
+			logger().warn("{} ignores the obstacles of the geometry.", name());
+	}
 
 	void VarForm::init_child_varform(
 		VarForm &child,
@@ -302,6 +306,7 @@ namespace polyfem::varform
 
 		mesh_->prepare_mesh();
 		stats.compute_mesh_stats(*mesh_);
+		timings.computing_poly_basis_time = 0; // summed over the finite element spaces
 		build_basis(*mesh_, should_use_iso_parametric(*mesh_, args), args);
 		assemble_rhs(*mesh_);
 		assemble_mass_mat(*mesh_, args);
@@ -495,10 +500,7 @@ namespace polyfem::varform
 		varform::VarFormBoundaryState &boundary)
 	{
 		if (!mesh.has_poly())
-		{
-			timings.computing_poly_basis_time = 0;
 			return;
-		}
 
 		const auto *linear_assembler = dynamic_cast<const assembler::LinearAssembler *>(&space_assembler);
 		if (poly_basis_type != "MeanValue" && poly_basis_type != "Wachspress")
@@ -633,7 +635,7 @@ namespace polyfem::varform
 		}
 
 		timer.stop();
-		timings.computing_poly_basis_time = timer.getElapsedTime();
+		timings.computing_poly_basis_time += timer.getElapsedTime();
 		logger().info(" took {}s", timings.computing_poly_basis_time);
 
 		space.n_bases += new_bases;
@@ -1230,14 +1232,18 @@ namespace polyfem::varform
 
 		const bool has_time = args.contains("time") && !args["time"].is_null();
 		double dt = 1;
+		double time = t;
 		if (has_time)
+		{
 			dt = args["time"]["dt"];
+			time = args["time"]["t0"].get<double>() + t * dt;
+		}
 
 		ensure_output_sampler();
 		const auto opts = export_options(space);
 		output_geometry_.save_vtu(
 			resolve_output_path(fmt::format("solve_{:d}.vtu", i)),
-			space, output_field_function(solution, opts), t, dt,
+			space, output_field_function(solution, opts), time, dt,
 			opts);
 	}
 

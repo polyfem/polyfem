@@ -63,6 +63,9 @@ namespace polyfem::assembler
 		const BodyForceEvaluator body_force_evaluator;
 	};
 
+	/// Convection, viscosity and body force of the velocity.
+	/// The viscous stress is viscosity * grad(v), without the transposed gradient, as in the other
+	/// fluid assemblers. This is intended: open boundaries and the traction on the solid use it too.
 	class NavierStokesFSIVelocity : public MultiSpacesNLAssembler
 	{
 	public:

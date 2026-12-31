@@ -1,8 +1,6 @@
 #include <polyfem/solver/NLProblem.hpp>
 #include <polyfem/solver/forms/NavierStokesForm.hpp>
 #include <polyfem/solver/forms/StackedForm.hpp>
-#include <polyfem/solver/forms/InertiaForm.hpp>
-#include <polyfem/time_integrator/BDF.hpp>
 
 #include <polysolve/linear/Solver.hpp>
 
@@ -101,25 +99,4 @@ TEST_CASE("residual problem value is squared residual norm", "[form][navier_stok
 		1, 1, identity_matrix(2), 2, /*is_residual=*/true);
 	const Eigen::Vector2d x(4, 2);
 	CHECK(problem.value(x) == Catch::Approx((x - target).squaredNorm()));
-}
-
-TEST_CASE("first-order inertia updates its lifted predictor", "[form][navier_stokes]")
-{
-	time_integrator::BDF integrator(
-		1, time_integrator::ImplicitTimeIntegrator::DynamicOrder::First);
-	const Eigen::Vector2d previous(1, 2);
-	integrator.init(previous, Eigen::Vector2d::Zero(), Eigen::Vector2d::Zero(), 0.25);
-
-	const StiffnessMatrix mass = identity_matrix(2);
-	solver::InertiaForm inertia(mass, integrator);
-	inertia.set_x_tilde_updater([](
-									const double t, const Eigen::VectorXd &, Eigen::VectorXd &target) {
-		target(0) = t;
-	});
-	inertia.update_quantities(3, Eigen::Vector2d::Zero());
-
-	Eigen::VectorXd residual;
-	inertia.first_derivative(Eigen::Vector2d(5, 7), residual);
-	CHECK(residual.isApprox(Eigen::Vector2d(2, 5)));
-	CHECK(integrator.acceleration_scaling() == Catch::Approx(0.25));
 }

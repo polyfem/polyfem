@@ -68,6 +68,8 @@ namespace polyfem::varform
 		pressure_space_.reset();
 		boundary_.reset();
 		pressure_boundary_.reset();
+		velocity_space_id_ = -1;
+		pressure_space_id_ = -1;
 		ass_vals_cache_.init_empty();
 		pressure_ass_vals_cache_.init_empty();
 		mass_ass_vals_cache_.init_empty(true);
@@ -87,7 +89,7 @@ namespace polyfem::varform
 
 	void OperatorSplittingVarForm::init(const std::string &formulation, const Units &units, const json &args, const std::string &out_path)
 	{
-		for (const std::string field : {"pressure_boundary", "pressure_cavity"})
+		for (const std::string field : {"pressure_boundary", "pressure_cavity", "neumann_boundary", "nodal_neumann_boundary", "normal_aligned_neumann_boundary"})
 		{
 			const json::json_pointer path("/boundary_conditions/" + field);
 			if (args.contains(path) && !args.at(path).empty())
@@ -96,6 +98,27 @@ namespace polyfem::varform
 
 		VarForm::init(formulation, units, args, out_path);
 		const bool is_time_dependent = args.contains("time") && !args["time"].is_null();
+
+		const json &materials = args.at("materials");
+		if (materials.is_array() && materials.empty())
+			log_and_throw_error("Fluid formulations require at least one material.");
+		for (const json &material : materials.is_array() ? materials : json::array({materials}))
+		{
+			const int velocity_space_id = material.at("velocity_space_id");
+			const int pressure_space_id = material.at("pressure_space_id");
+			if (velocity_space_id == pressure_space_id)
+				log_and_throw_error("Fluid velocity and pressure must use different FE space IDs.");
+			if (velocity_space_id_ < 0)
+			{
+				velocity_space_id_ = velocity_space_id;
+				pressure_space_id_ = pressure_space_id;
+			}
+			else if (velocity_space_id != velocity_space_id_ || pressure_space_id != pressure_space_id_)
+				log_and_throw_error("All fluid materials must use the same velocity and pressure FE space IDs.");
+		}
+		reject_conditions_on_space(
+			args, {"rhs", "dirichlet_boundary"}, pressure_space_id_,
+			"the pressure of a fluid has no boundary conditions, it is zero on boundaries without a condition on the velocity.");
 
 		primary_assembler_ = assembler::AssemblerUtils::make_assembler(formulation);
 		mass_assembler_ = std::make_shared<assembler::Mass>();
@@ -352,7 +375,7 @@ namespace polyfem::varform
 			space_.n_bases, mesh_->dimension(), space_.basis_list(), space_.geometry_basis_list(), mass_ass_vals_cache_, *problem, resources_,
 			args["space"]["advanced"]["bc_method"],
 			rhs_solver_params,
-			/*fe_space_id=*/-1);
+			velocity_space_id_);
 	}
 
 	void OperatorSplittingVarForm::build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args)
@@ -362,7 +385,7 @@ namespace polyfem::varform
 		assert(mass_assembler_);
 
 		Eigen::VectorXi space_disc_orders, space_disc_ordersq;
-		assign_discr_orders(args["space"], mesh, space_disc_orders, space_disc_ordersq);
+		assign_discr_orders(args["space"], velocity_space_id_, mesh, space_disc_orders, space_disc_ordersq);
 
 		if (args["space"]["use_p_ref"])
 			log_and_throw_error("/space/use_p_ref is not supported in operator splitting!");
@@ -400,6 +423,7 @@ namespace polyfem::varform
 			log_and_throw_error("p refinement not supported in operator splitting!");
 		if (!space_.poly_edge_to_data.empty())
 			log_and_throw_error("Polygonal bases are not supported in operator splitting!");
+		check_discretization(mesh);
 
 		if (space_.n_bases <= args["solver"]["advanced"]["cache_size"])
 		{
@@ -416,14 +440,11 @@ namespace polyfem::varform
 			mass_ass_vals_cache_.init_empty(true);
 		}
 
-		const auto &all_boundary = boundary_.total_local_boundary;
-		const int prev_bases = space_.n_bases;
-		const int prev_b_size = int(all_boundary.size());
 		const bool use_corner_quadrature = args["space"]["advanced"]["use_corner_quadrature"];
 		const int quadrature_order = args["space"]["advanced"]["quadrature_order"].get<int>();
 		const int mass_quadrature_order = args["space"]["advanced"]["mass_quadrature_order"].get<int>();
 		Eigen::VectorXi pressure_disc_orders, pressure_disc_ordersq;
-		assign_discr_orders(args["space"], mesh, pressure_disc_orders, pressure_disc_ordersq);
+		assign_discr_orders(args["space"], pressure_space_id_, mesh, pressure_disc_orders, pressure_disc_ordersq);
 		const std::string pressure_basis_type = args["space"]["basis_type"].get<std::string>() == "Bernstein" ? "Bernstein" : "Lagrange";
 		build_fe_space(
 			mesh,
@@ -453,37 +474,54 @@ namespace polyfem::varform
 
 		boundary_.clear_boundary_conditions();
 		problem->setup_bc(
-			mesh, assembler::BoundaryKind::Dirichlet, /*fe_space_id=*/-1,
+			mesh, assembler::BoundaryKind::Dirichlet, velocity_space_id_,
 			space_.basis_list(), boundary_.total_local_boundary,
 			boundary_.local_boundary, boundary_.boundary_nodes, mesh.dimension());
 		problem->setup_bc(
-			mesh, assembler::BoundaryKind::Neumann, /*fe_space_id=*/-1,
+			mesh, assembler::BoundaryKind::Neumann, velocity_space_id_,
 			boundary_.total_local_boundary, boundary_.local_neumann_boundary);
 
 		problem->setup_nodal_bc(
-			space_.mesh_nodes.get(), assembler::BoundaryKind::Dirichlet, /*fe_space_id=*/-1, space_.n_bases, boundary_.dirichlet_nodes);
+			space_.mesh_nodes.get(), assembler::BoundaryKind::Dirichlet, velocity_space_id_, space_.n_bases, boundary_.dirichlet_nodes);
 		problem->setup_nodal_bc(
-			space_.mesh_nodes.get(), assembler::BoundaryKind::Neumann, /*fe_space_id=*/-1, space_.n_bases, boundary_.neumann_nodes);
+			space_.mesh_nodes.get(), assembler::BoundaryKind::Neumann, velocity_space_id_, space_.n_bases, boundary_.neumann_nodes);
 
 		for (const int n_id : boundary_.dirichlet_nodes)
 		{
 			const int tag = space_.node_tag(n_id);
 			for (int d = 0; d < mesh.dimension(); ++d)
-				if (problem->is_nodal_dimension_dirichlet(n_id, tag, d, /*fe_space_id=*/-1))
+				if (problem->is_nodal_dimension_dirichlet(n_id, tag, d, velocity_space_id_))
 					boundary_.boundary_nodes.push_back(n_id * mesh.dimension() + d);
 		}
 
 		rebuild_node_positions(space_.basis_list(), boundary_.dirichlet_nodes, boundary_.dirichlet_nodes_position);
 		rebuild_node_positions(space_.basis_list(), boundary_.neumann_nodes, boundary_.neumann_nodes_position);
 
-		const bool has_neumann = !boundary_.local_neumann_boundary.empty() || int(boundary_.local_boundary.size()) < prev_b_size;
-		use_avg_pressure = !has_neumann;
-
-		for (int i = prev_bases; i < space_.n_bases; ++i)
-			for (int d = 0; d < mesh.dimension(); ++d)
-				boundary_.boundary_nodes.push_back(i * mesh.dimension() + d);
-
 		boundary_.normalize_boundary_nodes();
+
+		std::vector<int> n_fixed(space_.n_bases, 0);
+		for (const int dof : boundary_.boundary_nodes)
+			++n_fixed[dof / mesh.dimension()];
+		for (const int n : n_fixed)
+			if (n > 0 && n < mesh.dimension())
+				log_and_throw_error("Operator splitting requires Dirichlet conditions on all components of the velocity.");
+
+		// The boundary is open where the velocity is free, there the pressure is zero
+		for (const mesh::LocalBoundary &lb : boundary_.total_local_boundary)
+		{
+			const auto &velocity_bs = space_.basis_list()[lb.element_id()];
+			const auto &pressure_bs = pressure_space_.basis_list()[lb.element_id()];
+			for (int i = 0; i < lb.size(); ++i)
+			{
+				const Eigen::VectorXi nodes = velocity_bs.local_nodes_for_primitive(lb.global_primitive_id(i), mesh);
+				if (std::all_of(nodes.begin(), nodes.end(), [&](const int n) { return n_fixed[velocity_bs.bases[n].global()[0].index] > 0; }))
+					continue;
+				for (const int n : pressure_bs.local_nodes_for_primitive(lb.global_primitive_id(i), mesh))
+					pressure_boundary_.boundary_nodes.push_back(pressure_bs.bases[n].global()[0].index);
+			}
+		}
+		pressure_boundary_.normalize_boundary_nodes();
+		use_avg_pressure = pressure_boundary_.boundary_nodes.empty();
 
 		if (space_.n_bases <= args["solver"]["advanced"]["cache_size"])
 			pressure_ass_vals_cache_.init(mesh.is_volume(), pressure_space_.basis_list(), space_.geometry_basis_list());
@@ -493,6 +531,44 @@ namespace polyfem::varform
 		build_rhs_assembler();
 
 		logger().info("n pressure bases: {}", pressure_space_.n_bases);
+	}
+
+	void OperatorSplittingVarForm::check_discretization(const mesh::Mesh &mesh) const
+	{
+		if (args["space"]["basis_type"] != "Lagrange")
+			log_and_throw_error("Operator splitting supports only space.basis_type Lagrange.");
+		if (args["space"]["advanced"]["use_particle_advection"] && space_.disc_orders.maxCoeff() > 1)
+			log_and_throw_error("space.advanced.use_particle_advection supports only discr_order 1 for the velocity.");
+
+		const int n_vertices = space_.geometry_basis_list().front().bases.size();
+		for (int e = 0; e < mesh.n_elements(); ++e)
+		{
+			if (!mesh.is_simplex(e) && !mesh.is_cube(e))
+				log_and_throw_error("Operator splitting supports only triangles, quads, tets, and hexes.");
+			if (int(space_.geometry_basis_list()[e].bases.size()) != mesh.n_cell_vertices(e))
+				log_and_throw_error("Operator splitting supports only linear geometry, use a linear mesh and disable space.advanced.isoparametric.");
+			if (mesh.n_cell_vertices(e) != n_vertices)
+				log_and_throw_error("Operator splitting supports only meshes with one type of element.");
+			for (const basis::Basis &b : space_.basis_list()[e].bases)
+				if (b.global().size() != 1)
+					log_and_throw_error("Operator splitting does not support meshes with hanging nodes.");
+		}
+	}
+
+	double OperatorSplittingVarForm::constant_density() const
+	{
+		const auto &density = mass_assembler_->density();
+		double value = 0;
+		for (int e = 0; e < mesh_->n_elements(); ++e)
+		{
+			const RowVectorNd point = mesh_->is_volume() ? mesh_->cell_barycenter(e) : mesh_->face_barycenter(e);
+			const double rho = density(point, point, t0, e);
+			if (e == 0)
+				value = rho;
+			else if (std::abs(rho - value) > 1e-10 * std::abs(value))
+				log_and_throw_error("Operator splitting requires a constant density.");
+		}
+		return value;
 	}
 
 	void OperatorSplittingVarForm::assemble_rhs(const mesh::Mesh &mesh)
@@ -555,8 +631,12 @@ namespace polyfem::varform
 		}
 		if (sol.cols() > 1)
 			sol.conservativeResize(Eigen::NoChange, 1);
-		sol.conservativeResize(stacked_ndof(), sol.cols());
-		sol.bottomRows(pressure_block_size()).setZero();
+		// The solution of a checkpoint has the pressure
+		if (sol.rows() != stacked_ndof())
+		{
+			sol.conservativeResize(stacked_ndof(), sol.cols());
+			sol.bottomRows(pressure_block_size()).setZero();
+		}
 	}
 
 	void OperatorSplittingVarForm::split_solution(const Eigen::MatrixXd &stacked, Eigen::MatrixXd &primary, Eigen::MatrixXd &pressure) const
@@ -751,8 +831,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Operator splitting does not support initial-condition overrides");
-		assert(!post_step && "Operator splitting does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Operator splitting does not support initial-condition overrides and post-step callbacks.");
 
 		stats.spectrum.setZero();
 
@@ -790,32 +870,29 @@ namespace polyfem::varform
 		}
 
 		std::vector<int> bnd_nodes;
-		bnd_nodes.reserve(boundary_.boundary_nodes.size() / std::max(1, mesh_->dimension()));
-		for (auto it = boundary_.boundary_nodes.begin(); it != boundary_.boundary_nodes.end(); ++it)
-		{
-			if (!(*it % mesh_->dimension()))
-				continue;
-			bnd_nodes.push_back(*it / mesh_->dimension());
-		}
+		bnd_nodes.reserve(boundary_.boundary_nodes.size() / mesh_->dimension());
+		for (const int dof : boundary_.boundary_nodes)
+			if (dof % mesh_->dimension() == 0)
+				bnd_nodes.push_back(dof / mesh_->dimension());
 
 		const int n_el = int(space_.basis_list().size());
 		const int shape = gbases[0].bases.size();
 
-		auto fluid_assembler = std::dynamic_pointer_cast<assembler::OperatorSplitting>(primary_assembler_);
-		if (!fluid_assembler)
-			log_and_throw_error("Invalid assembler {}!", primary_assembler_ ? primary_assembler_->name() : name());
-		const double viscosity = fluid_assembler->viscosity()(0, 0, 0, 0, 0);
-		assert(viscosity >= 0);
+		const double rho = constant_density();
 
 		logger().info("Matrices assembly...");
 		StiffnessMatrix stiffness_viscosity, mixed_stiffness, velocity_mass, pressure_stiffness;
 
-		assembler::Laplacian lapl_assembler;
-		lapl_assembler.set_size(1);
-		lapl_assembler.assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, ass_vals_cache_, 0, stiffness_viscosity);
+		// The components of the velocity are decoupled in the diffusion
+		primary_assembler_->set_size(1);
+		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, ass_vals_cache_, 0, stiffness_viscosity);
+		primary_assembler_->set_size(mesh_->dimension());
+		const bool has_viscosity = stiffness_viscosity.norm() > 0;
 		mass_assembler_->set_size(1);
 		mass_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), gbases, mass_ass_vals_cache_, 0, mass_, true);
 
+		assembler::Laplacian lapl_assembler;
+		lapl_assembler.set_size(1);
 		lapl_assembler.assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), gbases, pressure_ass_vals_cache_, 0, pressure_stiffness);
 
 		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), gbases,
@@ -826,8 +903,8 @@ namespace polyfem::varform
 		logger().info("Matrices assembly ends!");
 
 		solver::OperatorSplittingSolver solver(
-			*mesh_, shape, n_el, boundary_.local_boundary, boundary_.boundary_nodes, pressure_boundary_.boundary_nodes, bnd_nodes, mass_,
-			stiffness_viscosity, pressure_stiffness, velocity_mass, dt, viscosity, args["solver"]["linear"]);
+			*mesh_, shape, n_el, boundary_.total_local_boundary, boundary_.boundary_nodes, pressure_boundary_.boundary_nodes, bnd_nodes, mass_,
+			stiffness_viscosity, pressure_stiffness, velocity_mass, dt, args["solver"]["linear"]);
 
 		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), discr_order);
 		for (int t = 1; t <= time_steps; ++t)
@@ -842,22 +919,23 @@ namespace polyfem::varform
 				solver.advection(*mesh_, gbases, space_.basis_list(), velocity, dt, local_pts);
 			logger().info("Advection finished!");
 
+			// Before the boundary values, whose divergence is what the pressure of the force has to correct
+			solver.external_force(*mesh_, *primary_assembler_, gbases, space_.basis_list(), dt, velocity, local_pts, *problem, time, velocity_space_id_);
+
 			rhs_assembler_->set_bc(
 				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, velocity, Eigen::MatrixXd(), time);
 
 			logger().info("Solving diffusion...");
-			if (viscosity > 0)
+			if (has_viscosity)
 				solver.solve_diffusion_1st(mass_, bnd_nodes, velocity);
 			logger().info("Diffusion solved!");
-
-			solver.external_force(*mesh_, *primary_assembler_, gbases, space_.basis_list(), dt, velocity, local_pts, problem, time);
 
 			logger().info("Pressure projection...");
 			solver.solve_pressure(mixed_stiffness, pressure_boundary_.boundary_nodes, velocity, pressure);
 			solver.projection(space_.n_bases, gbases, space_.basis_list(), pressure_space_.basis_list(), local_pts, pressure, velocity);
 			logger().info("Pressure projection finished!");
 
-			pressure = pressure / dt;
+			pressure *= rho / dt;
 
 			rhs_assembler_->set_bc(
 				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, velocity, Eigen::MatrixXd(), time);

@@ -14,7 +14,8 @@ namespace polyfem::solver
 					   const assembler::RhsAssembler &rhs_assembler,
 					   const assembler::Density &density,
 					   const bool is_formulation_mixed,
-					   const bool is_time_dependent)
+					   const bool is_time_dependent,
+					   const bool reassemble_rhs)
 		: ndof_(ndof),
 		  n_pressure_bases_(n_pressure_bases),
 		  boundary_nodes_(boundary_nodes),
@@ -24,7 +25,8 @@ namespace polyfem::solver
 		  rhs_(rhs),
 		  rhs_assembler_(rhs_assembler),
 		  density_(density),
-		  is_formulation_mixed_(is_formulation_mixed)
+		  is_formulation_mixed_(is_formulation_mixed),
+		  reassemble_rhs_(reassemble_rhs)
 	{
 		t_ = 0;
 		if (!is_time_dependent)
@@ -60,10 +62,13 @@ namespace polyfem::solver
 
 	void BodyForm::update_current_rhs(const Eigen::VectorXd &x)
 	{
-		rhs_assembler_.compute_energy_grad(
-			local_boundary_, boundary_nodes_, density_,
-			n_boundary_samples_, local_neumann_boundary_,
-			rhs_, t_, current_rhs_);
+		if (reassemble_rhs_)
+			rhs_assembler_.compute_energy_grad(
+				local_boundary_, boundary_nodes_, density_,
+				n_boundary_samples_, local_neumann_boundary_,
+				rhs_, t_, current_rhs_);
+		else
+			current_rhs_ = rhs_;
 
 		if (is_formulation_mixed_ && current_rhs_.size() < ndof_)
 		{
@@ -78,7 +83,7 @@ namespace polyfem::solver
 			n_boundary_samples_, local_neumann_boundary_,
 			current_rhs_, x, t_);
 
-		if (rhs_assembler_.problem().is_constant_in_time() && rhs_assembler_.is_rhs_time_dependent(density_))
+		if (reassemble_rhs_ && rhs_assembler_.problem().is_constant_in_time() && rhs_assembler_.is_rhs_time_dependent(density_))
 		{
 			// The gradient's supplied static RHS may have been assembled at a
 			// different time. Match the energy's density/load evaluation at t_.

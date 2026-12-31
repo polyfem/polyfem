@@ -54,7 +54,9 @@ namespace polyfem::varform
 		ass_vals_cache_.init_empty();
 		mass_ass_vals_cache_.init_empty(true);
 		pure_mass_ass_vals_cache_.init_empty(true);
+		auxiliary_mass_ass_vals_cache_.init_empty(true);
 		rhs_assembler_ = nullptr;
+		auxiliary_rhs_assembler_ = nullptr;
 		mass_.resize(0, 0);
 		pure_mass_.resize(0, 0);
 		avg_mass_ = 0;
@@ -94,6 +96,12 @@ namespace polyfem::varform
 		auxiliary_space_id_ = first_material.at("auxiliary_space_id").get<int>();
 		if (solution_space_id_ == auxiliary_space_id_)
 			log_and_throw_error("Bilaplacian solution and auxiliary fields must use different FE space IDs.");
+		reject_conditions_on_space(
+			args, {"rhs", "dirichlet_boundary", "nodal_neumann_boundary"}, auxiliary_space_id_,
+			"only the solution can be prescribed or loaded, not its Laplacian in the auxiliary space.");
+		reject_conditions_on_space(
+			args, {"neumann_boundary"}, solution_space_id_,
+			"the normal derivative of the solution is the load of the auxiliary space, use its ID or leave fe_space out.");
 
 		if (discr_orders.is_array())
 		{
@@ -321,8 +329,8 @@ namespace polyfem::varform
 	}
 
 	std::shared_ptr<assembler::RhsAssembler> BilaplacianVarForm::build_rhs_assembler(
-		const int n_bases,
-		const std::vector<basis::ElementBases> &bases,
+		const FESpace &space,
+		const VarFormBoundaryState &boundary,
 		const assembler::AssemblyValsCache &ass_vals_cache,
 		const int fe_space_id)
 	{
@@ -332,13 +340,24 @@ namespace polyfem::varform
 		rhs_solver_params["Pardiso"]["mtype"] = -2;
 
 		return std::make_shared<assembler::RhsAssembler>(
-			*primary_assembler_, *mesh_, space_.mesh_nodes.get(), nullptr, // the nodes are those of the primary space
-			boundary_.dirichlet_nodes, boundary_.neumann_nodes,
-			boundary_.dirichlet_nodes_position, boundary_.neumann_nodes_position,
-			n_bases, 1, bases, space_.geometry_basis_list(), ass_vals_cache, *problem, resources_,
+			*primary_assembler_, *mesh_, space.mesh_nodes.get(), nullptr,
+			boundary.dirichlet_nodes, boundary.neumann_nodes,
+			boundary.dirichlet_nodes_position, boundary.neumann_nodes_position,
+			space.n_bases, 1, space.basis_list(), space_.geometry_basis_list(), ass_vals_cache, *problem, resources_,
 			args["space"]["advanced"]["bc_method"],
 			rhs_solver_params,
 			fe_space_id);
+	}
+
+	Eigen::MatrixXd BilaplacianVarForm::assemble_neumann(const double t) const
+	{
+		const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
+		const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
+		Eigen::MatrixXd load = Eigen::MatrixXd::Zero(pressure_space_.n_bases, 1);
+		auxiliary_rhs_assembler_->set_bc(
+			std::vector<mesh::LocalBoundary>(), std::vector<int>(), boundary_samples,
+			pressure_boundary_.local_neumann_boundary, load, Eigen::MatrixXd(), t);
+		return load;
 	}
 
 	void BilaplacianVarForm::build_basis(mesh::Mesh &mesh, const bool iso_parametric, const json &args)
@@ -405,7 +424,6 @@ namespace polyfem::varform
 		if (!space_.poly_edge_to_data.empty())
 			log_and_throw_error("Polygonal bases are not supported in mixed formulations!");
 
-		const int prev_bases = space_.n_bases;
 		const bool use_corner_quadrature = args["space"]["advanced"]["use_corner_quadrature"];
 		const int quadrature_order = args["space"]["advanced"]["quadrature_order"].get<int>();
 		const int mass_quadrature_order = args["space"]["advanced"]["mass_quadrature_order"].get<int>();
@@ -445,8 +463,8 @@ namespace polyfem::varform
 			space_.basis_list(), boundary_.total_local_boundary,
 			boundary_.local_boundary, boundary_.boundary_nodes, 1);
 		problem->setup_bc(
-			mesh, assembler::BoundaryKind::Neumann, solution_space_id_,
-			boundary_.total_local_boundary, boundary_.local_neumann_boundary);
+			mesh, assembler::BoundaryKind::Neumann, auxiliary_space_id_,
+			boundary_.total_local_boundary, pressure_boundary_.local_neumann_boundary);
 
 		problem->setup_nodal_bc(
 			space_.mesh_nodes.get(), assembler::BoundaryKind::Dirichlet, solution_space_id_, space_.n_bases, boundary_.dirichlet_nodes);
@@ -463,15 +481,18 @@ namespace polyfem::varform
 		rebuild_node_positions(space_.basis_list(), boundary_.dirichlet_nodes, boundary_.dirichlet_nodes_position);
 		rebuild_node_positions(space_.basis_list(), boundary_.neumann_nodes, boundary_.neumann_nodes_position);
 
-		for (int i = prev_bases; i < space_.n_bases; ++i)
-			boundary_.boundary_nodes.push_back(i);
-
 		boundary_.normalize_boundary_nodes();
 
 		if (space_.n_bases <= args["solver"]["advanced"]["cache_size"])
+		{
 			pressure_ass_vals_cache_.init(mesh.is_volume(), pressure_space_.basis_list(), space_.geometry_basis_list());
+			auxiliary_mass_ass_vals_cache_.init(mesh.is_volume(), pressure_space_.basis_list(), space_.geometry_basis_list(), true);
+		}
 		else
+		{
 			pressure_ass_vals_cache_.init_empty();
+			auxiliary_mass_ass_vals_cache_.init_empty(true);
+		}
 
 		build_rhs_assembler();
 
@@ -509,20 +530,7 @@ namespace polyfem::varform
 
 		const int prev_size = rhs_.rows();
 		rhs_.conservativeResize(prev_size + pressure_space_.n_bases, rhs_.cols());
-		if (boundary_.local_neumann_boundary.empty())
-		{
-			rhs_.bottomRows(pressure_space_.n_bases).setZero();
-		}
-		else
-		{
-			Eigen::MatrixXd tmp = Eigen::MatrixXd::Zero(pressure_space_.n_bases, 1);
-			auto tmp_rhs_assembler = build_rhs_assembler(pressure_space_.n_bases, pressure_space_.basis_list(), pressure_ass_vals_cache_, auxiliary_space_id_);
-			const int gdiscr_order = mesh_->orders().size() <= 0 ? 1 : mesh_->orders().maxCoeff();
-			const QuadratureOrders boundary_samples = n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order);
-			tmp_rhs_assembler->set_bc(
-				std::vector<mesh::LocalBoundary>(), std::vector<int>(), boundary_samples, boundary_.local_neumann_boundary, tmp);
-			rhs_.bottomRows(pressure_space_.n_bases) = tmp;
-		}
+		rhs_.bottomRows(pressure_space_.n_bases) = assemble_neumann(/*t=*/1);
 	}
 
 	void BilaplacianVarForm::assemble_mass_mat(const mesh::Mesh &mesh, const json &args)
@@ -577,8 +585,12 @@ namespace polyfem::varform
 		}
 		if (sol.cols() > 1)
 			sol.conservativeResize(Eigen::NoChange, 1);
-		sol.conservativeResize(stacked_ndof(), sol.cols());
-		sol.bottomRows(pressure_space_.n_bases).setZero();
+		// The solution of a checkpoint has the auxiliary block
+		if (sol.rows() != stacked_ndof())
+		{
+			sol.conservativeResize(stacked_ndof(), sol.cols());
+			sol.bottomRows(pressure_space_.n_bases).setZero();
+		}
 	}
 
 	void BilaplacianVarForm::split_solution(const Eigen::MatrixXd &stacked, Eigen::MatrixXd &primary, Eigen::MatrixXd &pressure) const
@@ -606,7 +618,8 @@ namespace polyfem::varform
 		StiffnessMatrix main_stiffness, mixed_stiffness, aux_stiffness;
 		primary_assembler_->assemble(mesh_->is_volume(), space_.n_bases, space_.basis_list(), space_.geometry_basis_list(), ass_vals_cache_, 0, main_stiffness);
 		mixed_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, space_.n_bases, pressure_space_.basis_list(), space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, ass_vals_cache_, 0, mixed_stiffness);
-		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), pressure_ass_vals_cache_, 0, aux_stiffness);
+		// A mass matrix. With the quadrature of the gradients it is singular on linear and quadratic simplices.
+		pressure_assembler_->assemble(mesh_->is_volume(), pressure_space_.n_bases, pressure_space_.basis_list(), space_.geometry_basis_list(), auxiliary_mass_ass_vals_cache_, 0, aux_stiffness, /*is_mass=*/true);
 
 		assembler::AssemblerUtils::merge_mixed_matrices(
 			space_.n_bases, pressure_space_.n_bases, 1, /*add_average=*/false,
@@ -642,6 +655,7 @@ namespace polyfem::varform
 			/*use_avg_pressure=*/false);
 		sol = x;
 		solver->get_info(stats.solver_info);
+		check_linear_solution(A, x, b, solver->name());
 	}
 
 	void BilaplacianVarForm::solve_static_linear(Eigen::MatrixXd &sol)
@@ -654,7 +668,7 @@ namespace polyfem::varform
 		Eigen::MatrixXd rhs = rhs_;
 		rhs_assembler_->set_bc(
 			boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples,
-			(primary_assembler_->name() != "Bilaplacian") ? boundary_.local_neumann_boundary : std::vector<mesh::LocalBoundary>(), rhs);
+			boundary_.local_neumann_boundary, rhs);
 		StiffnessMatrix A;
 		build_stiffness_mat(A);
 		Eigen::VectorXd b = rhs;
@@ -696,7 +710,7 @@ namespace polyfem::varform
 				boundary_.local_boundary, boundary_.boundary_nodes, mass_assembler_->density(), boundary_samples, boundary_.local_neumann_boundary, rhs_, time,
 				current_rhs);
 			rhs_assembler_->set_bc(
-				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, current_rhs, value, time);
+				boundary_.local_boundary, boundary_.boundary_nodes, boundary_samples, boundary_.local_neumann_boundary, current_rhs, Eigen::MatrixXd(), time);
 
 			if (current_rhs.rows() != stacked_ndof())
 			{
@@ -705,11 +719,13 @@ namespace polyfem::varform
 				if (stacked_ndof() > old_rows)
 					current_rhs.bottomRows(stacked_ndof() - old_rows).setZero();
 			}
-			current_rhs.bottomRows(pressure_space_.n_bases).setZero();
+			current_rhs.bottomRows(pressure_space_.n_bases) = assemble_neumann(time);
 
-			StiffnessMatrix A = expanded_mass / bdf->beta_dt() + stiffness;
+			// The first equation is int(grad w . grad phi) = -int(f phi), the negative of the bilaplacian,
+			// so the time derivative has a negative sign too.
+			StiffnessMatrix A = stiffness - expanded_mass / bdf->beta_dt();
 			Eigen::VectorXd b = Eigen::VectorXd::Zero(stacked_ndof());
-			b.head(space_.n_bases) = (mass_ * bdf->weighted_sum_x_prevs()) / bdf->beta_dt();
+			b.head(space_.n_bases) = -(mass_ * bdf->weighted_sum_x_prevs()) / bdf->beta_dt();
 			for (int i : boundary_.boundary_nodes)
 				b[i] = 0;
 			b += current_rhs;
@@ -730,8 +746,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Bilaplacian does not support initial-condition overrides");
-		assert(!post_step && "Bilaplacian does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Bilaplacian does not support initial-condition overrides and post-step callbacks.");
 
 		stats.spectrum.setZero();
 		igl::Timer timer;

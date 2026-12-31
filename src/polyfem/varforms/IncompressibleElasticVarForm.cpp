@@ -298,8 +298,12 @@ namespace polyfem::varform
 			initial_solution(sol);
 		if (sol.cols() > 1)
 			sol.conservativeResize(Eigen::NoChange, 1);
-		sol.conservativeResize(stacked_ndof(), sol.cols());
-		sol.bottomRows(pressure_space_.n_bases).setZero();
+		// The solution of a checkpoint has the pressure
+		if (sol.rows() != stacked_ndof())
+		{
+			sol.conservativeResize(stacked_ndof(), sol.cols());
+			sol.bottomRows(pressure_space_.n_bases).setZero();
+		}
 	}
 
 	void IncompressibleElasticVarForm::split_solution(const Eigen::MatrixXd &stacked, Eigen::MatrixXd &primary, Eigen::MatrixXd &pressure) const

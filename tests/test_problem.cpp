@@ -925,6 +925,52 @@ namespace
 	}
 } // namespace
 
+TEST_CASE("loads and boundary values are converted to the units of the simulation", "[problem][units]")
+{
+	Units units;
+	units.init({{"length", "mm"}, {"mass", "g"}, {"time", "ms"}, {"temperature", "K"}, {"characteristic_length", 1}});
+	// 1 m = 1e3 mm, 1 m/s = 1 mm/ms, 1 m/s^2 = 1e-3 mm/ms^2, 1 Pa = 1e-6 g/(mm ms^2), 1 N = 1 g mm/ms^2
+
+	const auto mesh = tagged_triangle_mesh();
+	Eigen::MatrixXi side(1, 1), next_side(1, 1);
+	side << 0;
+	next_side << 1;
+	const Eigen::MatrixXd pts = Eigen::MatrixXd::Constant(1, 2, 0.5);
+	Eigen::MatrixXd normals(1, 2), values;
+	normals << 0, 1;
+
+	for (const std::string formulation : {"LinearElasticity", "NavierStokes"})
+	{
+		CAPTURE(formulation);
+		const bool fluid = formulation == "NavierStokes";
+		const auto assembler = AssemblerUtils::make_assembler(formulation);
+		const auto problem = [&](const std::string &key, const json &value) {
+			GenericTensorProblem res("tensor");
+			res.set_parameters({{key, value}}, test_resources());
+			res.set_units(*assembler, units);
+			return res;
+		};
+
+		problem("rhs", {with_unit(9.81, "m/s^2"), 0}).rhs(*assembler, pts, 0, values);
+		CHECK(values(0) == Catch::Approx(9.81e-3));
+		problem("rhs", json::array({json{{"id", mesh->get_body_id(0)}, {"value", {with_unit(9.81, "m/s^2"), 0}}},
+									json{{"id", 77}, {"value", {0, 0}}}}))
+			.rhs(*assembler, *mesh, 0, pts, 0, values);
+		CHECK(values(0) == Catch::Approx(9.81e-3));
+
+		problem("dirichlet_boundary", json::array({bc(1, {with_unit(2, fluid ? "m/s" : "m"), 0})})).dirichlet_bc(*mesh, side, Eigen::MatrixXd(), pts, 0, values);
+		CHECK(values(0) == Catch::Approx(fluid ? 2 : 2e3));
+		problem("neumann_boundary", json::array({bc(1, {with_unit(3, "Pa"), 0})})).neumann_bc(*mesh, side, Eigen::MatrixXd(), pts, normals, 0, values);
+		CHECK(values(0) == Catch::Approx(3e-6));
+		problem("nodal_neumann_boundary", json::array({bc(1, {with_unit(4, "N"), 0})})).neumann_nodal_value(*mesh, 0, 1, pts, normals, 0, values);
+		CHECK(values(0) == Catch::Approx(4));
+		problem("normal_aligned_neumann_boundary", json::array({json{{"id", 2}, {"value", with_unit(5, "Pa")}}})).neumann_bc(*mesh, next_side, Eigen::MatrixXd(), pts, normals, 0, values);
+		CHECK(values(1) == Catch::Approx(5e-6));
+		problem("pressure_boundary", json::array({json{{"id", 1}, {"value", with_unit(6, "Pa")}}})).pressure_bc(*mesh, side, Eigen::MatrixXd(), pts, normals, 0, values);
+		CHECK(values(0) == Catch::Approx(6e-6));
+	}
+}
+
 TEST_CASE("temperatures are converted to the units of the simulation", "[problem][units]")
 {
 	Units units;

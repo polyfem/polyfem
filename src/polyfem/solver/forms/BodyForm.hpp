@@ -22,6 +22,7 @@ namespace polyfem::solver
 		/// @brief Construct a new Body Form object
 		/// @param state Reference to the simulation state
 		/// @param rhs_assembler Reference to the right hand side assembler
+		/// @param reassemble_rhs Assemble the body force again if it depends on time; if false, rhs is always used as it is
 		BodyForm(const int ndof,
 				 const int n_pressure_bases,
 				 const std::vector<int> &boundary_nodes,
@@ -32,7 +33,8 @@ namespace polyfem::solver
 				 const assembler::RhsAssembler &rhs_assembler,
 				 const assembler::Density &density,
 				 const bool is_formulation_mixed,
-				 const bool is_time_dependent);
+				 const bool is_time_dependent,
+				 const bool reassemble_rhs = true);
 
 		std::string name() const override { return "body"; }
 
@@ -87,6 +89,7 @@ namespace polyfem::solver
 		const assembler::Density &density_;
 
 		bool is_formulation_mixed_; ///< True if the formulation is mixed
+		const bool reassemble_rhs_; ///< False if rhs_ is always used as it is
 
 		Eigen::MatrixXd current_rhs_; ///< Cached RHS for the current time
 		Eigen::MatrixXd energy_rhs_;  ///< Loads for the energy at t_, including lagged boundary normals

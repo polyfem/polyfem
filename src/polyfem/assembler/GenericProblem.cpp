@@ -284,7 +284,7 @@ namespace polyfem
 				for (int i = 0; i < 3; ++i)
 				{
 					for (auto &[fe_space_id, rhs] : rhs_)
-						rhs[i].set_unit_type(units.force());
+						rhs[i].set_unit_type(units.acceleration());
 					exact_[i].set_unit_type(units.velocity());
 				}
 				for (int i = 0; i < 3; ++i)

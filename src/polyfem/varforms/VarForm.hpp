@@ -73,7 +73,7 @@ namespace polyfem
 
 			/// @brief Reset the internal state of the variational formulation, e.g. when loading a new mesh
 			/// @param args json input arguments, used to determine which data to reset
-			void set_args(const json &args)
+			virtual void set_args(const json &args)
 			{
 				flush_output();
 				this->args = args;

@@ -76,8 +76,10 @@ it does not depend on the removed legacy `State` or its remeshing subsystem.
 ## Boundary conditions
 
 `Problem::setup_bc` selects boundary primitives by kind and FE-space ID. Its
-DOF overload collects Dirichlet constraints, including scalar constraints on a
-pressure FE space. Its grouped overload returns selected primitives by boundary
+DOF overload collects Dirichlet constraints of one FE space. The fluid and
+bilaplacian forms use it only for the velocity and for the solution; conditions
+that name their pressure or auxiliary space are rejected during initialization.
+Its grouped overload returns selected primitives by boundary
 tag; cavity selection uses this interface instead of a separate setup function.
 
 `NormalAlignedNeumann` selects follower loads from `pressure_boundary`;

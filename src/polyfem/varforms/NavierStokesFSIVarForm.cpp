@@ -111,7 +111,9 @@ namespace polyfem::varform
 					result.push_back(entry);
 					continue;
 				}
-				if (entry.contains("fe_space") && entry["fe_space"].get<int>() != fe_space_id)
+				// a negative ID stands for all spaces
+				const int id = entry.value("fe_space", -1);
+				if (id >= 0 && id != fe_space_id)
 					continue;
 				json filtered = entry;
 				filtered.erase("fe_space");
@@ -361,7 +363,7 @@ namespace polyfem::varform
 		solid_args_ = json();
 		solid_varform_ = nullptr;
 		interface_2d_.clear();
-		interface_3d_.clear();
+		solid_obstacle_ = mesh::Obstacle();
 		mesh_displacement_space_.reset();
 		mesh_displacement_boundary_.reset();
 		mesh_displacement_problem_ = nullptr;
@@ -549,10 +551,31 @@ namespace polyfem::varform
 		log_and_throw_error("Missing time integrator for FE space {}.", fe_space_id);
 	}
 
+	void NavierStokesFSIVarForm::set_args(const json &args)
+	{
+		FluidVarForm::set_args(args);
+		if (has_solid_)
+		{
+			solid_args_ = solid_varform_args();
+			solid_varform_->set_args(solid_args_);
+		}
+	}
+
+	void NavierStokesFSIVarForm::set_obstacle(mesh::Obstacle &&obstacle)
+	{
+		if (has_solid_)
+			solid_obstacle_ = std::move(obstacle);
+		else
+			FluidVarForm::set_obstacle(std::move(obstacle));
+	}
+
 	void NavierStokesFSIVarForm::load_mesh(const mesh::Mesh &mesh, const json &args)
 	{
 		if (has_solid_)
 		{
+			if (mesh.is_volume())
+				log_and_throw_error("Two-mesh NavierStokesFSI supports only 2D meshes.");
+
 			std::unique_ptr<mesh::Mesh> fluid_mesh, solid_mesh;
 			if (checkpoint_reader_)
 			{
@@ -582,25 +605,15 @@ namespace polyfem::varform
 					"Unable to find configured fluid/solid geometry IDs {}/{}.",
 					fluid_geometry_id_, solid_geometry_id_);
 
-			if (fluid_mesh->dimension() == 2)
-			{
-				interface_2d_ = mesh::compute_mesh_interface(
-					dynamic_cast<const mesh::Mesh2D &>(*fluid_mesh),
-					dynamic_cast<const mesh::Mesh2D &>(*solid_mesh));
-				if (interface_2d_.empty())
-					log_and_throw_error("Configured 2D fluid and solid geometries do not share an interface.");
-			}
-			else
-			{
-				interface_3d_ = mesh::compute_mesh_interface(
-					dynamic_cast<const mesh::Mesh3D &>(*fluid_mesh),
-					dynamic_cast<const mesh::Mesh3D &>(*solid_mesh));
-				if (interface_3d_.empty())
-					log_and_throw_error("Configured 3D fluid and solid geometries do not share an interface.");
-			}
+			interface_2d_ = mesh::compute_mesh_interface(
+				dynamic_cast<const mesh::Mesh2D &>(*fluid_mesh),
+				dynamic_cast<const mesh::Mesh2D &>(*solid_mesh));
+			if (interface_2d_.empty())
+				log_and_throw_error("Configured 2D fluid and solid geometries do not share an interface.");
 
 			mesh_ = std::move(fluid_mesh);
-			solid_varform_->set_mesh(std::move(solid_mesh));
+			solid_varform_->set_geometry({std::move(solid_mesh), std::move(solid_obstacle_)});
+			solid_obstacle_ = mesh::Obstacle();
 		}
 
 		FluidVarForm::load_mesh(*mesh_, args);
@@ -625,9 +638,10 @@ namespace polyfem::varform
 	{
 		FluidVarForm::build_basis(mesh, iso_parametric, args);
 		// The interface traction multiplier can exchange a constant normal
-		// traction with the fluid pressure. Keep an explicit physical-domain
-		// pressure reference in the coupled problem even when an outer boundary
-		// is marked Neumann.
+		// traction with the fluid pressure. To stabilize the pressure, its mean
+		// over the fluid is always zero in the coupled problem, also when an open
+		// boundary already determines the level. There the reported pressure is
+		// the one relative to its mean, not relative to the outside.
 		if (has_solid_)
 			use_avg_pressure = true;
 		Eigen::VectorXi orders, ordersq;
@@ -672,9 +686,7 @@ namespace polyfem::varform
 
 	void NavierStokesFSIVarForm::build_interface_operators()
 	{
-		assert(has_solid_ && solid_varform_ && mesh_);
-		if (mesh_->dimension() != 2)
-			log_and_throw_error("Two-mesh FSI interface coupling currently supports 2D meshes.");
+		assert(has_solid_ && solid_varform_ && mesh_ && mesh_->dimension() == 2);
 		const io::OutputSpace solid_output = solid_varform_->output_space();
 		assert(solid_output.mesh);
 		const auto &fluid_mesh = dynamic_cast<const mesh::Mesh2D &>(*mesh_);
@@ -884,13 +896,6 @@ namespace polyfem::varform
 		const int gorder = mesh_->orders().size() == 0 ? 1 : mesh_->orders().maxCoeff();
 		const QuadratureOrders velocity_samples = n_boundary_samples(
 			space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gorder);
-		ale_form_->set_velocity_tilde_updater(
-			[this, velocity_samples](const double time, const Eigen::VectorXd &, Eigen::VectorXd &target) {
-				Eigen::MatrixXd projected = target;
-				const std::vector<mesh::LocalBoundary> empty_neumann;
-				rhs_assembler_->set_bc(boundary_.local_boundary, boundary_.boundary_nodes, velocity_samples, empty_neumann, projected, Eigen::MatrixXd(), time);
-				target = projected.col(0);
-			});
 
 		auxiliary_form_ = std::make_shared<solver::StackedForm>();
 		const auto velocity_block = auxiliary_form_->add_block(primary_ndof());
@@ -917,7 +922,7 @@ namespace polyfem::varform
 		fluid_neumann_form_ = std::make_shared<solver::BodyForm>(
 			primary_ndof(), 0, boundary_.boundary_nodes, boundary_.local_boundary,
 			boundary_.local_neumann_boundary, velocity_samples, fluid_zero_rhs_, *rhs_assembler_,
-			mass_assembler_->density(), false, true);
+			mass_assembler_->density(), false, true, /*reassemble_rhs=*/false);
 		// The normals follow the displacement of the mesh, not the velocity.
 		fluid_neumann_form_->set_boundary_displacement(mesh_displacement);
 		fluid_neumann_form_->update_quantities(t, velocity);
@@ -1061,8 +1066,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Navier-Stokes FSI does not support initial-condition overrides");
-		assert(!post_step && "Navier-Stokes FSI does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Navier-Stokes FSI does not support initial-condition overrides and post-step callbacks.");
 
 		igl::Timer timer;
 		timer.start();

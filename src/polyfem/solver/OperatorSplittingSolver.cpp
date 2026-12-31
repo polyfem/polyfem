@@ -75,7 +75,7 @@ namespace polyfem::solver
 		hash_table_cell_num.setZero(dim);
 		for (int d = 0; d < dim; d++)
 		{
-			hash_table_cell_num(d) = (long)std::round((max_domain(d) - min_domain(d)) / avg_edge_length) * 4;
+			hash_table_cell_num(d) = std::max(1l, std::lround((max_domain(d) - min_domain(d)) / avg_edge_length)) * 4;
 			logger().debug("hash grid in {} dimension: {}", d, hash_table_cell_num(d));
 			total_cell_num *= hash_table_cell_num(d);
 		}
@@ -169,7 +169,6 @@ namespace polyfem::solver
 													 const StiffnessMatrix &stiffness_velocity,
 													 const StiffnessMatrix &mass_velocity,
 													 const double &dt,
-													 const double &viscosity_,
 													 const json &params)
 	{
 		initialize_solver(mesh, shape, n_el, local_boundary, bnd_nodes);
@@ -183,7 +182,7 @@ namespace polyfem::solver
 			prefactorize(*solver_mass, mat1, boundary_nodes_, mat1.rows(), "");
 		}
 
-		mat_diffusion = mass + viscosity_ * dt * stiffness_viscosity;
+		mat_diffusion = mass + dt * stiffness_viscosity;
 
 		solver_diffusion = polysolve::linear::Solver::create(params, logger());
 		// if (solver_type == "Pardiso" || solver_type == "Eigen::SimplicialLDLT" || solver_type == "Eigen::SparseLU")
@@ -234,34 +233,24 @@ namespace polyfem::solver
 	{
 		double dist = 1e10;
 		int idx = -1, local_idx = -1;
-		const int size = boundary_elem_id.size();
-#ifdef POLYFEM_WITH_TBB
-		tbb::parallel_for(0, size, 1, [&](int e)
-#else
-		for (int e = 0; e < size; e++)
-#endif
-						  {
-							  int elem_idx = boundary_elem_id[e];
-
-							  for (int i = 0; i < shape; i++)
-							  {
-								  double dist_ = 0;
-								  for (int d = 0; d < dim; d++)
-								  {
-									  dist_ += pow(pos(d) - V(T(elem_idx, i), d), 2);
-								  }
-								  dist_ = sqrt(dist_);
-								  if (dist_ < dist)
-								  {
-									  dist = dist_;
-									  idx = elem_idx;
-									  local_idx = i;
-								  }
-							  }
-						  }
-#ifdef POLYFEM_WITH_TBB
-		);
-#endif
+		for (const int elem_idx : boundary_elem_id)
+		{
+			for (int i = 0; i < shape; i++)
+			{
+				double dist_ = 0;
+				for (int d = 0; d < dim; d++)
+				{
+					dist_ += pow(pos(d) - V(T(elem_idx, i), d), 2);
+				}
+				dist_ = sqrt(dist_);
+				if (dist_ < dist)
+				{
+					dist = dist_;
+					idx = elem_idx;
+					local_idx = i;
+				}
+			}
+		}
 		for (int d = 0; d < dim; d++)
 			pos(d) = V(T(idx, local_idx), d);
 		return idx;
@@ -364,7 +353,12 @@ namespace polyfem::solver
 		Eigen::MatrixXd new_sol = Eigen::MatrixXd::Zero(sol.size(), 1);
 		// number of FEM nodes
 		const int n_vert = sol.size() / dim;
-		Eigen::VectorXi traversed = Eigen::VectorXi::Zero(n_vert);
+		// the first element of every node computes its velocity
+		Eigen::VectorXi first_element = Eigen::VectorXi::Constant(n_vert, -1);
+		for (int e = 0; e < n_el; ++e)
+			for (int i = 0; i < local_pts.rows(); i++)
+				if (int &first = first_element(bases[e].bases[i].global()[0].index); first < 0)
+					first = e;
 
 #ifdef POLYFEM_WITH_TBB
 		tbb::parallel_for(0, n_el, 1, [&](int e)
@@ -381,9 +375,8 @@ namespace polyfem::solver
 								  // global index of this FEM node
 								  int global = bases[e].bases[i].global()[0].index;
 
-								  if (traversed(global))
+								  if (first_element(global) != e)
 									  continue;
-								  traversed(global) = 1;
 
 								  // velocity of this FEM node
 								  RowVectorNd vel_ = sol.block(global * dim, 0, dim, 1).transpose();
@@ -551,6 +544,28 @@ namespace polyfem::solver
 		density.swap(new_density);
 	}
 
+	Eigen::MatrixXd OperatorSplittingSolver::sample_reference_points(const int n)
+	{
+		std::uniform_real_distribution<double> uniform(0, 1);
+		Eigen::MatrixXd points(n, dim);
+		for (int i = 0; i < n; ++i)
+		{
+			for (int d = 0; d < dim; ++d)
+				points(i, d) = uniform(particle_generator);
+
+			// the gaps between sorted uniform numbers are uniformly distributed in the simplex
+			if (shape == dim + 1)
+			{
+				RowVectorNd sorted = points.row(i);
+				std::sort(sorted.data(), sorted.data() + dim);
+				points(i, 0) = sorted(0);
+				for (int d = 1; d < dim; ++d)
+					points(i, d) = sorted(d) - sorted(d - 1);
+			}
+		}
+		return points;
+	}
+
 	void OperatorSplittingSolver::advection_FLIP(const mesh::Mesh &mesh, const std::vector<basis::ElementBases> &gbases, const std::vector<basis::ElementBases> &bases, Eigen::MatrixXd &sol, const double dt, const Eigen::MatrixXd &local_pts, const int order)
 	{
 		const int ppe = shape; // particle per element
@@ -562,6 +577,7 @@ namespace polyfem::solver
 			position_particle.resize(n_el * ppe);
 			velocity_particle.resize(n_el * ppe);
 			cellI_particle.resize(n_el * ppe);
+			const Eigen::MatrixXd samples = sample_reference_points(n_el * ppe);
 #ifdef POLYFEM_WITH_TBB
 			tbb::parallel_for(0, n_el, 1, [&](int e)
 #else
@@ -569,20 +585,7 @@ namespace polyfem::solver
 #endif
 							  {
 								  // sample particle in element e
-								  Eigen::MatrixXd local_pts_particle;
-								  local_pts_particle.setRandom(ppe, dim);
-								  local_pts_particle.array() += 1;
-								  local_pts_particle.array() /= 2;
-								  for (int ppeI = 0; ppeI < ppe; ++ppeI)
-								  {
-									  if (shape == 3 && dim == 2 && local_pts_particle.row(ppeI).sum() > 1)
-									  {
-										  double x = 1 - local_pts_particle(ppeI, 1);
-										  local_pts_particle(ppeI, 1) = 1 - local_pts_particle(ppeI, 0);
-										  local_pts_particle(ppeI, 0) = x;
-										  // TODO: dim == 3
-									  }
-								  }
+								  const Eigen::MatrixXd local_pts_particle = samples.middleRows(e * ppe, ppe);
 
 								  for (int i = 0; i < shape; ++i)
 									  cellI_particle[e * ppe + i] = e;
@@ -682,17 +685,7 @@ namespace polyfem::solver
 					cellI_particle[pI] = e;
 
 					// sample particle in element e
-					Eigen::MatrixXd local_pts_particle;
-					local_pts_particle.setRandom(1, dim);
-					local_pts_particle.array() += 1;
-					local_pts_particle.array() /= 2;
-					if (shape == 3 && dim == 2 && local_pts_particle.sum() > 1)
-					{
-						double x = 1 - local_pts_particle(0, 1);
-						local_pts_particle(0, 1) = 1 - local_pts_particle(0, 0);
-						local_pts_particle(0, 0) = x;
-						// TODO: dim == 3
-					}
+					const Eigen::MatrixXd local_pts_particle = sample_reference_points(1);
 
 					// compute global position and velocity of particles
 					// construct interpolant (linear for position)
@@ -778,7 +771,11 @@ namespace polyfem::solver
 		for (int i = 0; i < new_sol.rows() / dim; ++i)
 #endif
 						  {
-							  new_sol.block(i * dim, 0, dim, 1) /= new_sol_w(i, 0);
+							  // a node without particles keeps its velocity
+							  if (new_sol_w(i, 0) > 1e-10)
+								  new_sol.block(i * dim, 0, dim, 1) /= new_sol_w(i, 0);
+							  else
+								  new_sol.block(i * dim, 0, dim, 1) = sol.block(i * dim, 0, dim, 1);
 							  sol.block(i * dim, 0, dim, 1) = new_sol.block(i * dim, 0, dim, 1);
 						  }
 #ifdef POLYFEM_WITH_TBB
@@ -951,38 +948,31 @@ namespace polyfem::solver
 												 const double dt,
 												 Eigen::MatrixXd &sol,
 												 const Eigen::MatrixXd &local_pts,
-												 const std::shared_ptr<assembler::Problem> problem,
-												 const double time)
+												 const assembler::Problem &problem,
+												 const double time,
+												 const int fe_space_id)
 	{
-#ifdef POLYFEM_WITH_TBB
-		tbb::parallel_for(0, n_el, 1, [&](int e)
-#else
+		// A node between bodies with different values gets the average over its elements
+		Eigen::MatrixXd rhs = Eigen::MatrixXd::Zero(sol.size() / dim, dim);
+		Eigen::VectorXi n_elements = Eigen::VectorXi::Zero(rhs.rows());
+
+		Eigen::MatrixXd mapped, val;
 		for (int e = 0; e < n_el; e++)
-#endif
-						  {
-							  Eigen::MatrixXd mapped;
-							  gbases[e].eval_geom_mapping(local_pts, mapped);
+		{
+			gbases[e].eval_geom_mapping(local_pts, mapped);
+			problem.rhs(assembler, mesh, e, mapped, time, val, fe_space_id);
 
-							  for (int local_idx = 0; local_idx < bases[e].bases.size(); local_idx++)
-							  {
-								  int global_idx = bases[e].bases[local_idx].global()[0].index;
+			for (int i = 0; i < bases[e].bases.size(); i++)
+			{
+				const int node = bases[e].bases[i].global()[0].index;
+				rhs.row(node) += val.row(i);
+				n_elements(node)++;
+			}
+		}
 
-								  Eigen::MatrixXd pos = Eigen::MatrixXd::Zero(1, dim);
-								  for (int d = 0; d < dim; d++)
-									  pos(0, d) = mapped(local_idx, d);
-
-								  Eigen::MatrixXd val;
-								  problem->rhs(assembler, pos, time, val);
-
-								  for (int d = 0; d < dim; d++)
-								  {
-									  sol(global_idx * dim + d) += val(d) * dt;
-								  }
-							  }
-						  }
-#ifdef POLYFEM_WITH_TBB
-		);
-#endif
+		for (int node = 0; node < rhs.rows(); node++)
+			for (int d = 0; d < dim; d++)
+				sol(node * dim + d) -= dt * rhs(node, d) / n_elements(node);
 	}
 
 	void OperatorSplittingSolver::solve_pressure(const StiffnessMatrix &mixed_stiffness, const std::vector<int> &pressure_boundary_nodes, Eigen::MatrixXd &sol, Eigen::MatrixXd &pressure)
@@ -1122,10 +1112,10 @@ namespace polyfem::solver
 		for (int d = 0; d < dim; d++)
 		{
 			pos_int(d) = floor((pos(d) - min_domain(d)) / (max_domain(d) - min_domain(d)) * hash_table_cell_num(d));
-			if (pos_int(d) < 0)
+			if (pos(d) < min_domain(d) || pos(d) > max_domain(d))
 				return -1;
-			else if (pos_int(d) >= hash_table_cell_num(d))
-				return -1;
+			// the upper side of the domain belongs to the last cell
+			pos_int(d) = std::min(pos_int(d), hash_table_cell_num(d) - 1);
 		}
 
 		long idx = 0, dim_num = 1;

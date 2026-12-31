@@ -7,6 +7,7 @@
 #include <polyfem/varforms/LinearElasticVarForm.hpp>
 #include <polyfem/varforms/NavierStokesFSIVarForm.hpp>
 #include <polyfem/varforms/NonlinearElasticVarForm.hpp>
+#include <polyfem/varforms/OperatorSplittingVarForm.hpp>
 #include <polyfem/varforms/ScalarVarForm.hpp>
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/FSIInterfaceForm.hpp>
@@ -247,6 +248,19 @@ namespace polyfem::test
 					scalar->space_.mesh_nodes.get()};
 			}
 
+			if (const auto *splitting = dynamic_cast<const varform::OperatorSplittingVarForm *>(&form))
+			{
+				return {
+					output_space.mesh,
+					splitting->primary_assembler_.get(),
+					&splitting->space_.basis_list(),
+					output_space.geometry_bases,
+					output_space.total_local_boundary,
+					splitting->space_.n_bases,
+					0,
+					splitting->space_.mesh_nodes.get()};
+			}
+
 			throw std::runtime_error("Unsupported VarForm test debug data request.");
 		}
 
@@ -309,7 +323,7 @@ namespace polyfem::test
 				fsi->fluid_interface_multiplier_offset(),
 				fsi->mesh_interface_multiplier_offset(),
 				fsi->average_pressure_offset(),
-				int(fsi->interface_2d_.size() + fsi->interface_3d_.size()),
+				int(fsi->interface_2d_.size()),
 				fsi->mesh_ != nullptr && fsi->mesh_->is_volume()};
 		}
 

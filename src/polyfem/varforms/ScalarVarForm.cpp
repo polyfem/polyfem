@@ -21,6 +21,7 @@
 #include <polyfem/utils/Logger.hpp>
 #include <polyfem/utils/MatrixUtils.hpp>
 #include <polyfem/utils/Timer.hpp>
+#include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <unsupported/Eigen/SparseExtra>
 
@@ -735,11 +736,7 @@ namespace polyfem::varform
 		sol = x;
 		solver->get_info(stats.solver_info);
 
-		const auto error = (A * x - b).norm();
-		if (error > 1e-4)
-			logger().error("Solver error: {}", error);
-		else
-			logger().debug("Solver error: {}", error);
+		internal::check_linear_solution(A, x, b, solver->name());
 	}
 
 	void ScalarVarForm::solve_linear_system_with_constraints(
@@ -848,11 +845,7 @@ namespace polyfem::varform
 		sol = constrained_problem.reduced_to_full(reduced_solution);
 		solver->get_info(stats.solver_info);
 
-		const double error = (A * reduced_solution - b).norm();
-		if (error > 1e-4)
-			logger().error("Solver error: {}", error);
-		else
-			logger().debug("Solver error: {}", error);
+		internal::check_linear_solution(A, reduced_solution, b, solver->name());
 	}
 
 	void ScalarVarForm::solve_static(Eigen::MatrixXd &sol, const ForwardStepCallback &post_step)

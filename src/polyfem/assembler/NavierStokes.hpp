@@ -40,7 +40,7 @@ namespace polyfem::assembler
 		// rhs for fabbricated solution
 		VectorNd compute_rhs(const AutodiffHessianPt &pt) const override;
 
-		// set viscosity
+		// set viscosity and density
 		void add_multimaterial(const int index, const json &params, const Units &units, const io::ResourceIO &resources) override;
 
 		bool is_fluid() const override { return true; }
@@ -50,6 +50,7 @@ namespace polyfem::assembler
 
 	private:
 		GenericMatParam viscosity_;
+		Density density_;
 
 		// not full graidnet used for Picard iteration
 		bool full_gradient_ = true;

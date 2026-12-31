@@ -1569,6 +1569,44 @@ TEST_CASE("ALE Navier-Stokes local Jacobian blocks", "[assembler][navier_stokes]
 	REQUIRE((full - picard).norm() > 1e-10);
 }
 
+TEST_CASE("the viscous stress of ALE Navier-Stokes is the viscosity times the velocity gradient", "[assembler][navier_stokes][ale]")
+{
+	constexpr int dim = 2;
+	constexpr int n_bases = 3;
+	const double viscosity = 0.7;
+
+	// Linear basis functions on the triangle (0, 0), (1, 0), (0, 1)
+	SyntheticNonlinearElement fixture = make_synthetic_nonlinear_element(dim, n_bases);
+	Eigen::Matrix<double, n_bases, dim> gradients;
+	gradients << -1, -1, 1, 0, 0, 1;
+	for (int i = 0; i < n_bases; ++i)
+		fixture.vals.basis_values[i].grad = fixture.vals.basis_values[i].grad_t_m = gradients.row(i);
+
+	// The rigid rotation v = (-y, x): the symmetric gradient is zero, the gradient is not.
+	Eigen::Matrix2d grad_v;
+	grad_v << 0, -1, 1, 0;
+	Eigen::VectorXd rotation(n_bases * dim);
+	rotation << 0, 0, 0, 1, -1, 0;
+
+	NavierStokesFSIVelocity assembler;
+	assembler.set_size(dim);
+	assembler.add_multimaterial(0, {{"viscosity", viscosity}, {"rho", 1.0}}, Units(), test_resources());
+
+	const Eigen::VectorXd pressure = Eigen::VectorXd::Zero(n_bases);
+	const Eigen::VectorXd zero = Eigen::VectorXd::Zero(n_bases * dim);
+	// The mesh moves with the fluid, so that there is no convection.
+	const NavierStokesFSIAssemblerData data(
+		{std::cref(fixture.vals), std::cref(fixture.vals), std::cref(fixture.vals)},
+		{std::cref(rotation), std::cref(pressure), std::cref(zero)},
+		{std::cref(zero), std::cref(pressure), std::cref(zero)},
+		0, 1, fixture.da, zero, rotation, 0, 1, false, false);
+
+	Eigen::VectorXd expected(n_bases * dim);
+	for (int i = 0; i < n_bases; ++i)
+		expected.segment(i * dim, dim) = fixture.da(0) * viscosity * grad_v * gradients.row(i).transpose();
+	require_approx_vector(assembler.assemble_gradient(data).head(n_bases * dim), expected, 1e-12);
+}
+
 TEST_CASE("ALE identity mapping reproduces Navier-Stokes", "[assembler][navier_stokes][ale]")
 {
 	constexpr int dim = 2;

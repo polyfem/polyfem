@@ -4,7 +4,6 @@
 #include <polyfem/utils/Types.hpp>
 
 #include <cassert>
-#include <utility>
 
 namespace polyfem::solver
 {
@@ -16,11 +15,6 @@ namespace polyfem::solver
 		assert(x_tilde_.size() == mass.rows());
 	}
 
-	void InertiaForm::set_x_tilde_updater(XTildeUpdater updater)
-	{
-		x_tilde_updater_ = std::move(updater);
-	}
-
 	Eigen::VectorXd InertiaForm::x_tilde() const
 	{
 		assert(x_tilde_.size() == mass_.rows());
@@ -30,10 +24,6 @@ namespace polyfem::solver
 	void InertiaForm::update_quantities(const double t, const Eigen::VectorXd &x)
 	{
 		x_tilde_ = time_integrator_.x_tilde();
-
-		if (x_tilde_updater_)
-			x_tilde_updater_(t, x, x_tilde_);
-
 		assert(x_tilde_.size() == mass_.rows());
 	}
 

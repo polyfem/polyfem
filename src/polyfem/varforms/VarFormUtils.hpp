@@ -2,15 +2,21 @@
 
 #include <polyfem/Common.hpp>
 
+#include <polyfem/assembler/ElementAssemblyValues.hpp>
 #include <polyfem/basis/ElementBases.hpp>
 #include <polyfem/io/Evaluator.hpp>
 #include <polyfem/io/OutputData.hpp>
 #include <polyfem/mesh/LocalBoundary.hpp>
+#include <polyfem/utils/BoundarySampler.hpp>
+#include <polyfem/utils/Logger.hpp>
+#include <polyfem/varforms/FESpace.hpp>
 
 #include <unsupported/Eigen/SparseExtra>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -102,5 +108,89 @@ namespace polyfem::varform::internal
 
 		Eigen::saveMarket(stiffness, full_mat_path);
 		return true;
+	}
+
+	/// Throws if an entry of one of these lists of boundary_conditions names the FE space.
+	inline void reject_conditions_on_space(
+		const json &args,
+		const std::vector<std::string> &fields,
+		const int fe_space_id,
+		const std::string &reason)
+	{
+		const json conditions = args.value("boundary_conditions", json::object());
+		for (const std::string &field : fields)
+		{
+			if (!conditions.contains(field) || !conditions[field].is_array())
+				continue;
+			for (const json &entry : conditions[field])
+				if (entry.is_object() && entry.value("fe_space", -1) == fe_space_id)
+					log_and_throw_error("boundary_conditions.{} with fe_space {} is not supported: {}", field, fe_space_id, reason);
+		}
+	}
+
+	/// Whether the pressure of a flow is determined only up to a constant. A constant pressure does
+	/// work on a free velocity dof if the integral of phi_i * n over the boundary is not zero.
+	inline bool is_pressure_level_free(
+		const mesh::Mesh &mesh,
+		const FESpace &velocity_space,
+		const VarFormBoundaryState &boundary,
+		const QuadratureOrders &boundary_samples)
+	{
+		const int dim = mesh.dimension();
+		std::vector<bool> is_fixed(velocity_space.n_bases * dim, false);
+		for (const int dof : boundary.boundary_nodes)
+			is_fixed[dof] = true;
+
+		Eigen::VectorXd integral = Eigen::VectorXd::Zero(is_fixed.size());
+		Eigen::VectorXd absolute = Eigen::VectorXd::Zero(is_fixed.size());
+		assembler::ElementAssemblyValues vals;
+		Eigen::MatrixXd uv, points, normals;
+		Eigen::VectorXd weights;
+		for (const mesh::LocalBoundary &lb : boundary.total_local_boundary)
+		{
+			const int e = lb.element_id();
+			for (int i = 0; i < lb.size(); ++i)
+			{
+				if (!utils::BoundarySampler::boundary_quadrature(lb, boundary_samples, mesh, i, false, uv, points, normals, weights))
+					continue;
+				vals.compute(e, mesh.is_volume(), points, velocity_space.basis_list()[e], velocity_space.geometry_basis_list()[e]);
+				for (int q = 0; q < weights.size(); ++q)
+				{
+					const Eigen::RowVectorXd normal = (normals.row(q) * vals.jac_it[q]).normalized();
+					for (const assembler::AssemblyValues &phi : vals.basis_values)
+						for (const auto &global : phi.global)
+							for (int d = 0; d < dim; ++d)
+							{
+								const double value = global.val * phi.val(q) * weights(q);
+								integral(global.index * dim + d) += value * normal(d);
+								absolute(global.index * dim + d) += std::abs(value);
+							}
+				}
+			}
+		}
+
+		// The bases of interior nodes are zero on the boundary only up to roundoff
+		const double roundoff = 1e-12 * (absolute.size() > 0 ? absolute.maxCoeff() : 0.);
+		for (int dof = 0; dof < integral.size(); ++dof)
+			if (!is_fixed[dof] && std::abs(integral(dof)) > std::max(roundoff, 1e-8 * absolute(dof)))
+				return false;
+		return true;
+	}
+
+	/// Throws if x is not a solution of A x = b, for example because the linear solver needs a
+	/// positive definite matrix. The term with the norm of A allows for the roundoff of a direct solver.
+	inline void check_linear_solution(
+		const StiffnessMatrix &A,
+		const Eigen::VectorXd &x,
+		const Eigen::VectorXd &b,
+		const std::string &solver_name)
+	{
+		const double error = (A * x - b).norm();
+		logger().debug("Solver error: {}", error);
+		if (!(error <= 1e-4 * b.norm() + 1e-10 * A.norm() * x.norm()))
+			log_and_throw_error(
+				"The linear solver {} did not solve the system: the norm of the residual is {}, the one of the right-hand side {}. "
+				"Select another solver with /solver/linear/solver, for example Eigen::SparseLU.",
+				solver_name, error, b.norm());
 	}
 } // namespace polyfem::varform::internal

@@ -9,6 +9,7 @@
 
 #include <polyfem/assembler/Assembler.hpp>
 #include <memory>
+#include <random>
 
 #ifdef POLYFEM_WITH_TBB
 #include <tbb/tbb.h>
@@ -55,7 +56,6 @@ namespace polyfem
 									const StiffnessMatrix &stiffness_velocity,
 									const StiffnessMatrix &mass_velocity,
 									const double &dt,
-									const double &viscosity_,
 									const json &params);
 
 			int handle_boundary_advection(RowVectorNd &pos);
@@ -108,6 +108,7 @@ namespace polyfem
 
 			void solve_diffusion_1st(const StiffnessMatrix &mass, const std::vector<int> &bnd_nodes, Eigen::MatrixXd &sol);
 
+			/// Adds the acceleration of the right-hand side, -rhs as in the other formulations, to every node
 			void external_force(const mesh::Mesh &mesh,
 								const assembler::Assembler &assembler,
 								const std::vector<basis::ElementBases> &gbases,
@@ -115,8 +116,9 @@ namespace polyfem
 								const double dt,
 								Eigen::MatrixXd &sol,
 								const Eigen::MatrixXd &local_pts,
-								const std::shared_ptr<assembler::Problem> problem,
-								const double time);
+								const assembler::Problem &problem,
+								const double time,
+								const int fe_space_id);
 
 			void solve_pressure(const StiffnessMatrix &mixed_stiffness, const std::vector<int> &pressure_boundary_nodes, Eigen::MatrixXd &sol, Eigen::MatrixXd &pressure);
 
@@ -147,6 +149,9 @@ namespace polyfem
 
 			void save_density();
 
+			/// Uniformly distributed points of the reference element, the same in every run
+			Eigen::MatrixXd sample_reference_points(const int n);
+
 			int dim;
 			int n_el;
 			int shape;
@@ -163,6 +168,7 @@ namespace polyfem
 			std::vector<Eigen::Matrix<double, 1, Eigen::Dynamic, Eigen::RowMajor, 1, 3>> position_particle;
 			std::vector<Eigen::Matrix<double, 1, Eigen::Dynamic, Eigen::RowMajor, 1, 3>> velocity_particle;
 			std::vector<int> cellI_particle;
+			std::mt19937 particle_generator;
 			Eigen::MatrixXd new_sol;
 			Eigen::MatrixXd new_sol_w;
 

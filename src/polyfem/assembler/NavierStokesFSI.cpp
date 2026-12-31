@@ -242,7 +242,7 @@ namespace polyfem::assembler
 				{
 					const double viscous = viscosity * grad_velocity.row(m).dot(grad_i);
 					const double convection = rho * (velocity - mesh_velocity).dot(grad_velocity.row(m)) * phi_i;
-					const double force = -rho * body_force(q, m) * phi_i;
+					const double force = rho * body_force(q, m) * phi_i;
 					residual(i * dim + m) += weight * (viscous + convection + force);
 				}
 			}
@@ -314,14 +314,14 @@ namespace polyfem::assembler
 									const Eigen::RowVectorXd dgrad_i = -grad_i(n) * grad_j;
 									const double viscous = viscosity * grad_velocity.row(m).dot(grad_i);
 									const double convection = rho * relative_velocity.dot(grad_velocity.row(m)) * phi_i;
-									const double force = -rho * body_force(q, m) * phi_i;
+									const double force = rho * body_force(q, m) * phi_i;
 									double derivative = theta * (viscous + convection + force);
 									derivative += dviscosity * grad_velocity.row(m).dot(grad_i)
 												  + viscosity * (dgrad_velocity.dot(grad_i) + grad_velocity.row(m).dot(dgrad_i));
 									derivative += drho * relative_velocity.dot(grad_velocity.row(m)) * phi_i
 												  + rho * (-dmesh_velocity.dot(grad_velocity.row(m)) + relative_velocity.dot(dgrad_velocity))
 														* phi_i;
-									derivative -= (drho * body_force(q, m)
+									derivative += (drho * body_force(q, m)
 												   + rho * phi_j * body_force_gradient[n](q, m))
 												  * phi_i;
 									jacobian(i * dim + m, j * dim + n) += weight * derivative;

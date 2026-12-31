@@ -107,6 +107,9 @@ namespace polyfem::varform
 		pressure_space_id_ = first_material.at("pressure_space_id").get<int>();
 		if (velocity_space_id_ == pressure_space_id_)
 			log_and_throw_error("Fluid velocity and pressure must use different FE space IDs.");
+		reject_conditions_on_space(
+			args, {"rhs", "dirichlet_boundary", "neumann_boundary", "nodal_neumann_boundary", "normal_aligned_neumann_boundary"},
+			pressure_space_id_, "the pressure of a fluid has no boundary conditions, prescribe the traction with neumann_boundary on the velocity space instead.");
 
 		if (discr_orders.is_array())
 		{
@@ -442,14 +445,16 @@ namespace polyfem::varform
 			pure_mass_ass_vals_cache_.init_empty(true);
 		}
 
-		const auto &all_boundary = boundary_.total_local_boundary;
-		const int prev_bases = space_.n_bases;
-		const int prev_b_size = int(all_boundary.size());
 		const bool use_corner_quadrature = args["space"]["advanced"]["use_corner_quadrature"];
 		const int quadrature_order = args["space"]["advanced"]["quadrature_order"].get<int>();
 		const int mass_quadrature_order = args["space"]["advanced"]["mass_quadrature_order"].get<int>();
 		Eigen::VectorXi pressure_disc_orders, pressure_disc_ordersq;
 		assign_discr_orders(args["space"], pressure_space_id_, mesh, pressure_disc_orders, pressure_disc_ordersq);
+		if (pressure_disc_orders.maxCoeff() >= space_.disc_orders.minCoeff())
+			logger().warn(
+				"The order of the pressure ({}) is not lower than the one of the velocity ({}); this pair is not stable and the pressure can oscillate. "
+				"Give the two orders with /space/discr_order, for example [{{\"fe_space\": {}, \"order\": 2}}, {{\"fe_space\": {}, \"order\": 1}}].",
+				pressure_disc_orders.maxCoeff(), space_.disc_orders.minCoeff(), velocity_space_id_, pressure_space_id_);
 		// to avoid serendipity
 		const std::string pressure_basis_type = args["space"]["basis_type"].get<std::string>() == "Bernstein" ? "Bernstein" : "Lagrange";
 		build_fe_space(
@@ -503,14 +508,12 @@ namespace polyfem::varform
 		rebuild_node_positions(space_.basis_list(), boundary_.dirichlet_nodes, boundary_.dirichlet_nodes_position);
 		rebuild_node_positions(space_.basis_list(), boundary_.neumann_nodes, boundary_.neumann_nodes_position);
 
-		const bool has_neumann = !boundary_.local_neumann_boundary.empty() || int(boundary_.local_boundary.size()) < prev_b_size;
-		use_avg_pressure = !has_neumann;
-
-		for (int i = prev_bases; i < space_.n_bases; ++i)
-			for (int d = 0; d < mesh.dimension(); ++d)
-				boundary_.boundary_nodes.push_back(i * mesh.dimension() + d);
-
 		boundary_.normalize_boundary_nodes();
+
+		const int gdiscr_order = mesh.orders().size() <= 0 ? 1 : mesh.orders().maxCoeff();
+		use_avg_pressure = is_pressure_level_free(
+			mesh, space_, boundary_,
+			n_boundary_samples(space_.disc_orders.maxCoeff(), space_.disc_ordersq.maxCoeff(), gdiscr_order));
 
 		if (space_.n_bases <= args["solver"]["advanced"]["cache_size"])
 			pressure_ass_vals_cache_.init(mesh.is_volume(), pressure_space_.basis_list(), space_.geometry_basis_list());
@@ -626,8 +629,12 @@ namespace polyfem::varform
 		}
 		if (sol.cols() > 1)
 			sol.conservativeResize(Eigen::NoChange, 1);
-		sol.conservativeResize(stacked_ndof(), sol.cols());
-		sol.bottomRows(pressure_block_size()).setZero();
+		// The solution of a checkpoint has a pressure
+		if (sol.rows() != stacked_ndof())
+		{
+			sol.conservativeResize(stacked_ndof(), sol.cols());
+			sol.bottomRows(pressure_block_size()).setZero();
+		}
 	}
 
 	void FluidVarForm::split_solution(const Eigen::MatrixXd &stacked, Eigen::MatrixXd &primary, Eigen::MatrixXd &pressure) const
@@ -697,12 +704,7 @@ namespace polyfem::varform
 
 		sol = x;
 		solver->get_info(stats.solver_info);
-
-		const double error = (A * x - b).norm();
-		if (error > 1e-4)
-			logger().error("Solver error: {}", error);
-		else
-			logger().debug("Solver error: {}", error);
+		check_linear_solution(A, x, b, solver->name());
 	}
 
 	io::OutputFieldFunction FluidVarForm::snapshot_output_fields(
@@ -959,8 +961,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Stokes does not support initial-condition overrides");
-		assert(!post_step && "Stokes does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Stokes does not support initial-condition overrides and post-step callbacks.");
 
 		stats.spectrum.setZero();
 		igl::Timer timer;
@@ -1068,23 +1070,6 @@ namespace polyfem::varform
 		{
 			assert(time_integrator);
 			inertia_form_ = std::make_shared<solver::InertiaForm>(mass_, *time_integrator);
-			if (!boundary_.boundary_nodes.empty())
-			{
-				inertia_form_->set_x_tilde_updater(
-					[this, boundary_samples](
-						const double time,
-						const Eigen::VectorXd &,
-						Eigen::VectorXd &target) {
-						Eigen::MatrixXd projected_target = target;
-						const std::vector<mesh::LocalBoundary> empty_neumann_boundary;
-						rhs_assembler_->set_bc(
-							boundary_.local_boundary, boundary_.boundary_nodes,
-							boundary_samples, empty_neumann_boundary,
-							projected_target, Eigen::MatrixXd(), time);
-						assert(projected_target.cols() == 1);
-						target = projected_target.col(0);
-					});
-			}
 			stacked_form_->add(velocity_block, inertia_form_);
 			update_transient_form_weights();
 		}
@@ -1169,8 +1154,8 @@ namespace polyfem::varform
 		const InitialConditionOverride *initial_condition_override,
 		const ForwardStepCallback &post_step)
 	{
-		assert(!initial_condition_override && "Navier-Stokes does not support initial-condition overrides");
-		assert(!post_step && "Navier-Stokes does not support post-step callbacks");
+		if (initial_condition_override || post_step)
+			log_and_throw_error("Navier-Stokes does not support initial-condition overrides and post-step callbacks.");
 
 		stats.spectrum.setZero();
 		igl::Timer timer;

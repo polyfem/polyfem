@@ -68,6 +68,17 @@ namespace polyfem
 
 	namespace
 	{
+		/// Formulations whose linear systems are not positive definite
+		bool has_indefinite_system(const json &args)
+		{
+			const json::json_pointer type(args.contains("/materials/0"_json_pointer) ? "/materials/0/type" : "/materials/type");
+			if (!args.contains(type) || !args.at(type).is_string())
+				return false;
+			const std::string formulation = args.at(type);
+			return formulation == "Stokes" || formulation == "NavierStokes" || formulation == "NavierStokesFSI"
+				   || formulation == "Bilaplacian" || formulation == "IncompressibleLinearElasticity";
+		}
+
 		std::string formulation_from_args(const json &args)
 		{
 			if (!args.contains("materials") || args["materials"].is_null())
@@ -90,7 +101,7 @@ namespace polyfem
 						}
 						else
 						{
-							return "";
+							log_and_throw_error("The materials {} and {} cannot be combined, only elastic materials can be.", current, tmp);
 						}
 					}
 				}
@@ -339,6 +350,9 @@ namespace polyfem
 			polysolve::linear::Solver::apply_default_solver(rules, "/solver/adjoint_linear");
 		}
 
+		// The default solver can require a positive definite matrix
+		if (has_indefinite_system(args_in) && !args_in.contains("/solver/linear/solver"_json_pointer))
+			args_in["solver"]["linear"]["solver"] = {"Eigen::PardisoLU", "Eigen::UmfPackLU", "Eigen::SparseLU"};
 		polysolve::linear::Solver::select_valid_solver(args_in["solver"]["linear"], logger());
 		if (args_in["solver"]["adjoint_linear"].is_null())
 			args_in["solver"]["adjoint_linear"] = args_in["solver"]["linear"];
